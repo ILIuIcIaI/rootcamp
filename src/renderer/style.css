@@ -1,0 +1,294 @@
+/* Rootcamp - a plain, classic Windows look. Nothing should distract. */
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  font: 12px "Segoe UI", Tahoma, Arial, sans-serif;
+  color: #000;
+  background: #f0f0f0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* ------------------------------------------------------------- layout -- */
+#main { flex: 1; display: flex; min-height: 0; }
+#panel {
+  width: 420px;
+  min-width: 280px;
+  display: flex;
+  flex-direction: column;
+  background: #f0f0f0;
+  border-right: 1px solid #c8c8c8;
+}
+#panel.hidden { display: none; }
+#panel-scroll { flex: 1; overflow-y: auto; padding: 8px 10px 4px 10px; }
+#panel-content { user-select: text; }
+#splitter { width: 5px; cursor: col-resize; background: #f0f0f0; }
+#splitter.hidden { display: none; }
+#term-wrap { flex: 1; position: relative; background: #0c0c0c; min-width: 0; }
+#term { position: absolute; inset: 4px 0 0 6px; }
+#term-overlay[hidden] { display: none; }
+#term-overlay {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  padding: 20px; text-align: center;
+  color: #cccccc; font: 14px "Segoe UI", sans-serif; background: #0c0c0c;
+}
+#term-overlay .ov-line { font-size: 12.5px; color: #9a9a9a; max-width: 560px; }
+#term-overlay button { margin-top: 10px; }
+
+/* ------------------------------------------------------------ status -- */
+#status {
+  height: 23px;
+  display: flex;
+  border-top: 1px solid #c8c8c8;
+  background: #f0f0f0;
+  font-size: 12px;
+}
+#status > span {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 3px 8px;
+  border-right: 1px solid #d4d4d4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#status #st-cwd { flex: 1 1 0; font-family: Consolas, "Cascadia Mono", monospace; }
+#status #st-task, #status #st-progress { flex-shrink: 4; }
+#status #st-progress { border-right: none; }
+/* what the terminal is busy with, and how to get out (see app.js, lost tips) */
+#status #st-tip { background: #ffe680; color: #000; border-right-color: #d8c060; }
+#st-tip kbd { font-size: 10.5px; line-height: 13px; padding: 0 3px; border-bottom-width: 1px; }
+#st-tip code {
+  font: 11.5px Consolas, "Cascadia Mono", monospace;
+  background: #fff8d0; border: 1px solid #d8c060; border-radius: 2px; padding: 0 2px;
+}
+#st-tip .tip-help { color: #4a4000; }
+#status #st-review { cursor: pointer; color: #0b57a4; }
+#status #st-review:hover { background: #e5f1fb; }
+#status #st-accel { color: #555; cursor: default; }
+
+/* --------------------------------------------------------- task panel -- */
+.crumbs { margin: 2px 0 6px 0; }
+.crumbs .rev { font-size: 11px; font-weight: 600; color: #0b57a4; margin-bottom: 1px; }
+.crumbs .mod { font-size: 11px; color: #555; }
+.crumbs .les { font-size: 15px; font-weight: 600; margin: 1px 0; }
+.crumbs .pos { font-size: 11px; color: #555; }
+
+fieldset {
+  border: 1px solid #c8c8c8;
+  border-radius: 3px;
+  margin: 8px 0;
+  padding: 4px 10px 8px 10px;
+  background: #fbfbfb;
+  min-width: 0;
+}
+legend { padding: 0 4px; color: #1a1a1a; font-weight: 600; }
+legend button.link { font-weight: 600; }
+
+.text { font-size: 13px; line-height: 1.45; }
+.text p { margin: 6px 0; }
+.text h2 { font-size: 15px; margin: 10px 0 4px; }
+.text h3 { font-size: 13.5px; margin: 10px 0 4px; }
+.text h4 { font-size: 13px; margin: 8px 0 4px; }
+.text ul, .text ol { margin: 4px 0; padding-left: 22px; }
+.text li { margin: 2px 0; }
+.text code {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 12.5px;
+  background: #ececec;
+  border: 1px solid #dcdcdc;
+  border-radius: 2px;
+  padding: 0 3px;
+}
+.text code.nw { white-space: nowrap; }
+.text td code.nw, .text th code.nw { white-space: normal; }
+.text pre.code {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 12.5px;
+  background: #0c0c0c;
+  color: #cccccc;
+  padding: 6px 8px;
+  margin: 6px 0;
+  border-radius: 2px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+.text table { border-collapse: collapse; margin: 6px 0; font-size: 12.5px; }
+.text th, .text td { border: 1px solid #d0d0d0; padding: 2px 6px; text-align: left; vertical-align: top; }
+.text th { background: #ececec; }
+.text .note { border-left: 3px solid #7a9cc6; background: #eef3fa; padding: 2px 8px; margin: 6px 0; }
+.text a { color: #0066cc; }
+kbd {
+  font-family: "Segoe UI", sans-serif;
+  font-size: 11px;
+  border: 1px solid #a0a0a0;
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  padding: 0 4px;
+  background: #fff;
+  white-space: nowrap;
+}
+
+ul.objectives { list-style: none; margin: 4px 0; padding: 0; }
+ul.objectives li { display: flex; align-items: flex-start; gap: 6px; margin: 4px 0; font-size: 13px; line-height: 1.4; }
+ul.objectives input { margin: 2px 0 0 0; flex: none; }
+ul.objectives li.ok .otext { color: #1d6b2a; }
+
+.answer-row { display: flex; gap: 6px; margin-top: 8px; }
+.answer-row input { flex: 1; }
+.answer-msg { margin-top: 4px; font-size: 12px; min-height: 16px; }
+.answer-msg.bad { color: #b00020; }
+.answer-msg.good { color: #1d6b2a; }
+
+.hints ol { margin: 4px 0; padding-left: 20px; }
+.hints li { margin: 4px 0; }
+
+.success {
+  border: 1px solid #8cc497;
+  background: #eef8ef;
+  border-radius: 3px;
+  padding: 6px 10px;
+  margin: 8px 0;
+}
+.success .title { font-weight: 600; color: #1d6b2a; font-size: 13px; }
+.info { border: 1px solid #c8c8c8; background: #ffffff; padding: 6px 10px; margin: 8px 0; border-radius: 3px; }
+.nudge {
+  border: 1px solid #c8c8c8; border-left: 3px solid #7a9cc6; background: #fff;
+  padding: 5px 9px; margin: 8px 0; font-size: 12.5px; line-height: 1.4;
+}
+.error-box { border: 1px solid #e0a0a0; background: #fdf0f0; padding: 6px 10px; margin: 8px 0; border-radius: 3px; }
+.error-box pre { white-space: pre-wrap; font: 11px Consolas, monospace; max-height: 160px; overflow: auto; }
+.muted { color: #666; }
+.small { font-size: 11px; }
+
+/* ----------------------------------------------------------- buttons -- */
+#panel-buttons {
+  display: flex;
+  gap: 6px;
+  padding: 7px 10px;
+  border-top: 1px solid #d4d4d4;
+  background: #f0f0f0;
+  flex-wrap: wrap;
+}
+#panel-buttons .spacer { flex: 1; }
+#panel-buttons button { min-width: 0; padding: 0 9px; }
+button {
+  font: 12px "Segoe UI", Tahoma, sans-serif;
+  min-width: 75px;
+  height: 23px;
+  padding: 0 10px;
+  background: #e1e1e1;
+  border: 1px solid #adadad;
+  border-radius: 0;
+  color: #000;
+}
+button:hover:not(:disabled) { background: #e5f1fb; border-color: #0078d7; }
+button:active:not(:disabled) { background: #cce4f7; border-color: #005499; }
+button:focus-visible { outline: 1px dotted #000; outline-offset: -4px; }
+button:disabled { color: #a0a0a0; background: #f4f4f4; border-color: #d0d0d0; }
+button.default { border-color: #0078d7; border-width: 2px; }
+button.link {
+  background: none; border: none; min-width: 0; height: auto; padding: 0;
+  color: #0066cc; cursor: pointer;
+}
+button.link:hover { text-decoration: underline; background: none; }
+input[type=text], input[type=password] {
+  font: 13px "Segoe UI", Tahoma, sans-serif;
+  height: 24px;
+  padding: 2px 5px;
+  border: 1px solid #7a7a7a;
+  background: #fff;
+}
+input[type=text]:focus, input[type=password]:focus { border-color: #0078d7; outline: none; }
+
+/* ----------------------------------------------------------- dialogs -- */
+#modal {
+  position: fixed; inset: 0;
+  background: rgba(0, 0, 0, 0.25);
+  display: flex; align-items: center; justify-content: center;
+  z-index: 10;
+}
+#modal[hidden] { display: none; }
+.dialog {
+  background: #f0f0f0;
+  border: 1px solid #7a7a7a;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  width: min(760px, 92vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+}
+.dialog.wide { width: min(980px, 94vw); }
+.dialog-title {
+  display: flex; align-items: center;
+  height: 30px; padding-left: 10px;
+  background: #fff;
+  border-bottom: 1px solid #e0e0e0;
+  font-size: 12px;
+}
+.dialog-title span { flex: 1; }
+.dialog-title .x { min-width: 44px; height: 29px; border: none; background: none; font-size: 12px; }
+.dialog-title .x:hover { background: #e81123; color: #fff; }
+.dialog-body { padding: 10px 14px; overflow: auto; user-select: text; }
+.dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid #dcdcdc; }
+.dialog-buttons:empty { display: none; }
+.dialog-note { margin-right: auto; align-self: center; color: #444; }
+.dialog-body pre.detail {
+  white-space: pre-wrap; word-break: break-word; font: 11px Consolas, "Cascadia Mono", monospace;
+  max-height: 160px; overflow: auto; background: #fff; border: 1px solid #d0d0d0; padding: 4px 6px;
+}
+#su-bytes { margin-top: 3px; min-height: 15px; }
+.form-row { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 8px; margin: 8px 0; }
+.form-row input { width: 100%; }
+.form-msg { color: #b00020; min-height: 18px; margin: 4px 0; }
+progress { width: 100%; height: 16px; }
+.log {
+  font: 11px Consolas, "Cascadia Mono", monospace;
+  background: #0c0c0c; color: #cccccc;
+  height: 220px; overflow: auto; white-space: pre-wrap; padding: 6px; margin-top: 8px;
+}
+
+/* course overview */
+.tree { font-size: 13px; }
+.tree .tmod { margin: 8px 0 2px; font-weight: 600; font-size: 13.5px; }
+.tree .tmod .desc { font-weight: normal; color: #555; font-size: 12px; }
+.tree .tles { margin: 4px 0 2px 14px; font-weight: 600; }
+.tree .ttask { margin: 1px 0 1px 30px; padding: 1px 4px; cursor: default; display: flex; gap: 6px; align-items: baseline; }
+.tree .ttask:hover { background: #e5f1fb; }
+.tree .ttask.current { background: #cce4f7; }
+.tree .ttask .mark { width: 20px; flex: none; color: #1d6b2a; font-weight: 700; white-space: nowrap; }
+.tree .ttask .due { width: 14px; flex: none; color: #0b57a4; font-weight: 700; }
+.tree .count { font-weight: normal; color: #555; font-size: 12px; }
+.tree .ttask .ttitle { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tree .ttask kbd { font-size: 10.5px; line-height: 13px; padding: 0 3px; border-bottom-width: 1px; }
+.tree .ttask code {
+  font: 12px Consolas, "Cascadia Mono", monospace;
+  background: #ececec; border: 1px solid #dcdcdc; border-radius: 2px; padding: 0 2px;
+}
+.ref-table { border-collapse: collapse; width: 100%; font-size: 12.5px; margin-bottom: 10px; }
+.ref-table td { border-bottom: 1px solid #e0e0e0; padding: 3px 6px; vertical-align: top; }
+.ref-table td:first-child { font-family: Consolas, "Cascadia Mono", monospace; white-space: nowrap; width: 1%; }
+
+/* glossary */
+.gloss-search { position: sticky; top: 0; z-index: 1; background: #f0f0f0; padding: 0 0 6px; }
+.gloss-search input { width: 100%; }
+.gloss .gentry { padding: 5px 2px 6px; border-bottom: 1px solid #e0e0e0; }
+.gloss .ghead { display: flex; align-items: baseline; gap: 8px; font-size: 13px; }
+.gloss .gmod { margin-left: auto; color: #666; font-size: 11px; white-space: nowrap; }
+.gloss .gtext { margin-top: 1px; }
+.gloss .gtext p { margin: 0 0 2px; }
+.gloss-empty { padding: 8px 2px; }
+
+details.more { margin: 6px 0 2px; }
+details.more > summary { cursor: pointer; color: #0b57a4; user-select: none; }
+details.more > div.text { margin-top: 4px; padding-left: 10px; border-left: 2px solid #d8d8d8; }
+.feedback { margin: 6px 0 2px; padding: 6px 8px; background: #fff8e1; border: 1px solid #e0c46c; }
+.feedback p { margin: 0 0 4px; }
+.feedback p:last-child { margin-bottom: 0; }
+#st-system.root { color: #a00000; font-weight: 600; }

@@ -1,0 +1,1062 @@
+id: first-steps
+title:
+  de: Erste Schritte
+  en: First steps
+description:
+  de: Terminal, Shell und Eingabeaufforderung verstehen, erste Befehle ausführen, Fehlermeldungen lesen und aus jeder Lage wieder herauskommen.
+  en: Understand the terminal, the shell and the prompt, run your first commands, read error messages and get out of any situation.
+
+lessons:
+  # ---------------------------------------------------------------- 1.1 --
+  - id: prompt
+    title:
+      de: Den ersten Befehl ausführen
+      en: Running your first command
+    explain:
+      de: |
+        Rechts siehst du ein **Terminal** – ein Fenster für Textbefehle. Darin läuft die **Shell** (hier `bash`): ein Programm, das liest, was du tippst, und es ausführt, sobald du [[Enter]] drückst.
+
+        Vor dem Cursor steht die **Eingabeaufforderung** (englisch *prompt*):
+
+        ```
+        {user}@rootcamp:~$
+        ```
+
+        - `{user}` – wer du bist (dein Benutzername)
+        - `rootcamp` – der Name des Computers
+        - `~` – wo du gerade bist (`~` heißt: in deinem persönlichen Verzeichnis)
+        - `$` – die Shell wartet auf einen Befehl
+
+        Ein **Befehl** ist ein Wort wie `date`. Tippe es hinter das `$` und drücke [[Enter]]. Die Ausgabe erscheint darunter, danach kommt eine neue Eingabeaufforderung:
+
+        ```
+        {user}@rootcamp:~$ date
+        Tue Dec 15 02:03:12 PM CET 2026
+        ```
+      en: |
+        On the right you see a **terminal** – a window for text commands. In it runs the **shell** (here `bash`): a program that reads what you type and runs it as soon as you press [[Enter]].
+
+        In front of the cursor is the **prompt**:
+
+        ```
+        {user}@rootcamp:~$
+        ```
+
+        - `{user}` – who you are (your user name)
+        - `rootcamp` – the name of the computer
+        - `~` – where you are (`~` means: in your personal directory)
+        - `$` – the shell is waiting for a command
+
+        A **command** is a word like `date`. Type it after the `$` and press [[Enter]]. The output appears below it, followed by a new prompt:
+
+        ```
+        {user}@rootcamp:~$ date
+        Tue Dec 15 02:03:12 PM CET 2026
+        ```
+    more:
+      de: |
+        **Was ist eigentlich Linux?** Genau genommen ist *Linux* nur der **Kernel** – der Kern des Betriebssystems, der Speicher, Prozesse und Geräte verwaltet. Ein vollständiges System entsteht erst, wenn eine **Distribution** den Kernel mit Werkzeugen (viele davon aus dem GNU-Projekt, etwa `bash` und `date`) und Programmen bündelt. Bekannte Distributionen sind Debian, Ubuntu, Fedora und Arch Linux.
+
+        Hier läuft **Debian 13** („trixie“) in einer **virtuellen Maschine**: Das Programm QEMU spielt einen kompletten Computer nach, und darauf startet ein echter Linux-Kernel. Alles, was du hier lernst, funktioniert genauso auf einem Debian-Server, einem Raspberry Pi oder einem Linux-Laptop.
+
+        **Terminal, Shell, Befehl:** Das Terminal ist nur das Fenster. Die Shell ist das Programm darin, das deine Eingaben versteht. Ein Befehl ist meist ein eigenes kleines Programm, das die Shell für dich startet.
+      en: |
+        **What is Linux, actually?** Strictly speaking, *Linux* is only the **kernel** – the core of the operating system that manages memory, processes and devices. A complete system only comes into being when a **distribution** bundles the kernel with tools (many from the GNU project, such as `bash` and `date`) and programs. Well-known distributions are Debian, Ubuntu, Fedora and Arch Linux.
+
+        This is **Debian 13** ("trixie") in a **virtual machine**: the program QEMU imitates a complete computer, and a real Linux kernel starts on it. Everything you learn here works the same way on a Debian server, a Raspberry Pi or a Linux laptop.
+
+        **Terminal, shell, command:** the terminal is just the window. The shell is the program inside it that understands what you type. A command is usually a small program of its own that the shell starts for you.
+    glossary:
+      - term: terminal
+        de: Fenster, in dem man Textbefehle eingibt und ihre Ausgabe sieht (auch Konsole).
+        en: A window in which you type text commands and see their output (also console).
+      - term: shell
+        de: Programm, das deine Eingaben liest und ausführt. Unter Linux meist `bash`.
+        en: The program that reads and runs what you type. On Linux usually `bash`.
+      - term: prompt
+        de: Eingabeaufforderung, z. B. `user@host:~$`. Zeigt, dass die Shell auf einen Befehl wartet.
+        en: The text in front of the cursor, e.g. `user@host:~$`. Shows that the shell is waiting for a command.
+      - term: kernel
+        de: Kern des Betriebssystems; verwaltet Speicher, Prozesse und Geräte. *Linux* ist eigentlich der Name dieses Kernels.
+        en: The core of the operating system; manages memory, processes and devices. *Linux* is actually the name of this kernel.
+      - term: distribution
+        de: Fertiges Linux-System aus Kernel, Werkzeugen und Programmen, z. B. Debian, Ubuntu, Fedora.
+        en: A complete Linux system made of the kernel, tools and programs, e.g. Debian, Ubuntu, Fedora.
+      - term: virtual machine
+        de: Virtuelle Maschine – ein Computer, den ein Programm nachbildet (hier QEMU). Darin läuft ein eigenes Betriebssystem, getrennt vom echten Computer.
+        en: A computer imitated by a program (here QEMU). It runs an operating system of its own, separate from the real computer.
+    reference:
+      - { cmd: "date", de: "zeigt Datum und Uhrzeit", en: "shows the date and time" }
+      - { cmd: "whoami", de: "zeigt deinen Benutzernamen (who am I)", en: "shows your user name (who am I)" }
+      - { cmd: "hostname", de: "zeigt den Namen des Computers", en: "shows the name of the computer" }
+    tasks:
+      - id: date
+        goal:
+          de: |
+            Tippe rechts im Terminal `date` und drücke [[Enter]]. Die Shell zeigt dir Datum und Uhrzeit.
+
+            Klicke vorher ins Terminal, falls der Cursor nicht blinkt.
+          en: |
+            Type `date` in the terminal on the right and press [[Enter]]. The shell shows you the date and time.
+
+            Click into the terminal first if the cursor is not blinking.
+        objectives:
+          - text: { de: "Du hast `date` ausgeführt", en: "You ran `date`" }
+            sticky: true
+            check: last_cmd_matches '^[[:space:]]*date([[:space:]]|$)' && last_exit_is 0
+        feedback:
+          - when: last_cmd_matches '^[[:space:]]*[Dd][Aa][Tt][Ee]' && ! last_cmd_matches '^[[:space:]]*date' && last_exit_is 127
+            de: "Die Shell kennt diesen Befehl nicht – achte auf die Kleinschreibung: `date`."
+            en: "The shell does not know this command – mind the lower case: `date`."
+        hints:
+          - de: "Klicke ins schwarze Terminal rechts, sodass der Cursor blinkt. Tippe dann die vier Buchstaben `date`."
+            en: "Click into the black terminal on the right so that the cursor blinks. Then type the four letters `date`."
+          - de: "Erst mit [[Enter]] wird der Befehl ausgeführt. Ein Tippfehler? Mit [[Backspace]] löschen und neu tippen."
+            en: "The command only runs when you press [[Enter]]. A typo? Delete it with [[Backspace]] and type it again."
+        solution:
+          commands: date
+          note:
+            de: "`date` ist ein eigenes kleines Programm. Die Shell hat es gestartet und seine Ausgabe angezeigt."
+            en: "`date` is a small program of its own. The shell started it and showed its output."
+        debrief:
+          de: "Das war dein erster Linux-Befehl. Jeder Befehl folgt diesem Muster: tippen, [[Enter]], Ausgabe lesen, neue Eingabeaufforderung."
+          en: "That was your first Linux command. Every command follows this pattern: type, [[Enter]], read the output, new prompt."
+        review: false
+        tests:
+          pass:
+            - run: date
+            - run: "  date"
+          fail:
+            - run: whoami
+            - run: Date
+              feedback: 0
+
+      - id: whoami
+        goal:
+          de: |
+            Der Befehl `whoami` (*who am I* – wer bin ich?) zeigt deinen Benutzernamen. Führe ihn aus und trage den Namen unten ins Antwortfeld ein.
+          en: |
+            The command `whoami` (*who am I*) shows your user name. Run it and enter the name in the answer field below.
+        objectives:
+          - text: { de: "Dein Benutzername", en: "Your user name" }
+            answer: true
+            check: answer_is "$LL_USER"
+        feedback:
+          - when: answer_is_i "$LL_USER" && ! answer_is "$LL_USER"
+            de: "Fast: Linux unterscheidet Groß- und Kleinschreibung. Schreib den Namen genau so, wie `whoami` ihn ausgibt."
+            en: "Almost: Linux is case-sensitive. Write the name exactly as `whoami` prints it."
+        hints:
+          - de: "Tippe `whoami` ins Terminal und drücke [[Enter]]. Die Zeile darunter ist die Antwort."
+            en: "Type `whoami` in the terminal and press [[Enter]]. The line below it is the answer."
+          - de: "Schau auch in die Eingabeaufforderung: Der Teil vor dem `@` ist dein Benutzername."
+            en: "Also look at the prompt: the part before the `@` is your user name."
+        solution:
+          commands: whoami
+          note:
+            de: "`whoami` gibt nur den Namen aus, mit dem du gerade arbeitest. Dieselbe Information steht vor dem `@` in der Eingabeaufforderung."
+            en: "`whoami` prints just the name you are working as right now. The same information is shown before the `@` in the prompt."
+        debrief:
+          de: "Andere Wege zum selben Ergebnis: `id -un` oder einfach die Eingabeaufforderung lesen. Später wirst du mit `sudo` auch als ein anderer Benutzer arbeiten – dann ist `whoami` nützlich."
+          en: "Other ways to the same result: `id -un`, or simply read the prompt. Later you will also work as another user with `sudo` – then `whoami` comes in handy."
+        tests:
+          pass:
+            - { run: whoami, answer: "{user}" }
+            - { answer_cmd: "id -un {user}" }
+          fail:
+            - answer: root
+            - answer: LEARNER
+              feedback: 0
+
+      - id: hostname
+        goal:
+          de: |
+            Wie heißt dieser Computer? Es gibt einen Befehl, der genauso heißt wie das, was du suchst. Trage den Namen ins Antwortfeld ein.
+          en: |
+            What is the name of this computer? There is a command with exactly the same name as what you are looking for. Enter the name in the answer field.
+        objectives:
+          - text: { de: "Name des Computers", en: "Name of the computer" }
+            answer: true
+            check: answer_is "$(hostname)"
+        hints:
+          - de: "Auf Englisch heißt der Name eines Computers im Netzwerk *host name*."
+            en: "In English, the name of a computer on a network is called its *host name*."
+          - de: "Der Befehl heißt `hostname`. Du findest den Namen außerdem in der Eingabeaufforderung, zwischen `@` und `:`."
+            en: "The command is `hostname`. You also find the name in the prompt, between `@` and `:`."
+        solution:
+          commands: hostname
+          note:
+            de: "`hostname` gibt den Rechnernamen aus. Die Eingabeaufforderung zeigt ihn ebenfalls zwischen `@` und `:`."
+            en: "`hostname` prints the computer's name. The prompt shows it as well, between `@` and `:`."
+        debrief:
+          de: "Auf einem Server ist der Rechnername wichtig: An ihm erkennst du, auf welchem Computer du gerade arbeitest – besonders wenn du mehrere Terminals offen hast."
+          en: "On a server the host name matters: it tells you which computer you are working on – especially when several terminals are open."
+        tests:
+          pass:
+            - { run: hostname, answer: rootcamp }
+            - { answer_cmd: "cat /etc/hostname" }
+          fail:
+            - answer: localhost
+            - answer: "{user}"
+
+  # ---------------------------------------------------------------- 1.2 --
+  - id: commands
+    title:
+      de: Befehlen sagen, was sie tun sollen
+      en: Telling commands what to do
+    explain:
+      de: |
+        Viele Befehle brauchen mehr als ihren Namen. Nach dem Befehl folgen, jeweils durch ein Leerzeichen getrennt:
+
+        - **Argumente** – *womit* der Befehl arbeiten soll, z. B. ein Text oder ein Verzeichnis,
+        - **Optionen** – *wie* er arbeiten soll. Sie beginnen mit `-`.
+
+        ```
+        {user}@rootcamp:~$ echo Hello
+        Hello
+        {user}@rootcamp:~$ uname
+        Linux
+        {user}@rootcamp:~$ uname -r
+        6.12.122+deb13-cloud-amd64
+        ```
+
+        `echo` gibt seine Argumente wieder aus. `uname` zeigt den Namen des Systems; mit der Option `-r` (*release*) zeigt es stattdessen die Version des Kernels.
+
+        `ls` (*list*) zeigt, was in einem Verzeichnis liegt. Ohne Argument zeigt es das Verzeichnis, in dem du gerade bist; `ls welcome` zeigt das Verzeichnis `welcome`.
+      en: |
+        Many commands need more than their name. After the command follow, each separated by a space:
+
+        - **arguments** – *what* the command should work with, e.g. a text or a directory,
+        - **options** – *how* it should work. They start with `-`.
+
+        ```
+        {user}@rootcamp:~$ echo Hello
+        Hello
+        {user}@rootcamp:~$ uname
+        Linux
+        {user}@rootcamp:~$ uname -r
+        6.12.122+deb13-cloud-amd64
+        ```
+
+        `echo` prints its arguments. `uname` shows the name of the system; with the option `-r` (*release*) it shows the version of the kernel instead.
+
+        `ls` (*list*) shows what is in a directory. Without an argument it shows the directory you are in; `ls welcome` shows the directory `welcome`.
+    more:
+      de: |
+        Zwischen Befehl, Optionen und Argumenten muss mindestens ein Leerzeichen stehen: `uname-r` ist für die Shell ein einziges Wort – und einen Befehl mit diesem Namen gibt es nicht. Mehrere Leerzeichen hintereinander stören dagegen nicht.
+
+        Welche Optionen ein Befehl kennt, steht in seiner Hilfe. Wie du sie liest, lernst du in Modul 4.
+      en: |
+        There must be at least one space between the command, its options and its arguments: to the shell, `uname-r` is one single word – and there is no command with that name. Several spaces in a row, on the other hand, do no harm.
+
+        Which options a command knows is written in its help. You will learn how to read it in module 4.
+    glossary:
+      - term: argument
+        de: Angabe nach dem Befehl, *womit* er arbeitet, z. B. ein Dateiname. Beispiel `welcome` in `ls welcome`.
+        en: Something after the command that says *what* it works with, e.g. a file name. Example `welcome` in `ls welcome`.
+      - term: option
+        de: Angabe, die verändert, *wie* ein Befehl arbeitet. Beginnt mit `-` (z. B. `-r`) oder `--` (z. B. `--all`). Auch *Schalter* (englisch auch *flag*).
+        en: Something that changes *how* a command works. Starts with `-` (e.g. `-r`) or `--` (e.g. `--all`). Also called a *flag* or *switch*.
+      - term: directory
+        de: Verzeichnis – ein Behälter für Dateien und weitere Verzeichnisse (unter Windows *Ordner*).
+        en: A container for files and other directories (on Windows called a *folder*).
+    reference:
+      - { cmd: "echo TEXT", de: "gibt TEXT aus", en: "prints TEXT" }
+      - { cmd: "uname -r", de: "zeigt die Kernel-Version (release)", en: "shows the kernel version (release)" }
+      - { cmd: "ls DIR", de: "zeigt den Inhalt eines Verzeichnisses (list)", en: "lists the contents of a directory" }
+      - { cmd: "ls -l DIR", de: "ausführliche Liste: Rechte, Besitzer, Größe, Datum (long)", en: "long listing: permissions, owner, size, date" }
+    setup: |
+      fresh_dir "$LL_HOME/welcome"
+      names=$(shuf -n "$(rand_num 4 7)" -e notes.txt todo.txt shopping-list.txt letter.txt budget.csv recipe.txt photo.jpg song.mp3 report.pdf)
+      count=0
+      for f in $names; do
+        count=$((count + 1))
+        head -c "$(rand_num 100 900)" /dev/urandom | base64 | put_file "$LL_HOME/welcome/$f"
+      done
+      big=$(printf '%s\n' $names | shuf -n 1)
+      head -c "$(rand_num 4000 9000)" /dev/urandom | base64 | put_file "$LL_HOME/welcome/$big"
+      state_set first-count "$count"
+      state_set first-big "$big"
+    tasks:
+      - id: echo
+        goal:
+          de: |
+            Lass `echo` den Satz `I am learning Linux` ausgeben.
+          en: |
+            Make `echo` print the sentence `I am learning Linux`.
+        objectives:
+          - text: { de: "Die Shell hat `I am learning Linux` ausgegeben", en: "The shell printed `I am learning Linux`" }
+            sticky: true
+            check: last_cmd_matches 'I am learning Linux' && last_exit_is 0
+        hints:
+          - de: "Der Befehl ist `echo`, der Satz ist sein Argument. Dazwischen steht ein Leerzeichen."
+            en: "The command is `echo`, the sentence is its argument. There is a space between them."
+          - de: "Tippe `echo I am learning Linux` und drücke [[Enter]]."
+            en: "Type `echo I am learning Linux` and press [[Enter]]."
+        solution:
+          commands: echo I am learning Linux
+          note:
+            de: "`echo` gibt seine Argumente durch Leerzeichen getrennt wieder aus. `echo \"I am learning Linux\"` mit Anführungszeichen funktioniert genauso."
+            en: "`echo` prints its arguments, separated by spaces. `echo \"I am learning Linux\"` with quotes works the same way."
+        debrief:
+          de: "Genau genommen hat `echo` hier vier Argumente bekommen (`I`, `am`, `learning`, `Linux`) und sie mit Leerzeichen wieder zusammengesetzt. `echo` wirst du oft brauchen, um zu sehen, was die Shell aus einer Eingabe macht."
+          en: "Strictly speaking, `echo` got four arguments here (`I`, `am`, `learning`, `Linux`) and joined them with spaces again. You will often use `echo` to see what the shell makes of something you type."
+        tests:
+          pass:
+            - run: echo I am learning Linux
+            - run: echo "I am learning Linux"
+            - run: printf 'I am learning Linux\n'
+          fail:
+            - run: echo I am learning
+            - run: echo i am learning linux
+
+      - id: kernel
+        goal:
+          de: |
+            Welche Version hat der Linux-Kernel dieses Systems? Finde es mit `uname` und der passenden Option heraus und trage die Version ein.
+          en: |
+            Which version is the Linux kernel of this system? Find out with `uname` and the right option and enter the version.
+        objectives:
+          - text: { de: "Kernel-Version", en: "Kernel version" }
+            answer: true
+            check: answer_is "$(uname -r)"
+        feedback:
+          - when: answer_is Linux linux
+            de: "`Linux` ist der Name des Systems. Gesucht ist die Version des Kernels – dafür braucht `uname` eine Option."
+            en: "`Linux` is the name of the system. The version of the kernel is wanted – for that, `uname` needs an option."
+        hints:
+          - de: "Ohne Option zeigt `uname` nur den Namen des Systems. Die Erklärung oben nennt die Option für die Version."
+            en: "Without an option, `uname` only shows the name of the system. The explanation above names the option for the version."
+          - de: "Tippe `uname -r`. Kopieren kannst du die Ausgabe, indem du sie mit der Maus markierst und [[Ctrl+Shift+C]] drückst."
+            en: "Type `uname -r`. You can copy the output by selecting it with the mouse and pressing [[Ctrl+Shift+C]]."
+        solution:
+          commands: uname -r
+          note:
+            de: "`-r` steht für *release*. `uname -a` (*all*) zeigt alle Angaben auf einmal, darunter auch die Version."
+            en: "`-r` stands for *release*. `uname -a` (*all*) shows all details at once, including the version."
+        debrief:
+          de: "Die Zahlen vorne (z. B. `6.12.122`) sind die Version des Kernels selbst; `deb13` heißt: gebaut für Debian 13. `cloud-amd64` steht für Debians schlanken Kernel für virtuelle Maschinen auf 64-Bit-PCs. Auf einem normalen Debian-PC fehlt das `cloud`: Dort endet die Version auf `-amd64`."
+          en: "The numbers at the front (e.g. `6.12.122`) are the version of the kernel itself; `deb13` means: built for Debian 13. `cloud-amd64` stands for Debian's slim kernel for virtual machines on 64-bit PCs. On a normal Debian PC the `cloud` is missing: there the version ends in `-amd64`."
+        tests:
+          pass:
+            - { run: uname -r, answer_cmd: "uname -r" }
+            - { answer_cmd: "uname -a | cut -d' ' -f3" }
+          fail:
+            - answer: Linux
+              feedback: 0
+            - answer: "13"
+
+      - id: count
+        goal:
+          de: |
+            In deinem persönlichen Verzeichnis gibt es ein Verzeichnis `welcome`. Wie viele Dateien liegen darin? Schau mit `ls` nach.
+          en: |
+            In your personal directory there is a directory called `welcome`. How many files are in it? Look with `ls`.
+        objectives:
+          - text: { de: "Anzahl der Dateien in `welcome`", en: "Number of files in `welcome`" }
+            answer: true
+            check: answer_is_number "$(state_get first-count)"
+        hints:
+          - de: "`ls` allein zeigt, was in deinem persönlichen Verzeichnis liegt – dort siehst du `welcome`. Gib `ls` den Namen `welcome` als Argument."
+            en: "`ls` on its own shows what is in your personal directory – there you see `welcome`. Give `ls` the name `welcome` as an argument."
+          - de: "Tippe `ls welcome` und zähle die Namen in der Ausgabe."
+            en: "Type `ls welcome` and count the names in the output."
+        solution:
+          commands: ls welcome
+          note:
+            de: "`welcome` ist das Argument: Es sagt `ls`, welches Verzeichnis es zeigen soll."
+            en: "`welcome` is the argument: it tells `ls` which directory to show."
+        debrief:
+          de: "`ls` sortiert die Namen alphabetisch und schreibt sie platzsparend nebeneinander. In Modul 7 lernst du, wie ein Befehl wie `ls welcome | wc -l` für dich zählt."
+          en: "`ls` sorts the names alphabetically and writes them next to each other to save space. In module 7 you will learn how a command like `ls welcome | wc -l` counts for you."
+        tests:
+          pass:
+            - { run: ls welcome, answer_cmd: "state_get first-count" }
+            - { answer_cmd: "ls {home}/welcome | wc -l" }
+          fail:
+            - answer: "0"
+            - answer_cmd: "echo $(( $(state_get first-count) + 1 ))"
+
+      - id: largest
+        goal:
+          de: |
+            Eine Datei in `welcome` ist viel größer als die anderen. Die Option `-l` (*long*) lässt `ls` zu jeder Datei mehr Angaben zeigen, darunter die Größe in Byte. Wie heißt die größte Datei?
+          en: |
+            One file in `welcome` is much bigger than the others. The option `-l` (*long*) makes `ls` show more details about each file, among them the size in bytes. What is the name of the biggest file?
+        objectives:
+          - text: { de: "Name der größten Datei", en: "Name of the biggest file" }
+            answer: true
+            check: answer_is "$(state_get first-big)" "welcome/$(state_get first-big)"
+        hints:
+          - de: "Erst die Option, dann das Argument: `ls -l welcome`."
+            en: "First the option, then the argument: `ls -l welcome`."
+          - de: "Die Größe in Byte ist die Zahl direkt vor dem Datum. Suche die größte Zahl; der Name steht am Ende derselben Zeile."
+            en: "The size in bytes is the number right before the date. Look for the biggest number; the name is at the end of the same line."
+        solution:
+          commands: ls -l welcome
+          note:
+            de: "`-l` ist eine Option, `welcome` ein Argument. Die fünfte Spalte ist die Größe in Byte, die letzte der Name."
+            en: "`-l` is an option, `welcome` an argument. The fifth column is the size in bytes, the last one the name."
+        debrief:
+          de: "Die anderen Spalten von `ls -l` (Rechte, Besitzer, Gruppe) lernst du in Modul 2 und Modul 14 kennen. Ein anderer Weg: `ls -lS welcome` sortiert gleich nach Größe."
+          en: "You will get to know the other columns of `ls -l` (permissions, owner, group) in modules 2 and 14. Another way: `ls -lS welcome` sorts by size right away."
+        tests:
+          pass:
+            - { run: ls -l welcome, answer_cmd: "state_get first-big" }
+            - { answer_cmd: "ls -S {home}/welcome | head -n 1" }
+          fail:
+            - answer_cmd: "ls -S {home}/welcome | tail -n 1"
+            - answer: welcome
+
+  # ---------------------------------------------------------------- 1.3 --
+  - id: errors
+    title:
+      de: Fehlermeldungen lesen
+      en: Reading error messages
+    explain:
+      de: |
+        Fehler gehören zum Lernen. Wenn etwas nicht klappt, sagt Linux dir meist genau, warum – auf Englisch und knapp. Eine Fehlermeldung ist fast immer so aufgebaut: **Programm: Objekt: Grund**.
+
+        ```
+        {user}@rootcamp:~$ ls notes
+        ls: cannot access 'notes': No such file or directory
+        ```
+
+        Hier beschwert sich das Programm `ls` über `notes`, und der Grund ist: *Datei oder Verzeichnis existiert nicht*.
+
+        Außerdem meldet jeder Befehl beim Beenden einen **Exit-Status**, eine Zahl: `0` heißt „hat geklappt“, alles andere heißt „Fehler“. Du siehst ihn mit `echo $?` – aber nur direkt nach dem Befehl, denn `$?` gilt immer für den letzten Befehl.
+
+        ```
+        {user}@rootcamp:~$ echo $?
+        2
+        ```
+      en: |
+        Errors are part of learning. When something does not work, Linux usually tells you exactly why – in short English. An error message is almost always built like this: **program: object: reason**.
+
+        ```
+        {user}@rootcamp:~$ ls notes
+        ls: cannot access 'notes': No such file or directory
+        ```
+
+        Here the program `ls` complains about `notes`, and the reason is: *no file or directory with this name exists*.
+
+        In addition, every command reports an **exit status** when it ends, a number: `0` means "it worked", anything else means "error". You see it with `echo $?` – but only right after the command, because `$?` always belongs to the last command.
+
+        ```
+        {user}@rootcamp:~$ echo $?
+        2
+        ```
+    more:
+      de: |
+        Auf einer deutschen Tastatur: `$` ist [[Shift+4]], `?` ist [[Shift+ß]].
+
+        Steht vor einer Meldung `-bash:`, kommt sie von der Shell selbst (das `-` zeigt, dass es eine *Login-Shell* ist). Das passiert vor allem, wenn sie einen Befehl gar nicht findet.
+
+        Die Fehlermeldungen sind absichtlich nicht übersetzt: Genau diese englischen Texte findest du in Anleitungen und Foren, und mit ihnen kannst du im Internet nach Lösungen suchen.
+      en: |
+        On a German keyboard, `$` is [[Shift+4]] and `?` is [[Shift+ß]].
+
+        If the message starts with `-bash:`, it comes from the shell itself (the `-` shows that it is a *login shell*). This happens mainly when it cannot find a command at all.
+
+        The messages are in English on purpose: exactly these texts appear in guides and forums, and you can search the internet for them.
+    glossary:
+      - term: exit status
+        de: Zahl, die ein Befehl beim Beenden meldet. `0` = Erfolg, sonst Fehler. Steht danach in `$?`.
+        en: The number a command reports when it ends. `0` = success, anything else = error. Afterwards it is in `$?`.
+      - term: command not found
+        de: "Meldung der Shell: Einen Befehl mit diesem Namen gibt es nicht (Tippfehler? Groß-/Kleinschreibung?). Exit-Status 127."
+        en: "The shell's message: there is no command with this name (a typo? upper/lower case?). Exit status 127."
+      - term: No such file or directory
+        de: "Fehlergrund: Datei oder Verzeichnis existiert nicht (unter diesem Namen, an diesem Ort)."
+        en: "Error reason: the file or directory does not exist (under this name, in this place)."
+      - term: Permission denied
+        de: "Fehlergrund: Zugriff verweigert – du hast nicht die nötigen Rechte."
+        en: "Error reason: you do not have the permissions that are needed."
+    reference:
+      - { cmd: "echo $?", de: "zeigt den Exit-Status des letzten Befehls (0 = Erfolg)", en: "shows the exit status of the last command (0 = success)" }
+    tasks:
+      - id: not-found
+        goal:
+          de: |
+            Linux unterscheidet Groß- und Kleinschreibung. Tippe `Date` – mit großem **D** – und lies, was die Shell antwortet.
+          en: |
+            Linux is case-sensitive. Type `Date` – with a capital **D** – and read what the shell answers.
+        objectives:
+          - text: { de: "Die Shell hat `command not found` gemeldet", en: "The shell reported `command not found`" }
+            sticky: true
+            check: last_exit_is 127
+        hints:
+          - de: "Tippe genau `Date` (großes D, dann `ate`) und drücke [[Enter]]."
+            en: "Type exactly `Date` (capital D, then `ate`) and press [[Enter]]."
+          - de: "Die Meldung beginnt mit `-bash:` – sie kommt also von der Shell, nicht von einem Programm."
+            en: "The message starts with `-bash:` – so it comes from the shell, not from a program."
+        solution:
+          commands: Date
+          note:
+            de: "`-bash: Date: command not found` – die Shell (`bash`) hat keinen Befehl namens `Date` gefunden. `date` dagegen gibt es."
+            en: "`-bash: Date: command not found` – the shell (`bash`) found no command called `Date`. `date`, on the other hand, exists."
+        debrief:
+          de: "`command not found` bedeutet fast immer: vertippt, falsche Groß-/Kleinschreibung, oder das Programm ist nicht installiert. Der Exit-Status ist dann `127`. Auch Dateinamen unterscheiden Groß- und Kleinschreibung: `Notes.txt` und `notes.txt` sind zwei verschiedene Dateien."
+          en: "`command not found` almost always means: a typo, wrong upper/lower case, or the program is not installed. The exit status is then `127`. File names are case-sensitive as well: `Notes.txt` and `notes.txt` are two different files."
+        review: false
+        tests:
+          pass:
+            - run: Date
+            - run: WHOAMI
+          fail:
+            - run: date
+            - run: ls nothing-here
+
+      - id: status
+        goal:
+          de: |
+            Führe `ls nothing-here` aus – ein Verzeichnis, das es nicht gibt. Lass dir **gleich danach** mit `echo $?` den Exit-Status zeigen. Welche Zahl ist es?
+          en: |
+            Run `ls nothing-here` – a directory that does not exist. **Right after that**, show the exit status with `echo $?`. Which number is it?
+        objectives:
+          - text: { de: "Exit-Status von `ls nothing-here`", en: "Exit status of `ls nothing-here`" }
+            answer: true
+            check: answer_is_number 2
+        feedback:
+          - when: answer_is 0
+            de: "`0` ist der Exit-Status von `echo` selbst – oder von einem Befehl, der geklappt hat. `$?` gilt immer nur für den letzten Befehl: Führe `echo $?` direkt nach `ls nothing-here` aus."
+            en: "`0` is the exit status of `echo` itself – or of a command that worked. `$?` always belongs to the last command only: run `echo $?` right after `ls nothing-here`."
+        hints:
+          - de: "Zwei Befehle nacheinander: erst `ls nothing-here`, dann `echo $?`. Dazwischen nichts anderes."
+            en: "Two commands one after the other: first `ls nothing-here`, then `echo $?`. Nothing else in between."
+          - de: "`$?` tippst du auf einer deutschen Tastatur mit [[Shift+4]] und [[Shift+ß]]."
+            en: "On a German keyboard you type `$?` with [[Shift+4]] and [[Shift+ß]]."
+        solution:
+          commands: |
+            ls nothing-here
+            echo $?
+          note:
+            de: "`ls` meldet `2` für „ernstes Problem“, etwa ein fehlendes Verzeichnis. Ein zweites `echo $?` zeigt `0` – den Status des ersten `echo`."
+            en: "`ls` reports `2` for a \"serious problem\" such as a missing directory. A second `echo $?` shows `0` – the status of the first `echo`."
+        debrief:
+          de: "Jedes Programm legt selbst fest, welche Zahl welchen Fehler bedeutet; nur `0` heißt immer Erfolg. Skripte prüfen den Exit-Status, um zu entscheiden, wie es weitergeht – das lernst du in Modul 20."
+          en: "Every program decides itself which number means which error; only `0` always means success. Scripts check the exit status to decide what to do next – you will learn that in module 20."
+        tests:
+          pass:
+            - { run: "ls nothing-here; echo $?", answer: "2" }
+            - { answer_cmd: "ls /nothing-here >/dev/null 2>&1; echo $?" }
+          fail:
+            - answer: "0"
+              feedback: 0
+            - answer: "127"
+
+      - id: permission
+        goal:
+          de: |
+            Versuche mit `ls /root` hineinzuschauen, was im Verzeichnis `/root` liegt. Das klappt nicht. Welcher **Grund** steht in der Fehlermeldung (der Teil nach dem letzten Doppelpunkt)?
+          en: |
+            Try to look at what is in the directory `/root` with `ls /root`. It does not work. Which **reason** does the error message give (the part after the last colon)?
+        objectives:
+          - text: { de: "Grund aus der Fehlermeldung", en: "Reason from the error message" }
+            answer: true
+            check: answer_is_i "Permission denied" "Permission denied."
+        feedback:
+          - when: answer_matches "^ls" || answer_matches "cannot open"
+            de: "Das ist der Anfang der Meldung (Programm und Objekt). Gesucht ist nur der Grund – das Stück nach dem **letzten** Doppelpunkt."
+            en: "That is the beginning of the message (program and object). Only the reason is wanted – the part after the **last** colon."
+        hints:
+          - de: "Die Meldung hat drei Teile, getrennt durch Doppelpunkte: `ls` : `cannot open directory '/root'` : Grund."
+            en: "The message has three parts separated by colons: `ls` : `cannot open directory '/root'` : reason."
+          - de: "Der Grund besteht aus zwei englischen Wörtern und heißt übersetzt „Zugriff verweigert“."
+            en: "The reason is two English words meaning \"access refused\"."
+        solution:
+          commands: ls /root
+          note:
+            de: "`ls: cannot open directory '/root': Permission denied` – `/root` ist das persönliche Verzeichnis des Administrators (root). Andere Benutzer dürfen nicht hineinschauen."
+            en: "`ls: cannot open directory '/root': Permission denied` – `/root` is the personal directory of the administrator (root). Other users may not look inside."
+        debrief:
+          de: "`Permission denied` heißt: Es gibt das Ziel, aber du darfst nicht. Wer was darf, lernst du in Modul 14; wie man als Administrator arbeitet, in Modul 13. Der Exit-Status ist auch hier `2`."
+          en: "`Permission denied` means: the target exists, but you are not allowed. You will learn who may do what in module 14, and how to work as the administrator in module 13. The exit status is `2` here, too."
+        tests:
+          pass:
+            - { run: ls /root, answer: "Permission denied" }
+            - { answer: "permission denied" }
+          fail:
+            - answer: "No such file or directory"
+            - answer: "ls: cannot open directory '/root'"
+              feedback: 0
+
+  # ---------------------------------------------------------------- 1.4 --
+  - id: keys
+    title:
+      de: Weniger tippen, schneller abbrechen
+      en: Type less, stop faster
+    explain:
+      de: |
+        Drei Tasten nimmst du ab jetzt ständig:
+
+        | Taste | Wirkung |
+        |---|---|
+        | [[Tab]] | ergänzt einen angefangenen Befehl oder Namen. Zweimal [[Tab]] zeigt alle Möglichkeiten. |
+        | [[↑]] / [[↓]] | blättert durch die Befehle, die du schon getippt hast. [[Enter]] führt den gezeigten Befehl noch einmal aus. |
+        | [[Ctrl+C]] | bricht den laufenden Befehl ab. |
+
+        Ein Beispiel: `sleep 60` wartet 60 Sekunden, bis die Eingabeaufforderung zurückkommt. Mit [[Ctrl+C]] musst du nicht warten:
+
+        ```
+        {user}@rootcamp:~$ sleep 60
+        ^C
+        {user}@rootcamp:~$
+        ```
+
+        In Anleitungen steht für [[Ctrl+C]] meist `Ctrl+C` oder kurz `^C`.
+      en: |
+        From now on you will use three keys all the time:
+
+        | Key | Effect |
+        |---|---|
+        | [[Tab]] | completes a command or name you have started. Pressing [[Tab]] twice shows all possibilities. |
+        | [[↑]] / [[↓]] | goes through the commands you have already typed. [[Enter]] runs the shown command again. |
+        | [[Ctrl+C]] | stops the running command. |
+
+        An example: `sleep 60` waits 60 seconds before the prompt comes back. With [[Ctrl+C]] you don't have to wait:
+
+        ```
+        {user}@rootcamp:~$ sleep 60
+        ^C
+        {user}@rootcamp:~$
+        ```
+
+        In guides, [[Ctrl+C]] is often written as `Ctrl+C` or just `^C`.
+    more:
+      de: |
+        **Kopieren und Einfügen:** Im Linux-Terminal ist [[Ctrl+C]] „abbrechen“, nicht „kopieren“. Zum Kopieren markierst du Text mit der Maus und drückst [[Ctrl+Shift+C]]; einfügen mit [[Ctrl+Shift+V]] oder einem Rechtsklick. In diesem Fenster geht es zusätzlich wie im Windows-Terminal: [[Ctrl+C]] kopiert, *solange Text markiert ist*, und [[Ctrl+V]] fügt ein.
+
+        **Sonderzeichen auf der deutschen Tastatur:** `~` = [[AltGr]] und die Taste `+`, `|` = [[AltGr+<]], `\` = [[AltGr+ß]], `{ }` = [[AltGr+7]]/[[AltGr+0]], `[ ]` = [[AltGr+8]]/[[AltGr+9]], `@` = [[AltGr+Q]]. Die vollständige Liste findest du unter *Hilfe → Sonderzeichen*.
+
+        **Noch mehr Tasten:** [[Ctrl+L]] leert den Bildschirm (wie der Befehl `clear`), [[Ctrl+A]] und [[Ctrl+E]] springen an den Anfang und das Ende der Zeile, [[Ctrl+U]] löscht alles links vom Cursor, [[Ctrl+R]] sucht in den früheren Befehlen.
+      en: |
+        **Copy and paste:** in a Linux terminal, [[Ctrl+C]] means "stop", not "copy". To copy, select text with the mouse and press [[Ctrl+Shift+C]]; paste with [[Ctrl+Shift+V]] or a right click. In this window it also works like in Windows Terminal: [[Ctrl+C]] copies *while text is selected*, and [[Ctrl+V]] pastes.
+
+        **Special characters on a German keyboard:** `~` = [[AltGr]] and the `+` key, `|` = [[AltGr+<]], `\` = [[AltGr+ß]], `{ }` = [[AltGr+7]]/[[AltGr+0]], `[ ]` = [[AltGr+8]]/[[AltGr+9]], `@` = [[AltGr+Q]]. You find the full list under *Help → Special characters*.
+
+        **More keys:** [[Ctrl+L]] clears the screen (like the command `clear`), [[Ctrl+A]] and [[Ctrl+E]] jump to the start and the end of the line, [[Ctrl+U]] deletes everything left of the cursor, [[Ctrl+R]] searches the earlier commands.
+    glossary:
+      - term: tab completion
+        de: Automatisches Ergänzen von Befehlen und Namen mit der [[Tab]]-Taste.
+        en: Completing commands and names automatically with the [[Tab]] key.
+      - term: history
+        de: Liste der Befehle, die du schon eingegeben hast. Mit [[↑]]/[[↓]] blättern, mit `history` anzeigen.
+        en: The list of commands you have already typed. Go through it with [[↑]]/[[↓]], show it with `history`.
+    reference:
+      - { cmd: "sleep N", de: "wartet N Sekunden", en: "waits N seconds" }
+      - { cmd: "history", de: "zeigt die zuletzt eingegebenen Befehle", en: "shows the commands you typed recently" }
+      - { cmd: "clear", de: "leert den Bildschirm (auch [[Ctrl+L]])", en: "clears the screen (also [[Ctrl+L]])" }
+    setup: |
+      remove "$LL_HOME"/welcome/a-directory-with-a-very-long-name-*
+      put_dir "$LL_HOME/welcome"
+      num=$(rand_num 100000 999999)
+      put_dir "$LL_HOME/welcome/a-directory-with-a-very-long-name-$num"
+      state_set first-tab "$num"
+    tasks:
+      - id: tab
+        goal:
+          de: |
+            In `welcome` liegt ein Verzeichnis mit einem sehr langen Namen, der mit `a-directory` beginnt. Tippe `ls welcome/a-d` und drücke dann [[Tab]], statt weiterzutippen. Welche Zahl steckt im Namen?
+          en: |
+            In `welcome` there is a directory with a very long name that starts with `a-directory`. Type `ls welcome/a-d` and then press [[Tab]] instead of typing on. Which number is part of the name?
+        objectives:
+          - text: { de: "Zahl im Verzeichnisnamen", en: "Number in the directory name" }
+            answer: true
+            check: answer_is_number "$(state_get first-tab)"
+        hints:
+          - de: "Tippe `ls welcome/a-d` und drücke [[Tab]], ohne [[Enter]]. Die Shell schreibt den Rest des Namens für dich."
+            en: "Type `ls welcome/a-d` and press [[Tab]], without [[Enter]]. The shell writes the rest of the name for you."
+          - de: "Passiert nichts? Drücke [[Tab]] zweimal: Dann zeigt die Shell alle passenden Namen. Auch `ls welcome` zeigt den Namen."
+            en: "Nothing happens? Press [[Tab]] twice: the shell then shows all matching names. `ls welcome` shows the name, too."
+        solution:
+          commands: ls welcome/a-directory-with-a-very-long-name-
+          note:
+            de: "Tippe nur den Anfang (`ls welcome/a-d`) und drücke [[Tab]]. Die Zahl ist bei jedem anders."
+            en: "Type only the beginning (`ls welcome/a-d`) and press [[Tab]]. The number is different for everyone."
+        debrief:
+          de: "[[Tab]] spart nicht nur Tipparbeit, es verhindert auch Tippfehler: Ergänzt die Shell nichts, stimmt meist schon der Anfang nicht. Das funktioniert auch für Befehle: `whoa` [[Tab]]."
+          en: "[[Tab]] does not only save typing, it also prevents typos: if the shell completes nothing, the beginning is usually already wrong. It works for commands, too: `whoa` [[Tab]]."
+        tests:
+          pass:
+            - { run: "ls welcome/a-directory-with-a-very-long-name-*", answer_cmd: "state_get first-tab" }
+            - { answer_cmd: "ls {home}/welcome | grep -o 'long-name-[0-9]*' | cut -d- -f3" }
+          fail:
+            - answer: "123456"
+            - answer: "a-directory"
+
+      - id: history
+        goal:
+          de: |
+            Hole mit [[↑]] einen früheren Befehl zurück, statt ihn neu zu tippen: Führe noch einmal `uname -r` aus. (Hast du `uname -r` noch nie ausgeführt, tippe es einmal und hole es dann zurück.)
+          en: |
+            Bring back an earlier command with [[↑]] instead of typing it again: run `uname -r` once more. (If you have never run `uname -r`, type it once and then bring it back.)
+        objectives:
+          - text: { de: "`uname -r` ausgeführt", en: "Ran `uname -r`" }
+            sticky: true
+            check: last_cmd_matches '^[[:space:]]*uname[[:space:]]+-r[[:space:]]*$' && last_exit_is 0
+        hints:
+          - de: "Drücke im Terminal mehrmals [[↑]], bis `uname -r` erscheint, dann [[Enter]]."
+            en: "Press [[↑]] in the terminal several times until `uname -r` appears, then [[Enter]]."
+          - de: "Mit `history` siehst du alle bisherigen Befehle mit Nummern. `!` gefolgt von der Nummer führt einen davon noch einmal aus."
+            en: "`history` shows all earlier commands with numbers. `!` followed by the number runs one of them again."
+        solution:
+          commands: uname -r
+          note:
+            de: "Mit [[↑]] zurückholen und mit [[Enter]] ausführen. Wer die Nummer aus `history` kennt, kann auch `!NUMMER` tippen."
+            en: "Bring it back with [[↑]] and run it with [[Enter]]. If you know its number from `history`, you can also type `!NUMBER`."
+        debrief:
+          de: "Die History speichert die Shell beim Beenden in der Datei `~/.bash_history`. So sind deine Befehle auch morgen noch da. [[Ctrl+R]] sucht darin: Tippe ein Stück eines alten Befehls."
+          en: "When it ends, the shell saves the history in the file `~/.bash_history`. That way your commands are still there tomorrow. [[Ctrl+R]] searches in it: type part of an old command."
+        review: false
+        tests:
+          pass:
+            - run: uname -r
+            - { run: "uname -r", last_cmd: "uname   -r" }
+          fail:
+            - run: uname
+            - run: uname -a
+
+      - id: interrupt
+        goal:
+          de: |
+            Starte `sleep 300` – der Befehl würde fünf Minuten warten. Warte nicht, sondern brich ihn ab.
+          en: |
+            Start `sleep 300` – the command would wait five minutes. Don't wait, stop it instead.
+        objectives:
+          - text: { de: "`sleep` mit [[Ctrl+C]] abgebrochen", en: "Stopped `sleep` with [[Ctrl+C]]" }
+            sticky: true
+            check: last_exit_is 130 && last_cmd_matches '^[[:space:]]*sleep'
+        hints:
+          - de: "Solange `sleep` läuft, kommt keine Eingabeaufforderung. Die Tabelle oben nennt die Taste zum Abbrechen."
+            en: "While `sleep` runs, no prompt appears. The table above names the key for stopping."
+          - de: "Drücke [[Ctrl+C]], während `sleep` läuft."
+            en: "Press [[Ctrl+C]] while `sleep` is running."
+        solution:
+          commands: |
+            sleep 300
+            # then press Ctrl+C
+          note:
+            de: "[[Ctrl+C]] schickt dem laufenden Programm das Signal *Interrupt* (Unterbrechung). Der Exit-Status ist dann `130`."
+            en: "[[Ctrl+C]] sends the running program the signal *interrupt*. The exit status is then `130`."
+        debrief:
+          de: "[[Ctrl+C]] ist dein Notausgang für fast alles, was hängt oder zu lange dauert. Was Signale genau sind, lernst du in Modul 17."
+          en: "[[Ctrl+C]] is your emergency exit for almost anything that hangs or takes too long. You will learn what signals are in module 17."
+        tests:
+          pass:
+            - { run: "true", exit: 130, last_cmd: "sleep 300" }
+            - { run: "timeout -s INT 1 sleep 300", exit: 130, last_cmd: "sleep 300" }
+          fail:
+            - run: sleep 1
+            - { run: "true", exit: 130, last_cmd: "cat" }
+
+  # ---------------------------------------------------------------- 1.5 --
+  - id: stuck
+    title:
+      de: Festgefahren? So kommst du wieder heraus
+      en: Stuck? How to get out again
+    explain:
+      de: |
+        Manchmal sieht es so aus, als würde nichts mehr gehen. Fast immer wartet dann ein Programm auf etwas:
+
+        | Du siehst … | Bedeutung | Ausweg |
+        |---|---|---|
+        | nichts, keine Eingabeaufforderung | ein Programm läuft oder wartet auf Eingabe | [[Ctrl+D]] (Eingabe beenden) oder [[Ctrl+C]] (abbrechen) |
+        | `>` am Zeilenanfang | die Shell wartet auf den Rest des Befehls, z. B. ein schließendes `"` | den Befehl vervollständigen oder [[Ctrl+C]] |
+        | Text über den ganzen Bildschirm, unten `:`, `(END)` oder der Dateiname | ein Betrachter wie `less` | [[q]] |
+
+        `cat` ohne Argument liest zum Beispiel einfach mit, was du tippst, und gibt jede Zeile wieder aus – so lange, bis du mit [[Ctrl+D]] sagst: Ende der Eingabe.
+
+        Eine ausführliche Übersicht findest du jederzeit unter *Hilfe → Festgefahren?*.
+
+        Hast du bei einer Aufgabe aus Versehen etwas gelöscht oder verändert? Dann wähle im Menü *Aufgabe → Aufgabe neu vorbereiten*: Die Übungsdateien der Aufgabe werden neu angelegt.
+      en: |
+        Sometimes it looks as if nothing works any more. Almost always a program is waiting for something:
+
+        | You see … | Meaning | Way out |
+        |---|---|---|
+        | nothing, no prompt | a program is running or waiting for input | [[Ctrl+D]] (end the input) or [[Ctrl+C]] (stop) |
+        | `>` at the start of the line | the shell waits for the rest of the command, e.g. a closing `"` | complete the command or press [[Ctrl+C]] |
+        | text over the whole screen, `:`, `(END)` or the file name at the bottom | a viewer like `less` | [[q]] |
+
+        For example, `cat` without an argument simply reads along with what you type and prints every line again – until you say "end of input" with [[Ctrl+D]].
+
+        You can find a longer overview at any time under *Help → Stuck?*.
+
+        Did you delete or change something by mistake while working on a task? Then choose *Task → Re-prepare task* in the menu: the task's practice files are created again.
+    more:
+      de: |
+        Weitere Fallen: [[Ctrl+S]] hält in manchen Terminals die Ausgabe an – dann scheint alles eingefroren; [[Ctrl+Q]] lässt sie weiterlaufen. In den Editoren `vim` und `nano` hilft [[Ctrl+C]] nicht: `nano` beendest du mit [[Ctrl+X]], `vim` mit [[Esc]] und dann `:q!` und [[Enter]]. Beides lernst du in Modul 6.
+
+        Und wenn wirklich gar nichts mehr hilft: *Terminal → Shell neu starten* im Menü.
+      en: |
+        More traps: in some terminals [[Ctrl+S]] stops the output – then everything seems frozen; [[Ctrl+Q]] lets it continue. In the editors `vim` and `nano`, [[Ctrl+C]] does not help: you leave `nano` with [[Ctrl+X]], `vim` with [[Esc]] followed by `:q!` and [[Enter]]. You will learn both in module 6.
+
+        And if really nothing helps: *Terminal → Restart shell* in the menu.
+    glossary:
+      - term: less
+        de: Betrachter für lange Texte. Blättern mit Leertaste und Pfeiltasten, beenden mit [[q]].
+        en: A viewer for long texts. Scroll with the space bar and the arrow keys, quit with [[q]].
+      - term: end of input
+        de: "Signal an ein Programm, dass keine weiteren Eingaben kommen: [[Ctrl+D]] am Anfang einer Zeile (englisch *end of file*, EOF)."
+        en: "Tells a program that no more input will come: [[Ctrl+D]] at the start of a line (end of file, EOF)."
+    reference:
+      - { cmd: "cat", de: "ohne Argument: gibt jede eingegebene Zeile wieder aus, bis [[Ctrl+D]]", en: "without an argument: prints every line you type, until [[Ctrl+D]]" }
+      - { cmd: "less FILE", de: "zeigt eine Datei seitenweise an; beenden mit [[q]]", en: "shows a file page by page; quit with [[q]]" }
+    tasks:
+      - id: end-input
+        goal:
+          de: |
+            Starte `cat` ohne Argument. Tippe eine Zeile Text und drücke [[Enter]] – `cat` wiederholt sie. Beende danach die Eingabe so, dass `cat` sich ordentlich verabschiedet (Exit-Status `0`).
+          en: |
+            Start `cat` without an argument. Type a line of text and press [[Enter]] – `cat` repeats it. Then end the input so that `cat` finishes properly (exit status `0`).
+        objectives:
+          - text: { de: "`cat` mit [[Ctrl+D]] beendet", en: "Ended `cat` with [[Ctrl+D]]" }
+            sticky: true
+            check: last_cmd_matches '^[[:space:]]*cat[[:space:]]*$' && last_exit_is 0
+        feedback:
+          - when: last_cmd_matches '^[[:space:]]*cat[[:space:]]*$' && last_exit_is 130
+            de: "Du hast `cat` mit [[Ctrl+C]] abgebrochen. Das ist ein Notausgang – hier soll `cat` aber erfahren, dass die Eingabe zu Ende ist."
+            en: "You stopped `cat` with [[Ctrl+C]]. That is an emergency exit – here, however, `cat` should learn that the input has ended."
+        hints:
+          - de: "Die Tabelle oben nennt zwei Auswege. Einer davon *beendet die Eingabe* statt das Programm abzubrechen."
+            en: "The table above names two ways out. One of them *ends the input* instead of stopping the program."
+          - de: "Drücke am Anfang einer leeren Zeile [[Ctrl+D]]."
+            en: "Press [[Ctrl+D]] at the start of an empty line."
+        solution:
+          commands: |
+            cat
+            # type a line, press Enter, then press Ctrl+D
+          note:
+            de: "[[Ctrl+D]] am Zeilenanfang bedeutet „Ende der Eingabe“. `cat` hat dann alles gelesen und endet normal."
+            en: "[[Ctrl+D]] at the start of a line means \"end of input\". `cat` has then read everything and ends normally."
+        debrief:
+          de: "Vorsicht: [[Ctrl+D]] direkt an der Eingabeaufforderung der Shell beendet die Shell selbst – auch sie liest ja Eingaben. In diesem Fenster genügt dann [[Enter]] für eine neue Shell."
+          en: "Careful: [[Ctrl+D]] right at the shell's prompt ends the shell itself – it reads input, too. In this window, [[Enter]] then starts a new shell."
+        tests:
+          pass:
+            - { run: "echo hello | cat", last_cmd: "cat" }
+            - { run: "cat < /dev/null", last_cmd: "cat " }
+          fail:
+            - { run: "true", exit: 130, last_cmd: "cat", feedback: 0 }
+            - run: "cat /etc/hostname"
+
+      - id: continuation
+        goal:
+          de: |
+            Tippe `echo "Hello` – **ohne** schließendes Anführungszeichen – und drücke [[Enter]]. Die Shell zeigt `>` und wartet auf den Rest. Brich diese Eingabe ab.
+          en: |
+            Type `echo "Hello` – **without** a closing quote – and press [[Enter]]. The shell shows `>` and waits for the rest. Cancel this input.
+        objectives:
+          - text: { de: "Eingabe mit [[Ctrl+C]] abgebrochen", en: "Cancelled the input with [[Ctrl+C]]" }
+            sticky: true
+            check: last_exit_is 130
+        hints:
+          - de: "Das `>` heißt: Der Befehl ist noch nicht fertig. Die Tabelle oben nennt die Taste zum Abbrechen."
+            en: "The `>` means: the command is not finished yet. The table above names the key for cancelling."
+          - de: "Drücke [[Ctrl+C]], während `>` angezeigt wird."
+            en: "Press [[Ctrl+C]] while `>` is shown."
+        solution:
+          commands: |
+            echo "Hello
+            # the shell shows >, now press Ctrl+C
+          note:
+            de: "Die Shell wartet auf das schließende `\"`. [[Ctrl+C]] verwirft die ganze angefangene Eingabe."
+            en: "The shell is waiting for the closing `\"`. [[Ctrl+C]] throws away the whole unfinished input."
+        debrief:
+          de: "Statt abzubrechen, hättest du auch `\"` tippen und [[Enter]] drücken können – dann gibt `echo` den Text samt Zeilenumbruch aus. Das `>` begegnet dir oft, wenn ein Anführungszeichen fehlt."
+          en: "Instead of cancelling, you could also have typed `\"` and pressed [[Enter]] – then `echo` prints the text including a line break. You will often meet the `>` when a quote is missing."
+        review: false
+        tests:
+          pass:
+            - { run: "true", exit: 130, last_cmd: "" }
+            - { run: "timeout -s INT 1 sleep 5", exit: 130, last_cmd: "" }
+          fail:
+            - run: echo "Hello"
+            - run: echo Hello
+
+      - id: viewer
+        goal:
+          de: |
+            Öffne mit `less /etc/os-release` die Datei, in der steht, welches System hier läuft. Suche die Zeile `PRETTY_NAME`, beende `less` und trage den Text zwischen den Anführungszeichen ein.
+          en: |
+            Open the file that says which system this is with `less /etc/os-release`. Find the line `PRETTY_NAME`, quit `less` and enter the text between the quotes.
+        objectives:
+          - text: { de: "Wert von `PRETTY_NAME`", en: "Value of `PRETTY_NAME`" }
+            answer: true
+            check: answer_is_i "$(. /etc/os-release; printf '%s' "$PRETTY_NAME")" "\"$(. /etc/os-release; printf '%s' "$PRETTY_NAME")\""
+        feedback:
+          - when: answer_matches '^PRETTY_NAME'
+            de: "Gesucht ist nur der Text **zwischen** den Anführungszeichen, ohne `PRETTY_NAME=`."
+            en: "Only the text **between** the quotes is wanted, without `PRETTY_NAME=`."
+        hints:
+          - de: "In `less` blätterst du mit den Pfeiltasten. Die Datei ist kurz; `PRETTY_NAME` steht ganz oben."
+            en: "In `less` you scroll with the arrow keys. The file is short; `PRETTY_NAME` is at the very top."
+          - de: "Beenden mit [[q]]. Dann den Text in Anführungszeichen ins Antwortfeld schreiben, z. B. `Debian GNU/Linux …`."
+            en: "Quit with [[q]]. Then write the quoted text into the answer field, e.g. `Debian GNU/Linux …`."
+        solution:
+          commands: less /etc/os-release
+          note:
+            de: "In `less` mit [[q]] beenden. Der Wert lautet `Debian GNU/Linux 13 (trixie)`."
+            en: "Quit `less` with [[q]]. The value is `Debian GNU/Linux 13 (trixie)`."
+        debrief:
+          de: "`/etc/os-release` gibt es auf fast jedem Linux-System; dort findest du immer heraus, welche Distribution in welcher Version läuft. `less` begegnet dir oft – auch Hilfeseiten (`man`) werden darin angezeigt."
+          en: "`/etc/os-release` exists on almost every Linux system; there you can always find out which distribution in which version is running. You will meet `less` often – help pages (`man`) are shown in it, too."
+        tests:
+          pass:
+            - { answer: "Debian GNU/Linux 13 (trixie)" }
+            - { answer_cmd: "grep PRETTY_NAME /etc/os-release | cut -d'\"' -f2" }
+          fail:
+            - { answer: "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"", feedback: 0 }
+            - answer: "Debian"
+
+  # ---------------------------------------------------------------- 1.6 --
+  - id: review
+    title:
+      de: "Wiederholung: Erste Schritte"
+      en: "Review: first steps"
+    explain:
+      de: |
+        Hier wiederholst du, was du in diesem Modul gelernt hast – mit weniger Anleitung. Du brauchst nur, was du schon kennst:
+
+        `date`, `whoami`, `hostname`, `echo`, `uname`, `ls`, `less`, `echo $?`, [[Tab]], [[↑]], [[Ctrl+C]], [[Ctrl+D]], [[q]].
+
+        Wenn du hängen bleibst: Lies die Fehlermeldung, schau in die Eingabeaufforderung, und nutze die Tipps erst danach.
+      en: |
+        Here you repeat what you have learnt in this module – with less guidance. You only need what you already know:
+
+        `date`, `whoami`, `hostname`, `echo`, `uname`, `ls`, `less`, `echo $?`, [[Tab]], [[↑]], [[Ctrl+C]], [[Ctrl+D]], [[q]].
+
+        If you get stuck: read the error message, look at the prompt, and only then use the hints.
+    setup: |
+      remove "$LL_HOME/welcome/inbox"
+      put_dir "$LL_HOME/welcome"
+      put_dir "$LL_HOME/welcome/inbox"
+      n=$(rand_num 5 12)
+      for i in $(seq 1 "$n"); do
+        printf 'message %s\n' "$i" | put_file "$LL_HOME/welcome/inbox/message-$(rand_code 4).txt"
+      done
+      state_set first-inbox "$n"
+    tasks:
+      - id: inbox
+        goal:
+          de: |
+            In `welcome` gibt es jetzt ein Verzeichnis `inbox`. Wie viele Dateien liegen darin?
+          en: |
+            There is now a directory `inbox` in `welcome`. How many files are in it?
+        objectives:
+          - text: { de: "Anzahl der Dateien in `welcome/inbox`", en: "Number of files in `welcome/inbox`" }
+            answer: true
+            check: answer_is_number "$(state_get first-inbox)"
+        hints:
+          - de: "Welcher Befehl zeigt, was in einem Verzeichnis liegt? Er braucht hier ein Argument."
+            en: "Which command shows what is in a directory? Here it needs an argument."
+          - de: "`ls welcome/inbox` – [[Tab]] hilft beim Tippen."
+            en: "`ls welcome/inbox` – [[Tab]] helps with typing."
+        solution:
+          commands: ls welcome/inbox
+          note:
+            de: "Das Argument ist diesmal ein Weg durch zwei Verzeichnisse: `welcome/inbox`. Wie solche Pfade funktionieren, lernst du in Modul 2."
+            en: "This time the argument is a way through two directories: `welcome/inbox`. You will learn how such paths work in module 2."
+        tests:
+          pass:
+            - { run: ls welcome/inbox, answer_cmd: "state_get first-inbox" }
+            - { answer_cmd: "ls {home}/welcome/inbox | wc -l" }
+          fail:
+            - answer: "1"
+            - answer_cmd: "echo $(( $(state_get first-inbox) - 1 ))"
+
+      - id: who-where
+        goal:
+          de: |
+            Schreib ins Antwortfeld, wer du bist und auf welchem Computer du arbeitest, in der Form `benutzer@rechner`.
+          en: |
+            Write in the answer field who you are and on which computer you are working, in the form `user@computer`.
+        objectives:
+          - text: { de: "`benutzer@rechner`", en: "`user@computer`" }
+            answer: true
+            check: answer_is "$LL_USER@$(hostname)"
+        hints:
+          - de: "Zwei Befehle aus Lektion 1 liefern die beiden Teile. Oder du liest sie direkt ab."
+            en: "Two commands from lesson 1 give you the two parts. Or you read them off directly."
+          - de: "Die Eingabeaufforderung beginnt genau mit dieser Form."
+            en: "The prompt starts with exactly this form."
+        solution:
+          commands: |
+            whoami
+            hostname
+          note:
+            de: "Die Antwort ist `{user}@rootcamp` – der Anfang deiner Eingabeaufforderung."
+            en: "The answer is `{user}@rootcamp` – the beginning of your prompt."
+        tests:
+          pass:
+            - { answer: "{user}@rootcamp" }
+            - { answer_cmd: "echo \"$(id -un {user})@$(hostname)\"" }
+          fail:
+            - answer: "rootcamp@{user}"
+            - answer: "root@rootcamp"
+
+      - id: version
+        goal:
+          de: |
+            Welche Debian-Version läuft hier, ganz genau? Die Nummer steht in der Datei `/etc/debian_version`.
+          en: |
+            Which Debian version is running here, exactly? The number is in the file `/etc/debian_version`.
+        objectives:
+          - text: { de: "Debian-Version aus `/etc/debian_version`", en: "Debian version from `/etc/debian_version`" }
+            answer: true
+            check: answer_is "$(cat /etc/debian_version)"
+        feedback:
+          - when: answer_is 13 trixie
+            de: "Gesucht ist die genaue Nummer aus der Datei, mit Punkt."
+            en: "The exact number from the file is wanted, with the dot."
+        hints:
+          - de: "Mit welchem Programm hast du in diesem Modul schon eine Datei unter `/etc` angesehen?"
+            en: "Which program did you already use in this module to look at a file under `/etc`?"
+          - de: "`less /etc/debian_version` – und danach [[q]]."
+            en: "`less /etc/debian_version` – and then [[q]]."
+        solution:
+          commands: less /etc/debian_version
+          note:
+            de: "Die Datei enthält nur eine Zeile, z. B. `13.5`. Kürzer geht es mit `cat /etc/debian_version` – `cat` lernst du in Modul 3 kennen."
+            en: "The file contains just one line, e.g. `13.5`. `cat /etc/debian_version` is shorter – you will get to know `cat` in module 3."
+        tests:
+          pass:
+            - { answer_cmd: "cat /etc/debian_version" }
+            - { run: "less /etc/debian_version < /dev/null", answer_cmd: "head -n1 /etc/debian_version" }
+          fail:
+            - { answer: "13", feedback: 0 }
+            - answer: "Debian"
+
+      - id: status-130
+        goal:
+          de: |
+            Welchen Exit-Status hat `sleep 100`, wenn du den Befehl vorzeitig abbrichst? Probiere es aus.
+          en: |
+            Which exit status does `sleep 100` have when you stop it early? Try it out.
+        objectives:
+          - text: { de: "Exit-Status nach dem Abbrechen", en: "Exit status after stopping" }
+            answer: true
+            check: answer_is_number 130
+        hints:
+          - de: "Starte `sleep 100`, brich ab, und frag sofort danach `$?` ab."
+            en: "Start `sleep 100`, stop it, and right after that ask for `$?`."
+          - de: "[[Ctrl+C]] bricht ab, `echo $?` zeigt den Status."
+            en: "[[Ctrl+C]] stops it, `echo $?` shows the status."
+        solution:
+          commands: |
+            sleep 100
+            # press Ctrl+C
+            echo $?
+          note:
+            de: "130 = 128 + 2. Die 2 ist die Nummer des Signals *Interrupt*, das [[Ctrl+C]] schickt."
+            en: "130 = 128 + 2. The 2 is the number of the *interrupt* signal that [[Ctrl+C]] sends."
+        debrief:
+          de: "Damit kennst du drei wichtige Exit-Status: `0` (Erfolg), `127` (Befehl nicht gefunden) und `130` (mit [[Ctrl+C]] abgebrochen)."
+          en: "Now you know three important exit statuses: `0` (success), `127` (command not found) and `130` (stopped with [[Ctrl+C]])."
+        tests:
+          pass:
+            - { answer: "130" }
+            - { answer_cmd: "timeout --preserve-status -s INT 1 sleep 100; echo $?" }
+          fail:
+            - answer: "0"
+            - answer: "1"

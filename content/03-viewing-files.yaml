@@ -1,0 +1,2087 @@
+id: viewing-files
+title:
+  de: Dateien ansehen und der Verzeichnisbaum
+  en: Reading files and the directory tree
+description:
+  de: Dateien ganz, seitenweise oder nur Anfang und Ende lesen, Zeilen zählen, Dateitypen erkennen – und wissen, wo Linux was ablegt.
+  en: Read files as a whole, page by page or only their beginning and end, count lines, recognise file types – and know where Linux keeps what.
+
+functions: |
+  # Sets the variable title to a random book title such as "The Silent River"
+  # or "An Island in Oslo" (a variable, not output: fast in long loops).
+  book_title() {
+    local adj=(Silent Hidden Last Golden Quiet Broken Distant Forgotten Little Secret Wild Northern Burning Frozen Empty Painted Lost Second Hollow Crimson)
+    local noun=(River Garden Island Letter Bridge Harbour Forest Mirror Window Lantern Orchard Kingdom Tower Station Valley Winter Summer Promise Voyage Shadow)
+    local place=(Lisbon Oslo Vienna Prague Dublin Krakow Bergen Porto Riga Tallinn)
+    local n=${noun[RANDOM % ${#noun[@]}]} p=${place[RANDOM % ${#place[@]}]}
+    if [ $((RANDOM % 3)) -ne 0 ]; then title="The ${adj[RANDOM % ${#adj[@]}]} $n"
+    elif [[ $n == [AEIOU]* ]]; then title="An $n in $p"
+    else title="A $n in $p"; fi
+  }
+  # Two tiny binary files: a PNG picture (8 x 8 pixels) and a WAV sound.
+  png_picture() { printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR42mNgYEjDgYaUBADdzxmBA1Uc+AAAAABJRU5ErkJggg==' | base64 -d; }
+  wav_sound() { printf '%s' 'UklGRkQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSAAAACAoMCggGBAYICgwKCAYEBggKDAoIBgQGCAoMCggGBAYA==' | base64 -d; }
+  # The day number from answers like "12", "Day 12" or "Tag 12." (fails otherwise).
+  answer_day() { [[ "$(answer)" =~ ^(([Dd]ay|[Tt]ag)[[:space:]]*)?0*([0-9]+)\.?$ ]] && printf '%s' "${BASH_REMATCH[3]}"; }
+  # The answer as a bare file name: lower case, without a path and without .txt
+  # ("~/library/reviews/Anna.txt" gives "anna").
+  answer_base() { local a; a=$(answer); a=${a,,}; a=${a##*/}; printf '%s' "${a%.txt}"; }
+  # The answer is the book number $1 (like B-1234), with or without "B-".
+  answer_is_book() { [ -n "$1" ] && answer_is_i "$1" "${1#B-}"; }
+  # The last word of the answer is $1, ignoring case ("code X7K2P9" counts).
+  answer_ends_with_i() { local a; a=$(answer); a=${a##* }; [ -n "$1" ] && [ "${a,,}" = "${1,,}" ]; }
+  # The answer as an entry of /boot: without "/boot/" in front and "/" at the end.
+  boot_entry() { local a; a=$(answer); a=${a#/}; a=${a#boot/}; printf '%s' "${a%/}"; }
+  # The network cards of the system, without lo (one name per line).
+  net_cards() { ls /sys/class/net | grep -vx lo; }
+
+lessons:
+  # ---------------------------------------------------------------- 3.1 --
+  - id: cat
+    title:
+      de: Eine ganze Datei anzeigen
+      en: Showing a whole file
+    explain:
+      de: |
+        Eine **Datei** (englisch *file*) speichert Daten unter einem Namen. Viele Dateien unter Linux enthalten reinen **Text**: Einstellungen, Listen, Notizen. Den ganzen Inhalt einer Textdatei gibt `cat` aus (von *concatenate*, aneinanderhängen):
+
+        ```
+        {user}@rootcamp:~$ cat library/notices/welcome.txt
+        Welcome to the city library!
+        Please be quiet in the reading room.
+        ```
+
+        Gibst du `cat` mehrere Dateien, zeigt es sie direkt hintereinander. Die Option `-n` (*number*) nummeriert die Zeilen:
+
+        ```
+        {user}@rootcamp:~$ cat -n library/notices/welcome.txt
+             1  Welcome to the city library!
+             2  Please be quiet in the reading room.
+        ```
+
+        `cat` zeigt nur Dateien. Bei einem Verzeichnis meldet es `Is a directory` – hineinschauen kannst du mit `ls`.
+      en: |
+        A **file** stores data under a name. Many files on Linux contain plain **text**: settings, lists, notes. `cat` prints the whole content of a text file (from *concatenate*, to chain together):
+
+        ```
+        {user}@rootcamp:~$ cat library/notices/welcome.txt
+        Welcome to the city library!
+        Please be quiet in the reading room.
+        ```
+
+        If you give `cat` several files, it shows them right after each other. The option `-n` (*number*) numbers the lines:
+
+        ```
+        {user}@rootcamp:~$ cat -n library/notices/welcome.txt
+             1  Welcome to the city library!
+             2  Please be quiet in the reading room.
+        ```
+
+        `cat` only shows files. For a directory it reports `Is a directory` – to look inside, use `ls`.
+    more:
+      de: |
+        **Warum „aneinanderhängen“?** Ursprünglich war `cat` dafür gedacht, mehrere Dateien zu einer zusammenzufügen. Wie du das Ergebnis in eine neue Datei schreibst, lernst du in Modul 7.
+
+        **Lange Dateien:** `cat` gibt alles auf einmal aus. Bei einer langen Datei läuft der Anfang oben aus dem Fenster hinaus. Dann ist `less` die bessere Wahl – mehr dazu in der nächsten Lektion.
+
+        **Tastatur:** Die Tilde `~` tippst du auf der deutschen Tastatur mit [[AltGr++]]. Weitere Zeichen findest du unter *Hilfe → Sonderzeichen*.
+      en: |
+        **Why "chain together"?** Originally, `cat` was meant for joining several files into one. You will learn how to write the result into a new file in module 7.
+
+        **Long files:** `cat` prints everything at once. With a long file, the beginning scrolls out of the top of the window. Then `less` is the better choice – more about it in the next lesson.
+
+        **Keyboard:** on a German keyboard you type the tilde `~` with [[AltGr++]]. You find more characters under *Help → Special characters*.
+    glossary:
+      - term: file
+        de: Datei – Daten unter einem Namen, z. B. ein Text, ein Bild oder ein Programm.
+        en: Data stored under a name, e.g. a text, a picture or a program.
+      - term: text file
+        de: Textdatei – eine Datei aus lesbaren Zeichen, in Zeilen geordnet. Du liest sie mit `cat` oder `less`.
+        en: A file made of readable characters, arranged in lines. You read it with `cat` or `less`.
+    reference:
+      - { cmd: "cat FILE", de: "gibt den ganzen Inhalt einer Datei aus", en: "prints the whole content of a file" }
+      - { cmd: "cat FILE1 FILE2", de: "gibt mehrere Dateien direkt hintereinander aus", en: "prints several files right after each other" }
+      - { cmd: "cat -n FILE", de: "gibt eine Datei mit Zeilennummern aus", en: "prints a file with line numbers" }
+    setup: |
+      # empty_dir keeps a directory the learner stands in valid
+      for d in notices orders rules clubs; do empty_dir "$LL_HOME/library/$d"; done
+      printf '%s\n' "Welcome to the city library!" "Please be quiet in the reading room." \
+        | put_file "$LL_HOME/library/notices/welcome.txt"
+
+      # opening hours: one random day is closed
+      closed=$(rand_pick Monday Tuesday Wednesday Thursday Friday Saturday Sunday)
+      {
+        echo "City library - opening hours"
+        echo
+        for d in Monday Tuesday Wednesday Thursday Friday Saturday Sunday; do
+          case $d in
+            "$closed") t="closed" ;;
+            Thursday)  t="10:00 - 20:00" ;;
+            Saturday)  t="10:00 - 14:00" ;;
+            Sunday)    t="12:00 - 16:00" ;;
+            *)         t=" 9:00 - 18:00" ;;
+          esac
+          printf '%-10s %s\n' "$d" "$t"
+        done
+      } | put_file "$LL_HOME/library/notices/opening-hours.txt"
+      case $closed in
+        Monday) de=Montag ;; Tuesday) de=Dienstag ;; Wednesday) de=Mittwoch ;;
+        Thursday) de=Donnerstag ;; Friday) de=Freitag ;; Saturday) de=Samstag ;; *) de=Sonntag ;;
+      esac
+      state_set view-closed "$closed"
+      state_set view-closed-de "$de"
+
+      # two order lists with exactly one book in common
+      mapfile -t t < <(shuf -e "The Silent River" "A Map of Small Islands" "Winter in Lisbon" \
+        "The Last Lighthouse" "Clockwork Gardens" "The Paper Bridge" "Salt and Stars" \
+        "The Night Train to Oslo" "Under the Linden Tree" "Letters from the Coast" "The Glass Orchard" \
+        "Seven Quiet Rooms" "The Copper Kettle" "Rain over Hamburg" "The Long Way North" \
+        "Birds of the Harbour" "A Year in the Mountains" "The Blue Notebook" "Morning in Vienna" \
+        "The Wooden Compass" "Snow on the Rooftops" "The Orange Bicycle")
+      { echo "Books to order - Anna"; printf '%s\n' "${t[@]:0:5}" | shuf; } \
+        | put_file "$LL_HOME/library/orders/anna.txt"
+      { echo "Books to order - Ben"; printf '%s\n' "${t[0]}" "${t[@]:5:5}" | shuf; } \
+        | put_file "$LL_HOME/library/orders/ben.txt"
+      state_set view-shared "${t[0]}"
+      state_set view-single "$(printf '%s\n' "${t[@]:1:9}")"
+
+      # house rules (a directory with one file in it)
+      borrow=$(rand_pick 5 6 8 10 12 15)
+      put_file "$LL_HOME/library/rules/house-rules.txt" <<EOF
+      House rules of the city library
+
+      1. Please be quiet in the reading rooms.
+      2. No food in the library. Drinks only in closed bottles.
+      3. You may borrow up to $borrow books at the same time.
+      4. The loan period is 4 weeks.
+      5. Phones must be on silent mode.
+      6. Please put books you have read on the return trolley.
+      EOF
+      state_set view-borrow "$borrow"
+
+      # reading club list: "Moby Dick" in a random line (line 1 is the heading)
+      mapfile -t c < <(shuf -n "$(rand_num 14 20)" -e "Pride and Prejudice" "Jane Eyre" "Dracula" \
+        "The Time Machine" "Treasure Island" "Little Women" "Emma" "Middlemarch" "Great Expectations" \
+        "Wuthering Heights" "The Odyssey" "Robinson Crusoe" "Anna Karenina" "Don Quixote" \
+        "The Jungle Book" "Heidi" "Peter Pan" "Black Beauty" "The Secret Garden" \
+        "Alice in Wonderland" "Oliver Twist" "Sense and Sensibility")
+      pos=$(rand_num 4 $(( ${#c[@]} + 1 )))
+      lines=("Reading club - books for next year" "${c[@]}")
+      printf '%s\n' "${lines[@]:0:pos-1}" "Moby Dick" "${lines[@]:pos-1}" \
+        | put_file "$LL_HOME/library/clubs/reading-club.txt"
+      state_set view-moby "$pos"
+    tasks:
+      - id: hours
+        goal:
+          de: |
+            Zeige mit `cat` die Datei `~/library/notices/opening-hours.txt` an. An welchem Wochentag ist die Bibliothek geschlossen?
+          en: |
+            Show the file `~/library/notices/opening-hours.txt` with `cat`. On which day of the week is the library closed?
+        objectives:
+          - text: { de: "Tag, an dem die Bibliothek geschlossen ist", en: "Day on which the library is closed" }
+            answer: true
+            check: answer_is_i "$(state_get view-closed)" "$(state_get view-closed-de)"
+        hints:
+          - de: "Der Dateiname ist das Argument von `cat`. [[Tab]] hilft beim Tippen: `cat ~/library/no` und dann [[Tab]]."
+            en: "The file name is the argument of `cat`. [[Tab]] helps with typing: `cat ~/library/no` and then [[Tab]]."
+          - de: "Tippe `cat ~/library/notices/opening-hours.txt`. Suche in der Ausgabe die Zeile mit `closed`."
+            en: "Type `cat ~/library/notices/opening-hours.txt`. Look for the line with `closed` in the output."
+        solution:
+          commands: cat ~/library/notices/opening-hours.txt
+          note:
+            de: "`cat` gibt den ganzen Text aus. Der Tag vor `closed` ist die Antwort; du darfst ihn auf Englisch oder Deutsch eintragen. `cd ~/library/notices` und danach `cat opening-hours.txt` geht genauso."
+            en: "`cat` prints the whole text. The day in front of `closed` is the answer. `cd ~/library/notices` followed by `cat opening-hours.txt` works just as well."
+        debrief:
+          de: "Kurze Textdateien wie diese gibt es unter Linux überall – auch die Einstellungen des Systems stehen meist in solchen Dateien. Für kurze Dateien ist `cat` der schnellste Weg, sie zu lesen."
+          en: "Short text files like this one are everywhere on Linux – even the system settings are usually kept in files like it. For short files, `cat` is the quickest way to read them."
+        tests:
+          pass:
+            - { run: "cat library/notices/opening-hours.txt", answer_cmd: "state_get view-closed" }
+            - { run: "cd library/notices && cat opening-hours.txt", answer_cmd: "state_get view-closed-de" }
+            - { answer_cmd: "grep closed {home}/library/notices/opening-hours.txt | cut -d' ' -f1 | tr a-z A-Z" }
+            # the learner made ~/library a link to /etc: the setup must not write into /etc
+            - before: "rm -rf {home}/library && ln -s /etc {home}/library && chown -h {user}: {home}/library"
+              run: "cat ~/library/notices/opening-hours.txt"
+              answer_cmd: "[ ! -e /etc/notices ] && [ ! -L {home}/library ] && state_get view-closed"
+            # a file stands where a practice directory belongs
+            - before: "rm -rf {home}/library && mkdir -p {home}/library && echo junk > {home}/library/notices && chown -R {user}: {home}/library"
+              run: "cat ~/library/notices/opening-hours.txt"
+              answer_cmd: "state_get view-closed"
+          fail:
+            - answer: closed
+            - answer_cmd: "[ \"$(state_get view-closed)\" = Monday ] && echo Tuesday || echo Monday"
+            - answer_cmd: "[ \"$(state_get view-closed)\" = Friday ] && echo Donnerstag || echo Freitag"
+
+      - id: two-files
+        goal:
+          de: |
+            Anna und Ben haben je eine Bestellliste geschrieben: `anna.txt` und `ben.txt` in `~/library/orders`. Zeige beide mit **einem** `cat`-Befehl an. Welches Buch steht auf beiden Listen?
+          en: |
+            Anna and Ben have each written an order list: `anna.txt` and `ben.txt` in `~/library/orders`. Show both with **one** `cat` command. Which book is on both lists?
+        objectives:
+          - text: { de: "Buch, das auf beiden Listen steht", en: "Book that is on both lists" }
+            answer: true
+            check: answer_is_i "$(state_get view-shared)"
+        feedback:
+          - when: '[ -n "$(answer)" ] && state_get view-single | grep -qixF -- "$(answer)"'
+            de: "Dieses Buch steht nur auf einer der beiden Listen."
+            en: "This book is on only one of the two lists."
+        hints:
+          - de: "Schreib beide Dateinamen hinter `cat`, getrennt durch ein Leerzeichen. Am einfachsten wechselst du vorher mit `cd ~/library/orders` in das Verzeichnis."
+            en: "Write both file names after `cat`, separated by a space. The easiest way is to change into the directory first with `cd ~/library/orders`."
+          - de: "`cat anna.txt ben.txt` im Verzeichnis `~/library/orders`. Vergleiche dann die Titel der beiden Listen."
+            en: "`cat anna.txt ben.txt` in the directory `~/library/orders`. Then compare the titles of the two lists."
+        solution:
+          commands: |
+            cd ~/library/orders
+            cat anna.txt ben.txt
+          note:
+            de: "`cat` gibt erst `anna.txt` aus, gleich danach `ben.txt` – ohne Trennzeile. Ohne `cd` geht es mit `cat ~/library/orders/anna.txt ~/library/orders/ben.txt`."
+            en: "`cat` prints `anna.txt` first and `ben.txt` right after it – without a separating line. Without `cd`, use `cat ~/library/orders/anna.txt ~/library/orders/ben.txt`."
+        debrief:
+          de: "Daher hat `cat` seinen Namen: Es hängt Dateien aneinander. Wo die zweite Datei beginnt, siehst du nur an ihrer Überschrift – `cat` selbst markiert das nicht."
+          en: "That is where `cat` gets its name: it chains files together. You can only tell where the second file starts by its heading – `cat` itself does not mark it."
+        tests:
+          pass:
+            - { run: "cd library/orders && cat anna.txt ben.txt", answer_cmd: "state_get view-shared" }
+            - { run: "cat ~/library/orders/ben.txt ~/library/orders/anna.txt", answer_cmd: "state_get view-shared | tr A-Z a-z" }
+            - { answer_cmd: "tail -q -n +2 {home}/library/orders/anna.txt {home}/library/orders/ben.txt | sort | uniq -d" }
+          fail:
+            - { answer_cmd: "state_get view-single | head -n 1", feedback: 0 }
+            - { answer_cmd: "state_get view-single | tail -n 1 | tr a-z A-Z", feedback: 0 }
+            - { answer: "anna.txt", feedback: none }
+
+      - id: rules
+        goal:
+          de: |
+            Die Hausordnung der Bibliothek liegt in `~/library/rules`. Versuche, sie mit `cat ~/library/rules` anzuzeigen, und lies die Meldung. Wie viele Bücher darfst du gleichzeitig ausleihen?
+          en: |
+            The library's house rules are in `~/library/rules`. Try to show them with `cat ~/library/rules` and read the message. How many books may you borrow at the same time?
+        objectives:
+          - text: { de: "Anzahl der Bücher", en: "Number of books" }
+            answer: true
+            check: answer_is_number "$(state_get view-borrow)"
+        feedback:
+          - when: answer_is_number 4
+            de: "4 Wochen ist die Leihfrist. Gefragt ist, wie viele Bücher du gleichzeitig ausleihen darfst."
+            en: "4 weeks is the loan period. The question is how many books you may borrow at the same time."
+        hints:
+          - de: "`Is a directory` heißt: `~/library/rules` ist ein Verzeichnis, keine Datei. Welche Datei liegt darin? Schau mit `ls` nach."
+            en: "`Is a directory` means: `~/library/rules` is a directory, not a file. Which file is inside? Look with `ls`."
+          - de: "`ls ~/library/rules` zeigt den Dateinamen. Gib dann den ganzen Pfad zur Datei an: `cat ~/library/rules/<Dateiname>`."
+            en: "`ls ~/library/rules` shows the file name. Then give the whole path to the file: `cat ~/library/rules/<file name>`."
+        solution:
+          commands: |
+            cat ~/library/rules
+            ls ~/library/rules
+            cat ~/library/rules/house-rules.txt
+          note:
+            de: "Die erste Zeile erzeugt die Meldung `cat: {home}/library/rules: Is a directory`. `ls` zeigt die Datei darin, die dritte Zeile gibt sie aus. Regel 3 nennt die Zahl."
+            en: "The first line produces the message `cat: {home}/library/rules: Is a directory`. `ls` shows the file inside, the third line prints it. Rule 3 gives the number."
+        debrief:
+          de: "Programm, Objekt, Grund: `cat` beschwert sich über `{home}/library/rules`, weil es ein Verzeichnis ist. Die Shell hat das `~` schon vorher durch den vollen Pfad ersetzt – darum steht er so in der Meldung."
+          en: "Program, object, reason: `cat` complains about `{home}/library/rules` because it is a directory. The shell had already replaced the `~` with the full path – that is why it appears like this in the message."
+        tests:
+          pass:
+            - steps:
+                - run: cat ~/library/rules
+                - run: ls ~/library/rules
+                - { run: "cat ~/library/rules/house-rules.txt", answer_cmd: "state_get view-borrow" }
+            - { run: "cd library/rules && cat house-rules.txt", answer_cmd: "sed -n 's/.*up to \\([0-9]*\\) books.*/\\1/p' {home}/library/rules/house-rules.txt" }
+          fail:
+            - { answer: "4", feedback: 0 }
+            - { run: "cat ~/library/rules", answer: "Is a directory" }
+            - { answer: "6. Please put books you have read on the return trolley.", feedback: none }
+
+      - id: numbers
+        goal:
+          de: |
+            Der Lesekreis hat eine Liste: `~/library/clubs/reading-club.txt`. In welcher Zeile steht `Moby Dick`? Lass `cat` die Zeilen nummerieren.
+          en: |
+            The reading club has a list: `~/library/clubs/reading-club.txt`. In which line is `Moby Dick`? Let `cat` number the lines.
+        objectives:
+          - text: { de: "Zeilennummer von `Moby Dick`", en: "Line number of `Moby Dick`" }
+            answer: true
+            check: answer_is_number "$(state_get view-moby)"
+        feedback:
+          - when: answer_is_number "$(( $(state_get view-moby) - 1 ))"
+            de: "Um eins zu wenig: Auch die Überschrift in der ersten Zeile ist eine Zeile."
+            en: "One too few: the heading in the first line is a line, too."
+        hints:
+          - de: "Die passende Option steht in der Erklärung oben. Optionen schreibst du vor den Dateinamen."
+            en: "The right option is in the explanation above. Options go in front of the file name."
+          - de: "`cat -n ~/library/clubs/reading-club.txt` – die Zahl links ist die Zeilennummer."
+            en: "`cat -n ~/library/clubs/reading-club.txt` – the number on the left is the line number."
+        solution:
+          commands: cat -n ~/library/clubs/reading-club.txt
+          note:
+            de: "`-n` schreibt vor jede Zeile ihre Nummer. Die Datei selbst ändert sich dabei nicht."
+            en: "`-n` writes its number in front of every line. The file itself does not change."
+        debrief:
+          de: "Zeilennummern brauchst du oft, zum Beispiel wenn eine Fehlermeldung `line 12` sagt. In Modul 10 lernst du `grep -n`: Es zeigt nur die passenden Zeilen, samt Nummer."
+          en: "You often need line numbers, for example when an error message says `line 12`. In module 10 you will learn `grep -n`: it shows only the matching lines, with their numbers."
+        tests:
+          pass:
+            - { run: "cat -n library/clubs/reading-club.txt", answer_cmd: "state_get view-moby" }
+            - { run: "cd ~/library/clubs && cat -n reading-club.txt", answer_cmd: "grep -n 'Moby Dick' {home}/library/clubs/reading-club.txt | cut -d: -f1" }
+          fail:
+            - { answer_cmd: "echo $(( $(state_get view-moby) - 1 ))", feedback: 0 }
+            - answer: Moby Dick
+            - answer_cmd: "echo $(( $(state_get view-moby) + 1 ))"
+
+  # ---------------------------------------------------------------- 3.2 --
+  - id: less
+    title:
+      de: Lange Dateien in Ruhe lesen
+      en: Reading long files at your own pace
+    explain:
+      de: |
+        Für lange Dateien nimmst du `less`, das du aus Modul 1 kennst. Es zeigt eine Datei Bildschirm für Bildschirm, und du steuerst es mit Tasten:
+
+        | Taste | Wirkung |
+        |---|---|
+        | [[Space]] / [[b]] | eine Seite vor / zurück (*back*) |
+        | [[↓]] / [[↑]] | eine Zeile vor / zurück |
+        | [[g]] / [[Shift+G]] | zum Anfang / zum Ende der Datei |
+        | `/Wort` und [[Enter]] | sucht nach *Wort* |
+        | [[n]] | springt zum nächsten Treffer (*next*) |
+        | [[q]] | beendet `less` (*quit*) |
+
+        Ein Beispiel: `less library/catalog.txt` öffnet den Katalog der Bibliothek. Tippst du `/Tolstoy` und [[Enter]], springt `less` zum ersten Treffer, zeigt ihn in der obersten Zeile und hebt ihn hervor. [[n]] springt zum nächsten. Gibt es keinen weiteren, steht unten `Pattern not found`. Am Ende der Datei steht unten `(END)`.
+
+        Die Suche unterscheidet Groß- und Kleinschreibung: `/tolstoy` findet `Tolstoy` nicht.
+      en: |
+        For long files, use `less`, which you know from module 1. It shows a file one screen at a time, and you control it with keys:
+
+        | Key | Effect |
+        |---|---|
+        | [[Space]] / [[b]] | one page forward / back |
+        | [[↓]] / [[↑]] | one line forward / back |
+        | [[g]] / [[Shift+G]] | to the beginning / to the end of the file |
+        | `/word` and [[Enter]] | searches for *word* |
+        | [[n]] | jumps to the next match |
+        | [[q]] | quits `less` |
+
+        An example: `less library/catalog.txt` opens the library's catalogue. If you type `/Tolstoy` and [[Enter]], `less` jumps to the first match, shows it in the top line and highlights it. [[n]] jumps to the next one. If there is none, the bottom line says `Pattern not found`. At the end of the file, the bottom line shows `(END)`.
+
+        The search is case-sensitive: `/tolstoy` does not find `Tolstoy`.
+    more:
+      de: |
+        **Auf der deutschen Tastatur** ist `/` [[Shift+7]].
+
+        **Weitere Tasten:** [[Shift+N]] springt zum vorigen Treffer, `?Wort` sucht rückwärts, [[h]] zeigt eine Hilfe mit allen Tasten. Eine Zahl vor [[g]] springt zu dieser Zeile, z. B. `50g`. Mit `less -N datei` zeigt `less` Zeilennummern an.
+
+        **`more`** ist der ältere Vorgänger von `less` und kann weniger. Daher das Wortspiel: *less is more*.
+
+        Auch die Hilfeseiten von `man` (Modul 4) erscheinen in `less` – mit denselben Tasten.
+      en: |
+        **On a German keyboard**, `/` is [[Shift+7]].
+
+        **More keys:** [[Shift+N]] jumps to the previous match, `?word` searches backwards, [[h]] shows a help page with all keys. A number in front of [[g]] jumps to that line, e.g. `50g`. With `less -N file`, `less` shows line numbers.
+
+        **`more`** is the older predecessor of `less` and can do less. Hence the pun: *less is more*.
+
+        The help pages of `man` (module 4) are shown in `less`, too – with the same keys.
+    glossary:
+      - term: pager
+        de: Programm, das einen langen Text seitenweise anzeigt, z. B. `less`. Deutsch auch *Textbetrachter*.
+        en: A program that shows a long text page by page, e.g. `less`.
+    reference:
+      - { cmd: "less FILE", de: "zeigt eine Datei Bildschirm für Bildschirm", en: "shows a file one screen at a time" }
+      - { cmd: "less: Space / b", de: "eine Seite vor / zurück blättern", en: "one page forward / back" }
+      - { cmd: "less: g / G", de: "zum Anfang / zum Ende der Datei", en: "to the beginning / end of the file" }
+      - { cmd: "less: /WORD, n", de: "nach WORD suchen; n springt zum nächsten Treffer", en: "search for WORD; n jumps to the next match" }
+      - { cmd: "less: q", de: "beendet `less`", en: "quits `less`" }
+    setup: |
+      # put_file below overwrites catalog.txt and moves a directory or link of that name aside
+      empty_dir "$LL_HOME/library/books"
+
+      # catalogue: 400 books, a few of them by well-known authors at random places
+      first=(Anna Ben Clara David Emma Felix Greta Hannah Ivan Julia Karl Lena Marta Nils Olga Paul Rosa Simon Tom Vera)
+      last=(Berg Fischer Hansen Novak Keller Lindqvist Moreau Brandt Costa Horvath Jensen Kowalski Larsen Meyer Olsen Petrov Quist Richter Sorensen Weber)
+      verne=("Five Weeks in a Balloon:1863" "Journey to the Centre of the Earth:1864" \
+        "From the Earth to the Moon:1865" "Twenty Thousand Leagues under the Seas:1870" \
+        "Around the World in Eighty Days:1872" "The Mysterious Island:1875")
+      nverne=$(rand_num 3 6)
+      mapfile -t pos < <(shuf -i 30-395 -n $((nverne + 3)))
+      mapfile -t vt < <(printf '%s\n' "${verne[@]}" | shuf -n "$nverne")
+      declare -A special
+      special[${pos[0]}]="Frankenstein:Mary Shelley:1818"
+      special[${pos[1]}]="War and Peace:Leo Tolstoy:1869"
+      special[${pos[2]}]="Anna Karenina:Leo Tolstoy:1878"
+      for k in $(seq 1 "$nverne"); do
+        v=${vt[k-1]}
+        special[${pos[k+2]}]="${v%:*}:Jules Verne:${v##*:}"
+      done
+      letters=ABCDEFGH
+      frank_shelf="${letters:RANDOM%8:1}-$((RANDOM % 40 + 1))"
+      checker=$(rand_pick "Jonas Wagner" "Mia Schulz" "Leon Hoffmann" "Sofia Becker" "Noah Koch" \
+        "Hanna Wolf" "Elias Neumann" "Lea Schwarz" "Finn Zimmermann" "Ida Braun")
+      {
+        echo "City library - catalogue"
+        printf '%-7s %-38s %-16s %-4s  %s\n' ID TITLE AUTHOR YEAR SHELF
+        for i in $(seq 1 400); do
+          shelf="${letters:RANDOM%8:1}-$((RANDOM % 40 + 1))"
+          if [ -n "${special[$i]:-}" ]; then
+            IFS=: read -r title author year <<< "${special[$i]}"
+            [ "$i" = "${pos[0]}" ] && shelf=$frank_shelf
+          else
+            book_title
+            author="${first[RANDOM % 20]} ${last[RANDOM % 20]}"
+            year=$((1950 + RANDOM % 76))
+          fi
+          printf 'B-%-5s %-38s %-16s %-4s  %s\n' $((1000 + i)) "$title" "$author" "$year" "$shelf"
+        done
+        echo "-- end of catalogue: 400 books, last checked by $checker --"
+      } | put_file "$LL_HOME/library/catalog.txt"
+      state_set view-frank-shelf "$frank_shelf"
+      state_set view-verne "$nverne"
+      state_set view-checker "$checker"
+
+      # the diary: the whale appears once, as the third line of a random day
+      sentences=("The wind came from the west." "The sea was calm all day." \
+        "I painted the railing on the gallery." "A fishing boat passed in the morning." \
+        "Fog came in after lunch." "I cleaned the big lamp." "The radio was quiet." \
+        "Rain hit the windows all night." "I counted the oil barrels." "Gulls sat on the rocks." \
+        "The barometer says a storm is coming." "I wrote a letter to my sister." \
+        "The supply boat did not come." "I repaired the door of the shed." \
+        "The stars were very bright tonight." "Waves broke over the pier." \
+        "I read an old book about ships." "Thick clouds hid the moon." \
+        "The lamp burned all night without problems." "I found a bottle on the beach.")
+      whale=$(rand_num 8 35)
+      {
+        echo "The diary of a lighthouse keeper"
+        echo
+        for day in $(seq 1 40); do
+          echo "Day $day"
+          mapfile -t s < <(printf '%s\n' "${sentences[@]}" | shuf -n $((3 + RANDOM % 3)))
+          for k in "${!s[@]}"; do
+            [ "$day" -eq "$whale" ] && [ "$k" -eq 2 ] && echo "In the afternoon I saw a whale near the rocks."
+            echo "${s[k]}"
+          done
+          echo
+        done
+      } | put_file "$LL_HOME/library/books/lighthouse-diary.txt"
+      state_set view-whale "$whale"
+    tasks:
+      - id: search
+        goal:
+          de: |
+            Öffne den Katalog mit `less ~/library/catalog.txt` und suche mit `/Frankenstein` nach dem Buch. In welchem Regal (Spalte `SHELF`) steht es? Beende `less` danach mit [[q]].
+          en: |
+            Open the catalogue with `less ~/library/catalog.txt` and search for the book with `/Frankenstein`. On which shelf (column `SHELF`) is it? Afterwards, quit `less` with [[q]].
+        objectives:
+          - text: { de: "Regal von *Frankenstein*", en: "Shelf of *Frankenstein*" }
+            answer: true
+            # H-35, h-35, H35 and H 35 all count
+            check: |
+              a=$(answer); a=${a^^}; s=$(state_get view-frank-shelf)
+              [ -n "$s" ] && [ "${a//[- ]/}" = "${s//-/}" ]
+        feedback:
+          - when: answer_matches '^[Bb]-? ?1[0-9]{3}$'
+            de: "Das ist die Nummer des Buchs (Spalte `ID`). Gesucht ist das Regal in der letzten Spalte (`SHELF`)."
+            en: "That is the number of the book (column `ID`). The shelf in the last column (`SHELF`) is wanted."
+        hints:
+          - de: "In `less` tippst du `/`, dann das Suchwort, dann [[Enter]]. Unten im Fenster siehst du, was du tippst."
+            en: "In `less`, type `/`, then the search word, then [[Enter]]. You see what you type at the bottom of the window."
+          - de: "`/Frankenstein` und [[Enter]]. Die Zeile mit dem Treffer steht dann ganz oben; das Regal ist der letzte Eintrag darin, z. B. `C-17`."
+            en: "`/Frankenstein` and [[Enter]]. The matching line is then at the very top; the shelf is the last entry in it, e.g. `C-17`."
+        solution:
+          commands: |
+            less ~/library/catalog.txt
+            # type /Frankenstein and press Enter, read the shelf, then press q
+          note:
+            de: "`/` startet die Suche, [[Enter]] führt sie aus. [[q]] beendet `less`."
+            en: "`/` starts the search, [[Enter]] runs it. [[q]] quits `less`."
+        debrief:
+          de: "Mit `cat` wären die 400 Zeilen einfach durchgerauscht. In `less` bleibt die Datei stehen, und die Suche bringt dich direkt an die richtige Stelle."
+          en: "With `cat`, the 400 lines would simply have rushed past. In `less` the file stays put, and the search takes you straight to the right place."
+        tests:
+          pass:
+            - { run: "less ~/library/catalog.txt < /dev/null > /dev/null", answer_cmd: "state_get view-frank-shelf" }
+            - { answer_cmd: "grep Frankenstein {home}/library/catalog.txt | awk '{print tolower($NF)}'" }
+            - { answer_cmd: "state_get view-frank-shelf | tr -d -" }
+            # a directory stands where the catalogue belongs
+            - before: "rm -rf {home}/library/catalog.txt && mkdir -p {home}/library/catalog.txt/old && chown -R {user}: {home}/library"
+              run: "less ~/library/catalog.txt < /dev/null > /dev/null"
+              answer_cmd: "state_get view-frank-shelf"
+          fail:
+            - { answer_cmd: "grep Frankenstein {home}/library/catalog.txt | awk '{print $1}'", feedback: 0 }
+            - { answer: "1818", feedback: none }
+            - answer_cmd: "s=$(state_get view-frank-shelf); [ \"${s%-*}\" = A ] && echo B-${s#*-} || echo A-${s#*-}"
+
+      - id: count
+        goal:
+          de: |
+            Im Katalog stehen mehrere Bücher von Jules Verne. Suche nach `Verne` und springe mit [[n]] von Treffer zu Treffer, bis `Pattern not found` erscheint. Wie viele Bücher von Verne gibt es?
+          en: |
+            The catalogue contains several books by Jules Verne. Search for `Verne` and jump from match to match with [[n]] until `Pattern not found` appears. How many books by Verne are there?
+        objectives:
+          - text: { de: "Anzahl der Bücher von Jules Verne", en: "Number of books by Jules Verne" }
+            answer: true
+            check: answer_is_number "$(state_get view-verne)"
+        feedback:
+          - when: answer_is_number "$(( $(state_get view-verne) - 1 ))"
+            de: "Das ist einer zu wenig – vermutlich fehlt der erste Treffer, zu dem `/Verne` gesprungen ist."
+            en: "That is one too few – probably the first match, the one `/Verne` jumped to, is missing."
+        hints:
+          - de: "Öffne `~/library/catalog.txt` mit `less`, tippe `/Verne` und [[Enter]]. Das ist Treffer 1."
+            en: "Open `~/library/catalog.txt` with `less`, type `/Verne` and [[Enter]]. That is match 1."
+          - de: "Drücke jetzt [[n]] und zähle mit, bis unten `Pattern not found` steht. Alle Treffer auf dem Bildschirm sind hervorgehoben."
+            en: "Now press [[n]] and keep counting until the bottom line says `Pattern not found`. All matches on the screen are highlighted."
+        solution:
+          commands: |
+            less ~/library/catalog.txt
+            # type /Verne and press Enter, then press n until "Pattern not found", then q
+          note:
+            de: "Der erste Treffer kommt von `/Verne`, jeder weitere von [[n]]. Mit [[Enter]] verschwindet die Meldung `Pattern not found` wieder."
+            en: "The first match comes from `/Verne`, every further one from [[n]]. [[Enter]] removes the message `Pattern not found` again."
+        debrief:
+          de: "[[Shift+N]] springt in die andere Richtung, zum vorigen Treffer. In Modul 10 lernst du `grep -c`: Es zählt passende Zeilen, ohne dass du blättern musst."
+          en: "[[Shift+N]] jumps in the other direction, to the previous match. In module 10 you will learn `grep -c`: it counts matching lines without any scrolling."
+        tests:
+          pass:
+            - { run: "less ~/library/catalog.txt < /dev/null > /dev/null", answer_cmd: "state_get view-verne" }
+            - { answer_cmd: "grep -c Verne {home}/library/catalog.txt" }
+          fail:
+            - { answer_cmd: "echo $(( $(state_get view-verne) - 1 ))", feedback: 0 }
+            - answer_cmd: "echo $(( $(state_get view-verne) + 1 ))"
+
+      - id: end
+        goal:
+          de: |
+            Ganz am Ende des Katalogs steht, wer ihn zuletzt geprüft hat. Öffne ihn mit `less`, springe mit [[Shift+G]] ans Ende und trage den Namen ein.
+          en: |
+            At the very end of the catalogue it says who checked it last. Open it with `less`, jump to the end with [[Shift+G]] and enter the name.
+        objectives:
+          - text: { de: "Name der Person, die den Katalog geprüft hat", en: "Name of the person who checked the catalogue" }
+            answer: true
+            check: answer_is_i "$(state_get view-checker)"
+        hints:
+          - de: "In `less` bringt dich das große [[Shift+G]] zum Ende, das kleine [[g]] zurück zum Anfang."
+            en: "In `less`, capital [[Shift+G]] takes you to the end, small [[g]] back to the beginning."
+          - de: "Die letzte Zeile beginnt mit `-- end of catalogue`. Der Name steht hinter `last checked by`."
+            en: "The last line starts with `-- end of catalogue`. The name comes after `last checked by`."
+        solution:
+          commands: |
+            less ~/library/catalog.txt
+            # press G (Shift+G), read the last line, then q
+          note:
+            de: "[[Shift+G]] springt ans Ende, unten steht dann `(END)`. Vor- und Nachname zusammen sind die Antwort."
+            en: "[[Shift+G]] jumps to the end, then the bottom line shows `(END)`. First and last name together are the answer."
+        debrief:
+          de: "[[g]] und [[Shift+G]] sparen viel Blättern. Wenn dich nur die letzten Zeilen einer Datei interessieren, geht es noch schneller: mit `tail` aus der nächsten Lektion."
+          en: "[[g]] and [[Shift+G]] save a lot of scrolling. If only the last lines of a file matter, there is an even faster way: `tail`, from the next lesson."
+        tests:
+          pass:
+            - { run: "less ~/library/catalog.txt < /dev/null > /dev/null", answer_cmd: "state_get view-checker" }
+            - { answer_cmd: "tail -n 1 {home}/library/catalog.txt | sed 's/.*checked by //; s/ --$//' | tr a-z A-Z" }
+          fail:
+            - answer: City library
+            - answer_cmd: "sed -n 3p {home}/library/catalog.txt | cut -c 48-63"
+
+      - id: diary
+        goal:
+          de: |
+            In `~/library/books/lighthouse-diary.txt` hat ein Leuchtturmwärter Tagebuch geführt. An einem Tag sah er einen Wal (`whale`). An welchem Tag war das?
+          en: |
+            In `~/library/books/lighthouse-diary.txt` a lighthouse keeper kept a diary. On one day he saw a whale. On which day was that?
+        objectives:
+          - text: { de: "Nummer des Tages mit dem Wal", en: "Number of the day with the whale" }
+            answer: true
+            check: d=$(answer_day) && [ "$d" = "$(state_get view-whale)" ]
+        feedback:
+          - when: d=$(answer_day) && [ "$d" = "$(( $(state_get view-whale) + 1 ))" ]
+            de: "Das ist der Tag **nach** dem Wal. Die Überschrift `Day …` eines Eintrags steht **über** seinem Text."
+            en: "That is the day **after** the whale. The heading `Day …` of an entry is **above** its text."
+        hints:
+          - de: "Jeder Tag beginnt mit einer Überschrift wie `Day 7`, darunter folgt der Text. Öffne das Tagebuch mit `less`."
+            en: "Every day starts with a heading like `Day 7`, followed by the text. Open the diary with `less`."
+          - de: "Suche nach `whale`. Die Zeile mit dem Wal steht danach ganz oben – die Überschrift des Tages ist dann nicht zu sehen."
+            en: "Search for `whale`. The line with the whale is then at the very top – the day's heading is out of sight."
+          - de: "Drücke ein paar Mal [[↑]], bis über der Wal-Zeile `Day` und eine Zahl erscheinen. [[b]] blättert eine ganze Seite zurück – dann verschwindet die Wal-Zeile unten aus dem Bild."
+            en: "Press [[↑]] a few times until `Day` and a number appear above the whale line. [[b]] goes back a whole page – then the whale line drops out of sight at the bottom."
+        solution:
+          commands: |
+            less ~/library/books/lighthouse-diary.txt
+            # type /whale and press Enter, press the up arrow until "Day ..." appears, then q
+          note:
+            de: "Die Suche springt zum Wal, [[↑]] holt Zeile für Zeile die Überschrift des Tages darüber ins Bild. Du kannst `12`, `Day 12` oder `Tag 12` eintragen."
+            en: "The search jumps to the whale, [[↑]] brings the day's heading above it into view, line by line. You may enter `12` or `Day 12`."
+        debrief:
+          de: "Suchen und Blättern zusammen – so liest du auch lange Hilfeseiten und Protokolle. Hast du dich verirrt, bringt dich [[g]] zurück an den Anfang."
+          en: "Searching and scrolling together – that is how you also read long help pages and logs. If you get lost, [[g]] takes you back to the beginning."
+        tests:
+          pass:
+            - { run: "less ~/library/books/lighthouse-diary.txt < /dev/null > /dev/null", answer_cmd: "state_get view-whale" }
+            - { answer_cmd: "grep -B 3 whale {home}/library/books/lighthouse-diary.txt | grep -o 'Day [0-9]*'" }
+            - { answer_cmd: "echo \"Tag $(state_get view-whale).\"" }
+            # a file stands where the directory books belongs
+            - before: "mkdir -p {home}/library && rm -rf {home}/library/books && echo junk > {home}/library/books && chown {user}: {home}/library {home}/library/books"
+              run: "less ~/library/books/lighthouse-diary.txt < /dev/null > /dev/null"
+              answer_cmd: "state_get view-whale"
+          fail:
+            - { answer_cmd: "echo $(( $(state_get view-whale) + 1 ))", feedback: 0 }
+            - { answer_cmd: "echo Day $(( $(state_get view-whale) + 1 ))", feedback: 0 }
+            - { answer_cmd: "grep -n whale {home}/library/books/lighthouse-diary.txt | cut -d: -f1", feedback: none }
+            - answer_cmd: "echo Day $(( $(state_get view-whale) - 1 ))"
+
+  # ---------------------------------------------------------------- 3.3 --
+  - id: head-tail
+    title:
+      de: Den Anfang und das Ende einer Datei lesen
+      en: Reading the beginning and the end of a file
+    explain:
+      de: |
+        Eine **Protokolldatei** (englisch *log file*) wächst ständig: Jeder neue Eintrag kommt ans Ende. Oft willst du nur den Anfang oder das Ende sehen:
+
+        - `head` zeigt die ersten 10 Zeilen einer Datei,
+        - `tail` zeigt die letzten 10 Zeilen.
+
+        Mit der Option `-n` und einer Zahl bestimmst du, wie viele Zeilen. Ein Beispiel mit `/etc/os-release` aus Modul 1:
+
+        ```
+        {user}@rootcamp:~$ head -n 2 /etc/os-release
+        PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+        NAME="Debian GNU/Linux"
+        {user}@rootcamp:~$ tail -n 2 /etc/os-release
+        SUPPORT_URL="https://www.debian.org/support"
+        BUG_REPORT_URL="https://bugs.debian.org/"
+        ```
+
+        `tail -f` (*follow*, folgen) zeigt das Ende und wartet dann: Jede neue Zeile erscheint sofort. Es hört nicht von selbst auf – du beendest es mit [[Ctrl+C]].
+      en: |
+        A **log file** grows all the time: every new entry is added at the end. Often you only want to see the beginning or the end:
+
+        - `head` shows the first 10 lines of a file,
+        - `tail` shows the last 10 lines.
+
+        With the option `-n` and a number you decide how many lines. An example with `/etc/os-release` from module 1:
+
+        ```
+        {user}@rootcamp:~$ head -n 2 /etc/os-release
+        PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+        NAME="Debian GNU/Linux"
+        {user}@rootcamp:~$ tail -n 2 /etc/os-release
+        SUPPORT_URL="https://www.debian.org/support"
+        BUG_REPORT_URL="https://bugs.debian.org/"
+        ```
+
+        `tail -f` (*follow*) shows the end and then waits: every new line appears at once. It does not stop by itself – you end it with [[Ctrl+C]].
+    more:
+      de: |
+        **Ab einer bestimmten Zeile:** `tail -n +5 datei` zeigt alles ab Zeile 5 bis zum Ende.
+
+        **`tail -F`** folgt einer Datei auch dann weiter, wenn sie zwischendurch durch eine neue ersetzt wird. Das passiert bei Protokollen, die regelmäßig gewechselt werden (englisch *log rotation*).
+
+        **Das Systemprotokoll:** Debian 13 schreibt die meisten Meldungen des Systems nicht in Textdateien, sondern ins *Journal*. Dort heißt das Gegenstück zu `tail -f` dann `journalctl -f` (Modul 19).
+      en: |
+        **From a certain line on:** `tail -n +5 file` shows everything from line 5 to the end.
+
+        **`tail -F`** keeps following a file even if it is replaced by a new one in between. This happens with logs that are switched regularly (*log rotation*).
+
+        **The system log:** Debian 13 writes most system messages not into text files but into the *journal*. There, the counterpart of `tail -f` is `journalctl -f` (module 19).
+    glossary:
+      - term: log file
+        de: Protokolldatei – eine Datei, in die ein Programm laufend Einträge schreibt, die neuesten am Ende.
+        en: A file into which a program keeps writing entries, the newest at the end.
+    reference:
+      - { cmd: "head FILE", de: "zeigt die ersten 10 Zeilen", en: "shows the first 10 lines" }
+      - { cmd: "head -n N FILE", de: "zeigt die ersten N Zeilen", en: "shows the first N lines" }
+      - { cmd: "tail FILE", de: "zeigt die letzten 10 Zeilen", en: "shows the last 10 lines" }
+      - { cmd: "tail -n N FILE", de: "zeigt die letzten N Zeilen", en: "shows the last N lines" }
+      - { cmd: "tail -f FILE", de: "zeigt das Ende und dann jede neue Zeile; beenden mit [[Ctrl+C]]", en: "shows the end and then every new line; stop with [[Ctrl+C]]" }
+    setup: |
+      pkill -f '^ll03-printer ' 2>/dev/null || true
+      empty_dir "$LL_HOME/library/logs"
+
+      # loans.log: 20-35 days of loans and returns, oldest entry first
+      days=$(rand_num 20 35)
+      # noon: steps of 86400 seconds keep the calendar day even across a DST change
+      end=$(date -d "yesterday 12:00" +%s)
+      stamps=()
+      for d in $(seq $((days - 1)) -1 0); do
+        day=$(date -d "@$((end - d * 86400))" +%F)
+        for m in $(shuf -i 540-1079 -n "$(rand_num 25 45)" | sort -n); do
+          stamps+=("$day $(printf '%02d:%02d' $((m / 60)) $((m % 60)))")
+        done
+      done
+      n=${#stamps[@]}
+      # exactly R returns among the last ten entries, H among the first ten
+      R=$(rand_pick 2 3 4 6 7 8)
+      H=$(for h in 1 2 3 4 5 6 7 8 9; do [ "$h" -ne "$R" ] && [ "$h" -ne $((10 - R)) ] && echo "$h"; done | shuf -n 1)
+      ret=()
+      for i in $(seq 0 $((n - 1))); do ret[i]=$((RANDOM % 2)); done
+      for i in $(seq 0 9); do ret[i]=0; ret[n-10+i]=0; done
+      for i in $(shuf -i 0-9 -n "$H"); do ret[i]=1; done
+      for i in $(shuf -i 0-9 -n "$R"); do ret[n-10+i]=1; done
+      {
+        for i in $(seq 0 $((n - 1))); do
+          if [ "${ret[i]}" -eq 1 ]; then type=RETURN; else type=LOAN; fi
+          # book numbers 1000-1999, card numbers 2000-9999: they can never be mixed up
+          printf '%s %-6s B-%s  card %s\n' "${stamps[i]}" "$type" $((1000 + RANDOM % 1000)) $((2000 + RANDOM % 8000))
+        done
+      } | put_file "$LL_HOME/library/logs/loans.log"
+      log="$LL_HOME/library/logs/loans.log"
+      first_card=$(head -n 1 "$log" | awk '{print $NF}')
+      last_card=$(tail -n 1 "$log" | awk '{print $NF}')
+      if [ "$first_card" = "$last_card" ]; then
+        sed -i "\$s/card $last_card\$/card $((last_card == 9999 ? 2000 : last_card + 1))/" "$log"
+        last_card=$(tail -n 1 "$log" | awk '{print $NF}')
+      fi
+      state_set view-third-book "$(sed -n 3p "$log" | awk '{print $4}')"
+      state_set view-third-card "$(sed -n 3p "$log" | awk '{print $NF}')"
+      state_set view-first-card "$first_card"
+      state_set view-last-card "$last_card"
+      state_set view-first-date "$(head -n 1 "$log" | awk '{print $1}')"
+      state_set view-last-date "$(tail -n 1 "$log" | awk '{print $1}')"
+      state_set view-last-book "$(tail -n 1 "$log" | awk '{print $4}')"
+      state_set view-last-returns "$R"
+      state_set view-first-returns "$H"
+    tasks:
+      - id: third
+        goal:
+          de: |
+            Zeige mit `head -n 3` die ersten drei Einträge von `~/library/logs/loans.log`. Welche Buchnummer (`B-…`) steht im dritten Eintrag?
+          en: |
+            Show the first three entries of `~/library/logs/loans.log` with `head -n 3`. Which book number (`B-…`) is in the third entry?
+        objectives:
+          - text: { de: "Buchnummer im dritten Eintrag", en: "Book number in the third entry" }
+            answer: true
+            check: answer_is_book "$(state_get view-third-book)"
+        feedback:
+          - when: answer_is "$(state_get view-third-card)"
+            de: "Das ist die Nummer des Leseausweises (`card`). Gesucht ist die Buchnummer, die mit `B-` beginnt."
+            en: "That is the number of the library card (`card`). The book number starting with `B-` is wanted."
+        hints:
+          - de: "Erst kommt die Option mit ihrer Zahl, dann der Dateiname: `head -n 3 …`."
+            en: "First the option with its number, then the file name: `head -n 3 …`."
+          - de: "`head -n 3 ~/library/logs/loans.log` – die dritte Zeile der Ausgabe ist der dritte Eintrag."
+            en: "`head -n 3 ~/library/logs/loans.log` – the third line of the output is the third entry."
+        solution:
+          commands: head -n 3 ~/library/logs/loans.log
+          note:
+            de: "`-n 3` begrenzt die Ausgabe auf drei Zeilen. Die Buchnummer steht in der dritten Zeile hinter `LOAN` oder `RETURN`. `head` ohne `-n` zeigt 10 Zeilen – auch darin findest du den dritten Eintrag."
+            en: "`-n 3` limits the output to three lines. The book number is in the third line, after `LOAN` or `RETURN`. `head` without `-n` shows 10 lines – you find the third entry there, too."
+        debrief:
+          de: "So kommst du an jede Zeile nahe dem Anfang: `head -n 7` zeigt die ersten sieben Zeilen, die letzte davon ist Zeile 7. Ohne `-n` zeigt `head` immer 10 Zeilen."
+          en: "This gets you any line near the beginning: `head -n 7` shows the first seven lines, the last of them is line 7. Without `-n`, `head` always shows 10 lines."
+        tests:
+          pass:
+            - { run: "head -n 3 library/logs/loans.log", answer_cmd: "state_get view-third-book" }
+            - { run: "cd ~/library/logs && head loans.log", answer_cmd: "sed -n 3p {home}/library/logs/loans.log | awk '{print $4}' | cut -d- -f2" }
+            - { answer_cmd: "state_get view-third-book | tr B b" }
+            # ~/library/logs is a link to /var/log: the setup must not empty /var/log
+            - before: "mkdir -p {home}/library && rm -rf {home}/library/logs && ln -s /var/log {home}/library/logs && chown -h {user}: {home}/library {home}/library/logs"
+              run: "head -n 3 ~/library/logs/loans.log"
+              answer_cmd: "[ -d /var/log/apt ] && [ ! -e /var/log/loans.log ] && [ ! -L {home}/library/logs ] && state_get view-third-book"
+          fail:
+            - { answer_cmd: "state_get view-third-card", feedback: 0 }
+            - answer_cmd: "sed -n 4p {home}/library/logs/loans.log | awk '{print $4}'"
+            - answer_cmd: "head -n 1 {home}/library/logs/loans.log | awk '{print $4}'"
+
+      - id: last
+        goal:
+          de: |
+            Zeige mit `tail` nur den letzten Eintrag von `~/library/logs/loans.log`. Welche Kartennummer (`card`) steht darin?
+          en: |
+            Use `tail` to show only the last entry of `~/library/logs/loans.log`. Which card number (`card`) is in it?
+        objectives:
+          - text: { de: "Kartennummer im letzten Eintrag", en: "Card number in the last entry" }
+            answer: true
+            check: answer_is "$(state_get view-last-card)"
+        feedback:
+          - when: answer_is "$(state_get view-first-card)"
+            de: "Diese Karte steht im **ersten** Eintrag der Datei. Gesucht ist der letzte."
+            en: "This card is in the **first** entry of the file. The last one is wanted."
+          - when: answer_is_book "$(state_get view-last-book)"
+            de: "Das ist die Buchnummer. Gesucht ist die Kartennummer am Ende der Zeile, hinter `card`."
+            en: "That is the book number. The card number at the end of the line, after `card`, is wanted."
+        hints:
+          - de: "Nur ein Eintrag heißt: genau eine Zeile. Die Option kennst du aus der vorigen Aufgabe."
+            en: "Only one entry means: exactly one line. You know the option from the previous task."
+          - de: "`tail -n 1 ~/library/logs/loans.log` – die Zahl hinter `card` ist die Antwort."
+            en: "`tail -n 1 ~/library/logs/loans.log` – the number after `card` is the answer."
+        solution:
+          commands: tail -n 1 ~/library/logs/loans.log
+          note:
+            de: "`tail -n 1` zeigt nur die letzte Zeile – bei einem Protokoll ist das der neueste Eintrag. `tail` ohne `-n` geht auch; dann steht der letzte Eintrag ganz unten."
+            en: "`tail -n 1` shows only the last line – in a log, that is the newest entry. `tail` without `-n` works too; then the last entry is at the very bottom."
+        debrief:
+          de: "`tail` ist das wichtigste Werkzeug für Protokolle: Das Neueste steht immer unten. Die Datei hat viele hundert Zeilen, trotzdem zeigt `tail` sofort nur das Ende."
+          en: "`tail` is the most important tool for logs: the newest entry is always at the bottom. The file has many hundreds of lines, yet `tail` shows only the end, at once."
+        tests:
+          pass:
+            - { run: "tail -n 1 library/logs/loans.log", answer_cmd: "state_get view-last-card" }
+            - { run: "cd library/logs && tail loans.log", answer_cmd: "tail -n 1 {home}/library/logs/loans.log | awk '{print $NF}'" }
+          fail:
+            - { answer_cmd: "state_get view-first-card", feedback: 0 }
+            - { answer_cmd: "state_get view-last-book", feedback: 1 }
+            - { answer_cmd: "state_get view-last-book | cut -d- -f2", feedback: 1 }
+            - { answer_cmd: "tail -n 2 {home}/library/logs/loans.log | head -n 1 | awk '{print $NF}'", feedback: none }
+
+      - id: first-day
+        goal:
+          de: |
+            Die Einträge in `~/library/logs/loans.log` stehen in zeitlicher Reihenfolge, der älteste zuerst. An welchem Tag beginnt das Protokoll? Trage das Datum ein, z. B. `2025-03-14`.
+          en: |
+            The entries in `~/library/logs/loans.log` are in order of time, the oldest first. On which day does the log begin? Enter the date, e.g. `2025-03-14`.
+        objectives:
+          - text: { de: "Datum des ältesten Eintrags", en: "Date of the oldest entry" }
+            answer: true
+            check: answer_is_date "$(state_get view-first-date)"
+        feedback:
+          - when: answer_is_date "$(state_get view-last-date)"
+            de: "Das ist das Datum des **neuesten** Eintrags am Ende der Datei. Gesucht ist der älteste."
+            en: "That is the date of the **newest** entry, at the end of the file. The oldest one is wanted."
+        hints:
+          - de: "Der älteste Eintrag steht ganz oben in der Datei. Welches Werkzeug zeigt den Anfang einer Datei?"
+            en: "The oldest entry is at the very top of the file. Which tool shows the beginning of a file?"
+          - de: "`head -n 1 ~/library/logs/loans.log` – das Datum steht am Anfang der Zeile."
+            en: "`head -n 1 ~/library/logs/loans.log` – the date is at the start of the line."
+        solution:
+          commands: head -n 1 ~/library/logs/loans.log
+          note:
+            de: "`head -n 1` zeigt nur die erste Zeile; ihr Datum ist die Antwort. `head` ohne `-n` oder `less` führen auch zum Ziel. Das Datum darfst du auch als `14.03.2025` schreiben."
+            en: "`head -n 1` shows only the first line; its date is the answer. `head` without `-n`, or `less`, also get you there."
+        debrief:
+          de: "Protokolle wachsen nach unten: Oben steht das Älteste, unten das Neueste. Mit `head` siehst du, seit wann ein Protokoll läuft, mit `tail`, was zuletzt passiert ist."
+          en: "Logs grow downwards: the oldest entry is at the top, the newest at the bottom. With `head` you see since when a log has been running, with `tail` what happened last."
+        tests:
+          pass:
+            - { run: "head -n 1 library/logs/loans.log", answer_cmd: "state_get view-first-date" }
+            - { run: "head library/logs/loans.log", answer_cmd: "date -d \"$(head -n 1 {home}/library/logs/loans.log | cut -d' ' -f1)\" +%d.%m.%Y" }
+            - { answer_cmd: "head -n 1 {home}/library/logs/loans.log | cut -c1-16" }
+            - { answer_cmd: "date -d \"$(state_get view-first-date)\" +%-d.%-m.%Y" }
+          fail:
+            - { answer_cmd: "state_get view-last-date", feedback: 0 }
+            - { answer_cmd: "date -d \"$(state_get view-last-date)\" +%d.%m.%Y", feedback: 0 }
+            - answer_cmd: "date -d \"$(state_get view-first-date) + 1 day\" +%F"
+            - { answer_cmd: "date -d \"$(state_get view-first-date)\" +%d.%m.", feedback: none }
+
+      - id: follow
+        goal:
+          de: |
+            Der Drucker der Bibliothek schreibt alle paar Sekunden eine Zeile in `~/library/logs/printer.log`. Beobachte die Datei mit `tail -f`, bis eine Zeile mit `ERROR` erscheint. Trage den Service-Code ein und beende `tail`.
+
+            Kommen keine neuen Zeilen, wähle im Menü *Aufgabe → Aufgabe neu vorbereiten* und starte `tail -f` neu.
+          en: |
+            The library's printer writes a line into `~/library/logs/printer.log` every few seconds. Watch the file with `tail -f` until a line with `ERROR` appears. Enter the service code and stop `tail`.
+
+            If no new lines appear, choose *Task → Re-prepare task* in the menu and start `tail -f` again.
+        setup: |
+          pkill -f '^ll03-printer ' 2>/dev/null || true
+          log="$LL_HOME/library/logs/printer.log"
+          put_dir "$LL_HOME/library/logs"
+          remove "$log"
+          code=$(rand_code 6)
+          state_set view-printer-code "$code"
+          t=$(( $(date +%s) - 600 ))
+          for i in $(seq 1 12); do
+            t=$((t + $(rand_num 20 50)))
+            printf '%s printer: job %s from desk-%s, %s pages\n' "$(date -d "@$t" +%T)" $((100 + i)) "$(rand_num 1 5)" "$(rand_num 2 9)"
+          done | put_file "$log"
+          # a writer that adds a line every 3 seconds for 20 minutes, then ends
+          script=$(cat <<'EOS'
+          log=$1; job=112
+          for i in $(seq 1 400); do
+            sleep 3
+            job=$((job + 1))
+            if [ $((i % 7)) -eq 3 ]; then
+              printf '%s printer: ERROR paper jam, service code %s\n' "$(date +%T)" "$LL03_CODE"
+            else
+              printf '%s printer: job %s from desk-%s, %s pages\n' "$(date +%T)" "$job" $((RANDOM % 5 + 1)) $((RANDOM % 8 + 2))
+            fi >> "$log"
+          done
+          EOS
+          )
+          as_user env LL03_CODE="$code" setsid -f bash -c 'exec -a ll03-printer bash -c "$1" ll03-printer "$2"' _ "$script" "$log" </dev/null >/dev/null 2>&1
+        objectives:
+          - text: { de: "Service-Code aus der `ERROR`-Zeile", en: "Service code from the `ERROR` line" }
+            answer: true
+            check: answer_is_i "$(state_get view-printer-code)"
+          - text: { de: "`tail -f` mit [[Ctrl+C]] beendet", en: "Stopped `tail -f` with [[Ctrl+C]]" }
+            sticky: true
+            check: last_exit_is 130 && last_cmd_matches '^[[:space:]]*(sudo[[:space:]]+)?tail[[:space:]].*(-[[:alnum:]]*[fF]|--follow)'
+        feedback:
+          - when: last_exit_is 148 && last_cmd_matches 'tail'
+            de: "`tail` wurde mit [[Ctrl+Z]] nur angehalten, nicht beendet. Es liegt jetzt angehalten im Hintergrund."
+            en: "`tail` was only paused with [[Ctrl+Z]], not stopped. It is now paused in the background."
+        hints:
+          - de: "`tail -f ~/library/logs/printer.log` zeigt erst die letzten 10 Zeilen und wartet dann auf neue. Warte, bis unten eine Zeile mit `ERROR` dazukommt – das dauert höchstens etwa 20 Sekunden."
+            en: "`tail -f ~/library/logs/printer.log` first shows the last 10 lines and then waits for new ones. Wait until a line with `ERROR` is added at the bottom – that takes about 20 seconds at most."
+          - de: "Solange `tail -f` läuft, gibt es keine Eingabeaufforderung. [[Ctrl+C]] beendet es – ist gerade Text markiert, kopiert es nur; drücke es dann ein zweites Mal. Die Zeile mit dem Code bleibt danach auf dem Bildschirm stehen."
+            en: "While `tail -f` is running, there is no prompt. [[Ctrl+C]] stops it – if text is selected, it only copies; then press it a second time. The line with the code stays on the screen afterwards."
+        solution:
+          commands: |
+            tail -f ~/library/logs/printer.log
+            # wait for the ERROR line, read the code, then press Ctrl+C
+          note:
+            de: "Alle drei Sekunden erscheint eine neue Zeile, ungefähr alle 20 Sekunden ein Fehler. [[Ctrl+C]] beendet `tail`; die Datei wächst trotzdem weiter."
+            en: "A new line appears every three seconds, an error about every 20 seconds. [[Ctrl+C]] stops `tail`; the file keeps growing anyway."
+        debrief:
+          de: "So beobachten Administratoren Protokolle, während sie etwas ausprobieren – zum Beispiel einen Dienst neu starten. `tail -f` liest nur mit und ändert an der Datei nichts."
+          en: "This is how administrators watch logs while they try something out – for example restarting a service. `tail -f` only reads along and changes nothing in the file."
+        tests:
+          pass:
+            - { run: "true", exit: 130, last_cmd: "tail -f ~/library/logs/printer.log", answer_cmd: "state_get view-printer-code" }
+            - run: "timeout --preserve-status -s INT 12 tail -f library/logs/printer.log"
+              last_cmd: "tail -fn 20 library/logs/printer.log"
+              answer_cmd: "grep -o 'code [A-Z0-9]*' {home}/library/logs/printer.log | tail -n 1 | cut -d' ' -f2"
+            - { run: "true", exit: 130, last_cmd: "tail --follow printer.log", answer_cmd: "state_get view-printer-code | tr A-Z a-z" }
+            # printer.log is a link to a system file: the setups must not write into it
+            - before: "mkdir -p {home}/library/logs && ln -sfn /etc/hostname {home}/library/logs/printer.log && chown -h {user}: {home}/library {home}/library/logs {home}/library/logs/printer.log"
+              run: "true"
+              exit: 130
+              last_cmd: "tail -f ~/library/logs/printer.log"
+              answer_cmd: "[ \"$(wc -l < /etc/hostname)\" -eq 1 ] && state_get view-printer-code"
+          fail:
+            - { run: "true", exit: 148, last_cmd: "tail -f library/logs/printer.log", answer_cmd: "state_get view-printer-code", feedback: 0 }
+            - { run: "tail library/logs/printer.log", answer_cmd: "state_get view-printer-code" }
+            - { run: "true", exit: 130, last_cmd: "tail -f library/logs/printer.log", answer: "ERROR" }
+            - { run: "true", exit: 130, last_cmd: "less library/logs/printer.log", answer_cmd: "state_get view-printer-code", feedback: none }
+
+      - id: last-ten
+        goal:
+          de: |
+            Wie viele der letzten zehn Einträge in `~/library/logs/loans.log` sind Rückgaben (`RETURN`)?
+          en: |
+            How many of the last ten entries in `~/library/logs/loans.log` are returns (`RETURN`)?
+        objectives:
+          - text: { de: "Anzahl der Rückgaben unter den letzten zehn Einträgen", en: "Number of returns among the last ten entries" }
+            answer: true
+            check: answer_is_number "$(state_get view-last-returns)"
+        feedback:
+          - when: answer_is_number "$(( 10 - $(state_get view-last-returns) ))"
+            de: "Das ist die Zahl der Ausleihen (`LOAN`). Gefragt sind die Rückgaben (`RETURN`)."
+            en: "That is the number of loans (`LOAN`). The returns (`RETURN`) are wanted."
+          - when: answer_is_number "$(state_get view-first-returns)"
+            de: "So viele Rückgaben stehen unter den **ersten** zehn Einträgen. Gefragt sind die letzten zehn."
+            en: "That is how many returns there are among the **first** ten entries. The last ten are wanted."
+        hints:
+          - de: "Die letzten Einträge stehen am Ende der Datei. Wie viele Zeilen zeigt das passende Werkzeug, wenn du keine Zahl angibst?"
+            en: "The last entries are at the end of the file. How many lines does the right tool show if you give no number?"
+          - de: "`tail ~/library/logs/loans.log` zeigt genau die letzten 10 Zeilen. Zähle die Zeilen mit `RETURN`."
+            en: "`tail ~/library/logs/loans.log` shows exactly the last 10 lines. Count the lines with `RETURN`."
+        solution:
+          commands: tail ~/library/logs/loans.log
+          note:
+            de: "Ohne `-n` zeigt `tail` 10 Zeilen. `tail -n 10 …` ist dasselbe, nur ausführlicher geschrieben."
+            en: "Without `-n`, `tail` shows 10 lines. `tail -n 10 …` is the same, only written out in full."
+        debrief:
+          de: "`head` für den Anfang, `tail` für das Ende – die beiden verwechselt man leicht. Merkhilfe: *head* ist der Kopf, *tail* der Schwanz einer Datei."
+          en: "`head` for the beginning, `tail` for the end – the two are easily confused. A memory aid: a file has a head at the top and a tail at the bottom."
+        tests:
+          pass:
+            - { run: "tail library/logs/loans.log", answer_cmd: "state_get view-last-returns" }
+            - { answer_cmd: "tail -n 10 {home}/library/logs/loans.log | grep -c RETURN" }
+          fail:
+            - { answer_cmd: "echo $(( 10 - $(state_get view-last-returns) ))", feedback: 0 }
+            - { answer_cmd: "head {home}/library/logs/loans.log | grep -c RETURN", feedback: 1 }
+            - answer: "10"
+
+  # ---------------------------------------------------------------- 3.4 --
+  - id: inspect
+    title:
+      de: Herausfinden, was in einer Datei steckt
+      en: Finding out what is in a file
+    explain:
+      de: |
+        Drei Befehle verraten dir etwas über eine Datei, ohne dass du sie ganz lesen musst:
+
+        - `wc` (*word count*) zählt Zeilen, Wörter und Bytes. Mit `-l` (*lines*) zählt es nur die Zeilen, mit `-w` (*words*) nur die Wörter.
+        - `file` sagt, welche Art von Daten in der Datei steckt.
+        - `stat` zeigt Eigenschaften der Datei: Größe (`Size`), Art und Zeitpunkte, z. B. die letzte Änderung (`Modify`).
+
+        ```
+        {user}@rootcamp:~$ wc library/lists/staff.txt
+          4  20 116 library/lists/staff.txt
+        {user}@rootcamp:~$ file library/lists/staff.txt
+        library/lists/staff.txt: ASCII text
+        ```
+
+        Die **Endung** (englisch *extension*) wie `.txt` oder `.jpg` ist unter Linux nur ein Teil des Namens. Sie sagt nicht sicher, was in der Datei steckt; `file` schaut dagegen hinein.
+
+        **Text** besteht aus lesbaren Zeichen. Alles andere – Bilder, Programme, Musik – nennt man **binär** (englisch *binary*). `cat` zeigt binäre Dateien als Zeichensalat.
+      en: |
+        Three commands tell you about a file without reading all of it:
+
+        - `wc` (*word count*) counts lines, words and bytes. With `-l` (*lines*) it counts only the lines, with `-w` (*words*) only the words.
+        - `file` tells you what kind of data is in the file.
+        - `stat` shows properties of the file: size (`Size`), type and points in time, e.g. the last change (`Modify`).
+
+        ```
+        {user}@rootcamp:~$ wc library/lists/staff.txt
+          4  20 116 library/lists/staff.txt
+        {user}@rootcamp:~$ file library/lists/staff.txt
+        library/lists/staff.txt: ASCII text
+        ```
+
+        On Linux, the **extension**, such as `.txt` or `.jpg`, is just part of the name. It does not reliably say what is in the file; `file`, however, looks inside.
+
+        **Text** is made of readable characters. Everything else – pictures, programs, music – is called **binary**. `cat` shows binary files as gibberish.
+    more:
+      de: |
+        **Was `wc` zählt:** Jede Zeile endet mit einem Zeilenumbruch; `wc -l` zählt diese Umbrüche. Ein Wort ist alles zwischen Leerzeichen. `wc -c` zählt Bytes. Ein Umlaut wie `ä` braucht zwei Bytes; `wc -m` zählt Zeichen statt Bytes.
+
+        **ASCII oder UTF-8:** Text ohne Umlaute nennt `file` `ASCII text`. Stehen Umlaute oder `€` darin, heißt es `Unicode text, UTF-8 text`.
+
+        **Die Ausgabe von `stat`**, zum Beispiel:
+
+        ```
+          File: library/lists/staff.txt
+          Size: 116             Blocks: 8          IO Block: 4096   regular file
+        Device: 254,1   Inode: 131314      Links: 1
+        Access: (0644/-rw-r--r--)  Uid: ( 1000/ {user})   Gid: ( 1000/ {user})
+        Access: 2026-12-18 14:39:19.019344583 +0100
+        Modify: 2026-12-18 14:39:14.139337344 +0100
+        Change: 2026-12-18 14:39:14.139337344 +0100
+         Birth: 2026-12-18 14:39:14.139337344 +0100
+        ```
+
+        - `Size` ist die Größe in Byte, `regular file` heißt *normale Datei* (sonst z. B. `directory` oder `symbolic link`).
+        - `Access`: letzter Lesezugriff (nur ungefähr), `Modify`: letzte Änderung des Inhalts, `Change`: letzte Änderung von Inhalt *oder* Eigenschaften, `Birth`: Zeitpunkt der Erstellung.
+        - `Uid` und `Gid` erklärt Modul 13, die Rechte (`0644/-rw-r--r--`) Modul 14, `Inode` und `Links` Modul 15.
+
+        **Bytes ansehen:** `hexdump -C datei` zeigt jedes Byte einer Datei als Zahl – praktisch bei binären Dateien.
+      en: |
+        **What `wc` counts:** every line ends with a line break; `wc -l` counts these line breaks. A word is anything between spaces. `wc -c` counts bytes. An umlaut like `ä` takes two bytes; `wc -m` counts characters instead of bytes.
+
+        **ASCII or UTF-8:** `file` calls text without umlauts `ASCII text`. If there are umlauts or a `€` in it, it says `Unicode text, UTF-8 text`.
+
+        **The output of `stat`**, for example:
+
+        ```
+          File: library/lists/staff.txt
+          Size: 116             Blocks: 8          IO Block: 4096   regular file
+        Device: 254,1   Inode: 131314      Links: 1
+        Access: (0644/-rw-r--r--)  Uid: ( 1000/ {user})   Gid: ( 1000/ {user})
+        Access: 2026-12-18 14:39:19.019344583 +0100
+        Modify: 2026-12-18 14:39:14.139337344 +0100
+        Change: 2026-12-18 14:39:14.139337344 +0100
+         Birth: 2026-12-18 14:39:14.139337344 +0100
+        ```
+
+        - `Size` is the size in bytes, `regular file` means a normal file (otherwise e.g. `directory` or `symbolic link`).
+        - `Access`: last read (only roughly), `Modify`: last change of the content, `Change`: last change of the content *or* the properties, `Birth`: when the file was created.
+        - Module 13 explains `Uid` and `Gid`, module 14 the permissions (`0644/-rw-r--r--`), module 15 `Inode` and `Links`.
+
+        **Looking at bytes:** `hexdump -C file` shows every byte of a file as a number – handy for binary files.
+    glossary:
+      - term: binary file
+        de: Binärdatei – eine Datei, die nicht aus lesbarem Text besteht, z. B. ein Bild oder ein Programm.
+        en: A file that does not consist of readable text, e.g. a picture or a program.
+      - term: extension
+        de: Dateiendung, z. B. `.txt` in `notes.txt`. Unter Linux nur ein Teil des Namens – sie bestimmt nicht, was in der Datei steckt.
+        en: The end of a file name, e.g. `.txt` in `notes.txt`. On Linux just a part of the name – it does not decide what is in the file.
+    reference:
+      - { cmd: "wc FILE", de: "zählt Zeilen, Wörter und Bytes", en: "counts lines, words and bytes" }
+      - { cmd: "wc -l FILE", de: "zählt nur die Zeilen (lines)", en: "counts only the lines" }
+      - { cmd: "wc -w FILE", de: "zählt nur die Wörter (words)", en: "counts only the words" }
+      - { cmd: "file FILE", de: "zeigt, welche Art von Daten in der Datei steckt", en: "shows what kind of data is in the file" }
+      - { cmd: "stat FILE", de: "zeigt Größe, Art und Zeitpunkte einer Datei", en: "shows size, type and points in time of a file" }
+    setup: |
+      for d in lists reviews inbox; do empty_dir "$LL_HOME/library/$d"; done
+      printf '%s\n' "Staff of the city library" "Lena Fischer, head of the library" \
+        "Jonas Wagner, books for children" "Mia Schulz, front desk" | put_file "$LL_HOME/library/lists/staff.txt"
+
+      # new books: one title per line, last changed on a random day in the past
+      f="$LL_HOME/library/lists/new-books.txt"
+      n=$(rand_num 23 87)
+      for i in $(seq 1 "$n"); do book_title; echo "$title"; done | put_file "$f"
+      d=$(date -d "@$(( $(date +%s) - $(rand_num 40 900) * 86400 ))" +%F)
+      touch -d "$d $(printf '%02d:%02d' "$(rand_num 8 17)" "$(rand_num 0 59)")" "$f"
+      state_set view-new-lines "$n"
+      state_set view-new-words "$(wc -w < "$f")"
+      state_set view-new-bytes "$(wc -c < "$f")"
+      state_set view-new-date "$d"
+
+      # three reviews: 3 lines with 6 long sentences (most words), 12 short lines (most lines)
+      # and 4 lines with 4 long sentences. Every long sentence has 17-20 words: 6*17 > 4*20.
+      long=("The story starts slowly, but after the first chapters I could not stop reading until late at night." \
+        "The author describes the small harbour town so well that I could almost smell the sea and hear the gulls." \
+        "Some chapters are too long, and the middle part repeats ideas that were already clear from the very beginning." \
+        "I liked the main character because she makes mistakes, learns from them and never gives up her plans." \
+        "The ending surprised me completely, and I immediately wanted to read the whole book again from the start." \
+        "This is a good choice for long winter evenings, especially if you enjoy quiet stories with warm characters." \
+        "The language is simple and clear, so the book also works well for readers who are still learning English." \
+        "Several side characters stay rather flat, which is a pity because their stories could have been very interesting." \
+        "I borrowed this book for my holiday, and it was the perfect company on the long train journey." \
+        "The dialogues feel natural, and every character has a voice of their own that is easy to recognise." \
+        "My only complaint is the small print, which makes the book hard to read in the evening." \
+        "After the last page I sat quietly for a while and thought about the people in the story.")
+      short=("Great book." "I loved it." "Too long for me." "Nice characters." "A calm story." \
+        "Good for holidays." "The end is sad." "I read it twice." "Simple language." "Recommended." \
+        "Not my style." "Beautiful cover." "Slow start." "Funny dialogues.")
+      mapfile -t who < <(shuf -e anna ben clara)
+      mapfile -t L < <(printf '%s\n' "${long[@]}" | shuf)
+      printf '%s %s\n%s %s\n%s %s\n' "${L[@]:0:6}" | put_file "$LL_HOME/library/reviews/${who[0]}.txt"
+      printf '%s\n' "${L[@]:6:4}" | put_file "$LL_HOME/library/reviews/${who[2]}.txt"
+      printf '%s\n' "${short[@]}" | shuf -n 12 | put_file "$LL_HOME/library/reviews/${who[1]}.txt"
+      state_set view-review-words "${who[0]}"
+      state_set view-review-lines "${who[1]}"
+
+      # the scanner inbox: four letters and one picture, all called .txt
+      letter=("Dear library team,|I would like to give you 20 books about gardening.|They are in good condition.|Best regards,|Marta Keller" \
+        "To the city library,|my library card does not work any more.|Can you please send me a new one?|Thank you,|Paul Olsen" \
+        "Hello,|our school class would like to visit the library on a Friday morning.|We are 24 children and two teachers.|Kind regards,|Greta Hansen" \
+        "Dear Sir or Madam,|I found a wallet in the reading room on Tuesday.|I gave it to the front desk.|Yours,|Ivan Novak")
+      k=$(rand_num 1 5)
+      j=0
+      for i in 1 2 3 4 5; do
+        if [ "$i" -eq "$k" ]; then
+          png_picture | put_file "$LL_HOME/library/inbox/scan-$i.txt"
+        else
+          printf '%s\n' "${letter[j]}" | tr '|' '\n' | put_file "$LL_HOME/library/inbox/scan-$i.txt"
+          j=$((j + 1))
+        fi
+      done
+      state_set view-scan "$k"
+    tasks:
+      - id: count-lines
+        goal:
+          de: |
+            In `~/library/lists/new-books.txt` steht ein neues Buch pro Zeile. Wie viele Bücher sind es? Zähle die Zeilen mit `wc -l`.
+          en: |
+            `~/library/lists/new-books.txt` lists one new book per line. How many books are there? Count the lines with `wc -l`.
+        objectives:
+          - text: { de: "Anzahl der neuen Bücher", en: "Number of new books" }
+            answer: true
+            check: answer_is_number "$(state_get view-new-lines)"
+        feedback:
+          - when: answer_is_number "$(state_get view-new-words)"
+            de: "Das ist die Zahl der **Wörter** (die zweite Zahl von `wc`). Gefragt sind die Zeilen."
+            en: "That is the number of **words** (the second number of `wc`). The lines are wanted."
+          - when: answer_is_number "$(state_get view-new-bytes)"
+            de: "Das ist die Zahl der **Bytes** (die dritte Zahl von `wc`). Gefragt sind die Zeilen."
+            en: "That is the number of **bytes** (the third number of `wc`). The lines are wanted."
+        hints:
+          - de: "Die Option kommt vor den Dateinamen: `wc -l …`."
+            en: "The option goes in front of the file name: `wc -l …`."
+          - de: "`wc -l ~/library/lists/new-books.txt` – die Zahl vor dem Dateinamen ist die Antwort."
+            en: "`wc -l ~/library/lists/new-books.txt` – the number in front of the file name is the answer."
+        solution:
+          commands: wc -l ~/library/lists/new-books.txt
+          note:
+            de: "`wc -l` gibt die Zahl der Zeilen und den Dateinamen aus. `cat -n` und ein Blick auf die letzte Nummer führt auch zum Ziel."
+            en: "`wc -l` prints the number of lines and the file name. `cat -n` and a look at the last number also gets you there."
+        debrief:
+          de: "Ohne Option zeigt `wc` drei Zahlen: Zeilen, Wörter, Bytes – in dieser Reihenfolge. `wc -l` ist die häufigste Form; in Modul 7 zählst du damit auch die Ausgabe anderer Befehle."
+          en: "Without an option, `wc` shows three numbers: lines, words, bytes – in this order. `wc -l` is the most common form; in module 7 you will also use it to count the output of other commands."
+        tests:
+          pass:
+            - { run: "wc -l library/lists/new-books.txt", answer_cmd: "state_get view-new-lines" }
+            - { run: "cat -n library/lists/new-books.txt", answer_cmd: "wc -l < {home}/library/lists/new-books.txt" }
+            # the learner made ~/library/lists a link to a system directory
+            - before: "mkdir -p {home}/library && rm -rf {home}/library/lists && ln -s /usr/share/doc {home}/library/lists && chown -h {user}: {home}/library {home}/library/lists"
+              run: "wc -l library/lists/new-books.txt"
+              answer_cmd: "[ ! -e /usr/share/doc/new-books.txt ] && state_get view-new-lines"
+          fail:
+            - { answer_cmd: "state_get view-new-words", feedback: 0 }
+            - { answer_cmd: "state_get view-new-bytes", feedback: 1 }
+            - answer_cmd: "echo $(( $(state_get view-new-lines) + 1 ))"
+
+      - id: longest
+        goal:
+          de: |
+            In `~/library/reviews` liegen drei Rezensionen. Welche hat die meisten **Wörter**? `wc` kann auch mehrere Dateien auf einmal zählen. Trage den Dateinamen ein.
+          en: |
+            There are three reviews in `~/library/reviews`. Which one has the most **words**? `wc` can also count several files at once. Enter the file name.
+        objectives:
+          - text: { de: "Rezension mit den meisten Wörtern", en: "Review with the most words" }
+            answer: true
+            check: w=$(state_get view-review-words); [ -n "$w" ] && [ "$(answer_base)" = "$w" ]
+        feedback:
+          - when: l=$(state_get view-review-lines); [ -n "$l" ] && [ "$(answer_base)" = "$l" ]
+            de: "Diese Rezension hat die meisten **Zeilen**. Gefragt ist nach den Wörtern."
+            en: "This review has the most **lines**. The question is about words."
+        hints:
+          - de: "Wechsle mit `cd ~/library/reviews` hinein und schau mit `ls`, wie die Dateien heißen. Gib dann alle drei Namen an `wc`."
+            en: "Change into it with `cd ~/library/reviews` and use `ls` to see what the files are called. Then give all three names to `wc`."
+          - de: "`wc anna.txt ben.txt clara.txt` – die **zweite** Zahl in jeder Zeile ist die Zahl der Wörter. Mit `wc -w` siehst du nur die Wörter."
+            en: "`wc anna.txt ben.txt clara.txt` – the **second** number in each line is the number of words. With `wc -w` you see only the words."
+        solution:
+          commands: |
+            cd ~/library/reviews
+            wc -w anna.txt ben.txt clara.txt
+          note:
+            de: "`wc -w` zählt nur die Wörter. Bei mehreren Dateien gibt `wc` eine Zeile pro Datei aus und am Ende eine Summe (`total`)."
+            en: "`wc -w` counts only the words. With several files, `wc` prints one line per file and a sum (`total`) at the end."
+        debrief:
+          de: "Zeilen und Wörter sind nicht dasselbe: Eine Rezension mit wenigen, langen Zeilen kann mehr Wörter haben als eine mit vielen kurzen. Lies deshalb immer, welche Spalte du vor dir hast."
+          en: "Lines and words are not the same: a review with a few long lines can have more words than one with many short lines. So always check which column you are looking at."
+        tests:
+          pass:
+            - { run: "cd library/reviews && wc -w anna.txt ben.txt clara.txt", answer_cmd: "state_get view-review-words" }
+            - { run: "cd library/reviews && wc anna.txt ben.txt clara.txt", answer_cmd: "echo $(state_get view-review-words).txt" }
+            - { answer_cmd: "cd {home}/library/reviews && wc -w anna.txt ben.txt clara.txt | sort -n | sed -n 3p | awk '{print \"~/library/reviews/\" toupper($2)}'" }
+            # a file stands where the directory reviews belongs
+            - before: "mkdir -p {home}/library && rm -rf {home}/library/reviews && echo junk > {home}/library/reviews && chown {user}: {home}/library {home}/library/reviews"
+              run: "cd library/reviews && wc -w anna.txt ben.txt clara.txt"
+              answer_cmd: "state_get view-review-words"
+          fail:
+            - { answer_cmd: "state_get view-review-lines", feedback: 0 }
+            - { answer: "total", feedback: none }
+
+      - id: scan
+        goal:
+          de: |
+            Der Scanner hat fünf Dateien in `~/library/inbox` gespeichert, alle mit der Endung `.txt`. Eine davon ist in Wahrheit ein Bild. Finde sie mit `file` und trage ihren Namen ein.
+          en: |
+            The scanner saved five files in `~/library/inbox`, all with the extension `.txt`. One of them is really a picture. Find it with `file` and enter its name.
+        objectives:
+          - text: { de: "Name der Bilddatei", en: "Name of the picture file" }
+            answer: true
+            check: k=$(state_get view-scan); [ -n "$k" ] && [ "$(answer_base)" = "scan-$k" ]
+        hints:
+          - de: "`file` braucht den Namen der Datei als Argument. Du kannst ihm auch mehrere Namen auf einmal geben."
+            en: "`file` needs the name of the file as its argument. You can also give it several names at once."
+          - de: "`cd ~/library/inbox` und dann `file scan-1.txt scan-2.txt scan-3.txt scan-4.txt scan-5.txt`. Text heißt bei `file` `ASCII text`; welche Zeile ist anders?"
+            en: "`cd ~/library/inbox` and then `file scan-1.txt scan-2.txt scan-3.txt scan-4.txt scan-5.txt`. `file` calls text `ASCII text`; which line is different?"
+        solution:
+          commands: |
+            cd ~/library/inbox
+            file scan-1.txt scan-2.txt scan-3.txt scan-4.txt scan-5.txt
+          note:
+            de: "Bei vier Dateien meldet `file` `ASCII text`, bei einer `PNG image data` – das ist das Bild. `file` mit jedem Namen einzeln geht genauso."
+            en: "For four files, `file` reports `ASCII text`, for one `PNG image data` – that is the picture. Running `file` on each name separately works just as well."
+        debrief:
+          de: "`file` liest die ersten Bytes einer Datei: Jedes PNG-Bild hat zum Beispiel gleich am Anfang die Buchstaben `PNG`. Zeig das Bild ruhig einmal mit `cat` an – du siehst Zeichensalat, denn `cat` gibt die Bytes einfach als Zeichen aus."
+          en: "`file` reads the first bytes of a file: every PNG picture, for example, has the letters `PNG` right at the start. Feel free to show the picture with `cat` once – you see gibberish, because `cat` simply prints the bytes as characters."
+        tests:
+          pass:
+            - { run: "cd library/inbox && file scan-1.txt scan-2.txt scan-3.txt scan-4.txt scan-5.txt", answer_cmd: "echo scan-$(state_get view-scan).txt" }
+            - { answer_cmd: "cd {home}/library/inbox && file scan-* | grep PNG | cut -d: -f1" }
+            - { answer_cmd: "echo ~/library/inbox/SCAN-$(state_get view-scan)" }
+            # ~/library/inbox is a link to /etc: the setup must not write into /etc
+            - before: "mkdir -p {home}/library && rm -rf {home}/library/inbox && ln -s /etc {home}/library/inbox && chown -h {user}: {home}/library {home}/library/inbox"
+              run: "file ~/library/inbox/scan-1.txt"
+              answer_cmd: "[ ! -e /etc/scan-1.txt ] && [ ! -L {home}/library/inbox ] && echo scan-$(state_get view-scan).txt"
+          fail:
+            - answer_cmd: "echo scan-$(( $(state_get view-scan) % 5 + 1 )).txt"
+            - answer: PNG image data
+            - answer: scan-6.txt
+
+      - id: modified
+        goal:
+          de: |
+            Wann wurde der Inhalt von `~/library/lists/new-books.txt` zuletzt geändert? Trage das Datum ein, z. B. `2025-03-14`.
+          en: |
+            When was the content of `~/library/lists/new-books.txt` last changed? Enter the date, e.g. `2025-03-14`.
+        objectives:
+          - text: { de: "Datum der letzten Änderung", en: "Date of the last change" }
+            answer: true
+            check: |
+              m=$(date -r "$LL_HOME/library/lists/new-books.txt" +%F 2>/dev/null)
+              [ -n "$m" ] && answer_is_date "$m"
+        feedback:
+          - when: |
+              f="$LL_HOME/library/lists/new-books.txt"
+              m=$(date -r "$f" +%F) && c=$(date -d "@$(stat -c %Z "$f")" +%F)
+              [ "$c" != "$m" ] && answer_is_date "$c"
+            de: "Dieses Datum gehört zu `Access`, `Change` oder `Birth`: Da wurde die Datei angelegt oder gelesen. Gesucht ist `Modify`, die letzte Änderung des Inhalts."
+            en: "This date belongs to `Access`, `Change` or `Birth`: that is when the file was created or read. `Modify`, the last change of the content, is wanted."
+        hints:
+          - de: "Eines der drei Werkzeuge aus der Erklärung zeigt die Zeitpunkte einer Datei. Die letzte Änderung des Inhalts heißt dort `Modify`."
+            en: "One of the three tools from the explanation shows the points in time of a file. There, the last change of the content is called `Modify`."
+          - de: "`stat` braucht nur den Dateinamen. Die Ausgabe hat mehrere Zeilen mit Datum und Uhrzeit; achte auf die Zeile, die mit `Modify:` beginnt."
+            en: "`stat` only needs the file name. The output has several lines with a date and time; look for the line that starts with `Modify:`."
+          - de: "`stat ~/library/lists/new-books.txt` – trage den Teil vor der Uhrzeit aus der Zeile `Modify:` ein."
+            en: "`stat ~/library/lists/new-books.txt` – enter the part before the time from the line `Modify:`."
+        solution:
+          commands: stat ~/library/lists/new-books.txt
+          note:
+            de: "Die Zeile `Modify:` zeigt Datum, Uhrzeit und Zeitzone der letzten Änderung. Das Datum steht vorne, z. B. `2025-03-14`; du darfst es auch als `14.03.2025` schreiben."
+            en: "The line `Modify:` shows the date, time and time zone of the last change. The date comes first, e.g. `2025-03-14`."
+        debrief:
+          de: "`ls -l` zeigt dasselbe Datum in kürzerer Form. `stat` ist genauer und zeigt alle Zeitpunkte – und dazu die Größe in Byte (`Size`)."
+          en: "`ls -l` shows the same date in a shorter form. `stat` is more precise and shows all points in time – plus the size in bytes (`Size`)."
+        tests:
+          pass:
+            - { run: "stat library/lists/new-books.txt", answer_cmd: "state_get view-new-date" }
+            - { run: "ls -l library/lists", answer_cmd: "date -r {home}/library/lists/new-books.txt +%d.%m.%Y" }
+            - { answer_cmd: "stat -c %y {home}/library/lists/new-books.txt" }
+          fail:
+            - { answer_cmd: "date -d @$(stat -c %Z {home}/library/lists/new-books.txt) +%F", feedback: 0 }
+            - { answer_cmd: "date +%d.%m.%Y", feedback: 0 }
+            - answer_cmd: "date -d \"$(state_get view-new-date) + 1 day\" +%F"
+
+  # ---------------------------------------------------------------- 3.5 --
+  - id: tree
+    title:
+      de: Wissen, wo Linux was ablegt
+      en: Knowing where Linux keeps things
+    explain:
+      de: |
+        Der Verzeichnisbaum ist auf fast allen Linux-Systemen gleich aufgebaut. Das regelt der **Filesystem Hierarchy Standard** (FHS). `ls /` zeigt die oberste Ebene:
+
+        ```
+        {user}@rootcamp:~$ ls /
+        bin   dev  home  lib64       media  opt   root  sbin  sys  usr
+        boot  etc  lib   lost+found  mnt    proc  run   srv   tmp  var
+        ```
+
+        Die wichtigsten Orte:
+
+        | Verzeichnis | Was dort liegt |
+        |---|---|
+        | `/etc` | Einstellungen (Konfigurationsdateien), meist Text |
+        | `/home` | die Home-Verzeichnisse der Benutzer |
+        | `/root` | das Home-Verzeichnis von root, dem Administrator |
+        | `/usr/bin` | Programme für alle, z. B. `ls` und `cat` |
+        | `/usr/sbin` | Programme für die Verwaltung des Systems |
+        | `/usr/share` | Daten und Hilfetexte, z. B. in `/usr/share/doc` |
+        | `/usr/local` | Software, die der Administrator selbst hinzufügt |
+        | `/opt` | große Zusatzprogramme, jedes in einem eigenen Verzeichnis |
+        | `/boot` | der Kernel und alles für den Start des Computers |
+
+        Mit `ls`, `cat`, `less`, `wc`, `file` und `stat` kannst du dich fast überall umsehen. Nur wenige Orte sind gesperrt, zum Beispiel `/root`.
+      en: |
+        The directory tree is built the same way on almost every Linux system. The **Filesystem Hierarchy Standard** (FHS) defines it. `ls /` shows the top level:
+
+        ```
+        {user}@rootcamp:~$ ls /
+        bin   dev  home  lib64       media  opt   root  sbin  sys  usr
+        boot  etc  lib   lost+found  mnt    proc  run   srv   tmp  var
+        ```
+
+        The most important places:
+
+        | Directory | What is there |
+        |---|---|
+        | `/etc` | settings (configuration files), mostly text |
+        | `/home` | the users' home directories |
+        | `/root` | the home directory of root, the administrator |
+        | `/usr/bin` | programs for everyone, e.g. `ls` and `cat` |
+        | `/usr/sbin` | programs for managing the system |
+        | `/usr/share` | data and help texts, e.g. in `/usr/share/doc` |
+        | `/usr/local` | software that the administrator adds by hand |
+        | `/opt` | large add-on programs, each in a directory of its own |
+        | `/boot` | the kernel and everything needed to start the computer |
+
+        With `ls`, `cat`, `less`, `wc`, `file` and `stat` you can look around almost everywhere. Only a few places are locked, for example `/root`.
+    more:
+      de: |
+        **Warum alles unter `/usr`?** Früher lagen die wichtigsten Programme in `/bin` und `/sbin`, alle anderen in `/usr/bin` und `/usr/sbin` – oft auf zwei verschiedenen Festplatten. Heute legt Debian alle Programme unter `/usr` ab; `/bin`, `/sbin`, `/lib` und `/lib64` sind nur noch Verweise dorthin. Fedora, Arch und Ubuntu machen es genauso.
+
+        **Weitere Verzeichnisse:** `/srv` ist für Daten von Diensten gedacht, etwa Webseiten. `/lost+found` braucht das Dateisystem für Reparaturen; hineinschauen darf nur root.
+
+        **Kein Windows:** Rootcamp hält Linux absichtlich von Windows getrennt. Die Laufwerke deines Windows-Computers erscheinen darum nirgends im Verzeichnisbaum.
+      en: |
+        **Why everything under `/usr`?** In the past, the most important programs were in `/bin` and `/sbin`, all others in `/usr/bin` and `/usr/sbin` – often on two different disks. Today Debian keeps all programs under `/usr`; `/bin`, `/sbin`, `/lib` and `/lib64` are only links to it. Fedora, Arch and Ubuntu do the same.
+
+        **More directories:** `/srv` is meant for data of services, such as web pages. The file system needs `/lost+found` for repairs; only root may look inside.
+
+        **No Windows:** Rootcamp keeps Linux separate from Windows on purpose. That is why the drives of your Windows computer do not appear anywhere in the directory tree.
+    glossary:
+      - term: FHS
+        de: Filesystem Hierarchy Standard – legt fest, welches Verzeichnis wofür da ist, z. B. `/etc` für Einstellungen.
+        en: Filesystem Hierarchy Standard – defines which directory is meant for what, e.g. `/etc` for settings.
+      - term: configuration file
+        de: Konfigurationsdatei – eine Datei mit Einstellungen, unter Linux meist eine Textdatei in `/etc`.
+        en: A file with settings; on Linux usually a text file in `/etc`.
+      - term: symbolic link
+        de: Verweis (auch *Symlink*) – ein Eintrag, der nur auf einen anderen Pfad zeigt. `ls -l` zeigt ihn mit einem Pfeil `->`.
+        en: An entry (also *symlink*) that only points to another path. `ls -l` shows it with an arrow `->`.
+      - term: boot loader
+        de: Bootloader – das Startprogramm, das beim Einschalten den Kernel lädt und startet. Unter Linux meist GRUB.
+        en: The start-up program that loads and starts the kernel when the computer is switched on. On Linux usually GRUB.
+      - term: package
+        de: Paket – ein Programm samt seinen Dateien, fertig zum Installieren. Wie du Pakete installierst, lernst du in Modul 18.
+        en: A program together with its files, ready to install. You will learn how to install packages in module 18.
+    tasks:
+      - id: bin-link
+        goal:
+          de: |
+            Zeige mit `ls -l /` das oberste Verzeichnis an. Der Eintrag `bin` ist kein gewöhnliches Verzeichnis: Hinter seinem Namen steht ein Pfeil `->`. Worauf zeigt er?
+          en: |
+            Show the top directory with `ls -l /`. The entry `bin` is not an ordinary directory: there is an arrow `->` after its name. What does it point to?
+        objectives:
+          - text: { de: "Ziel des Pfeils hinter `bin`", en: "Target of the arrow after `bin`" }
+            answer: true
+            check: |
+              a=$(answer); a=${a#->}; a=${a# }; a=${a%/}; t=$(readlink /bin)
+              [ -n "$t" ] && { [ "$a" = "$t" ] || [ "$a" = "/$t" ]; }
+        feedback:
+          - when: answer_is bin /bin
+            de: "Das ist der Name des Eintrags selbst. Gesucht ist das Ziel hinter dem Pfeil `->`."
+            en: "That is the name of the entry itself. The target after the arrow `->` is wanted."
+        hints:
+          - de: "`ls -l /` zeigt eine Zeile pro Eintrag, der Name steht am Ende. Suche die Zeile mit dem Namen `bin`."
+            en: "`ls -l /` shows one line per entry, with the name at the end. Look for the line with the name `bin`."
+          - de: "Die Zeile lautet `… bin -> …`. Trage ein, was rechts vom Pfeil steht."
+            en: "The line reads `… bin -> …`. Enter what is on the right of the arrow."
+        solution:
+          commands: ls -l /
+          note:
+            de: "Die Zeile `lrwxrwxrwx … bin -> usr/bin` zeigt: `/bin` ist ein Verweis auf `usr/bin`. Das `l` ganz vorn steht für *link*. `file /bin` oder `stat /bin` verraten es auch."
+            en: "The line `lrwxrwxrwx … bin -> usr/bin` shows: `/bin` is a link to `usr/bin`. The `l` at the very front stands for *link*. `file /bin` or `stat /bin` tell you, too."
+        debrief:
+          de: "`/bin` ist ein **Verweis** (*symbolic link*): Wer `/bin/ls` aufruft, landet bei `/usr/bin/ls`. So funktionieren alte Pfade weiter, obwohl alle Programme jetzt unter `/usr` liegen. Genauso zeigen `/sbin` und `/lib` nach `/usr`."
+          en: "`/bin` is a **link** (*symbolic link*): calling `/bin/ls` takes you to `/usr/bin/ls`. That way old paths keep working, although all programs are now under `/usr`. In the same way, `/sbin` and `/lib` point into `/usr`."
+        tests:
+          pass:
+            - { run: "ls -l /", answer: "usr/bin" }
+            - { run: "file /bin", answer: "/usr/bin/" }
+            - { run: "stat /bin", answer: "-> usr/bin" }
+          fail:
+            - { answer: "/bin", feedback: 0 }
+            - { answer: "/usr/sbin", feedback: none }
+            - answer: "usr"
+
+      - id: accounts
+        goal:
+          de: |
+            Jedes Benutzerkonto hat eine Zeile in der Datei `/etc/passwd` – auch die Konten, unter denen Programme laufen. Wie viele Konten gibt es auf diesem System? Lass den Computer die Zeilen zählen.
+          en: |
+            Every user account has a line in the file `/etc/passwd` – also the accounts that programs run as. How many accounts are there on this system? Let the computer count the lines.
+        objectives:
+          - text: { de: "Anzahl der Benutzerkonten", en: "Number of user accounts" }
+            answer: true
+            check: answer_is_number "$(wc -l < /etc/passwd)"
+        feedback:
+          - when: answer_is_number "$(wc -w < /etc/passwd)" || answer_is_number "$(wc -c < /etc/passwd)"
+            de: "Das ist die Zahl der Wörter oder der Bytes, nicht der Zeilen. Gesucht ist die Zahl der Zeilen: eine Zeile pro Konto."
+            en: "That is the number of words or bytes, not of lines. The number of lines is wanted: one line per account."
+        hints:
+          - de: "Sieh dir die Datei zuerst mit `less /etc/passwd` an: Jede Zeile beginnt mit einem Benutzernamen. Gesucht ist also die Zahl der Zeilen."
+            en: "First look at the file with `less /etc/passwd`: every line starts with a user name. So the number of lines is wanted."
+          - de: "Zum Zählen nimmst du ein Werkzeug aus der vorigen Lektion, mit der Option für Zeilen."
+            en: "For counting, use a tool from the previous lesson, with the option for lines."
+          - de: "`wc -l /etc/passwd` – die Zahl vor dem Dateinamen ist die Antwort."
+            en: "`wc -l /etc/passwd` – the number in front of the file name is the answer."
+        solution:
+          commands: wc -l /etc/passwd
+          note:
+            de: "Eine Zeile pro Konto, also ist die Zahl der Zeilen die Zahl der Konten. Mit `cat -n /etc/passwd` siehst du sie auch durchnummeriert."
+            en: "One line per account, so the number of lines is the number of accounts. With `cat -n /etc/passwd` you see them numbered, too."
+        debrief:
+          de: "Neben dir und root gibt es Konten für Programme, etwa `www-data` für Webserver. Trotz ihres Namens enthält `/etc/passwd` keine Passwörter; die liegen in `/etc/shadow`, das normale Benutzer nicht lesen dürfen. Mehr dazu in Modul 13."
+          en: "Besides you and root there are accounts for programs, such as `www-data` for web servers. Despite its name, `/etc/passwd` contains no passwords; they are in `/etc/shadow`, which normal users may not read. More about this in module 13."
+        tests:
+          pass:
+            - { run: "wc -l /etc/passwd", answer_cmd: "wc -l < /etc/passwd" }
+            - { run: "cat -n /etc/passwd", answer_cmd: "getent passwd | wc -l" }
+          fail:
+            - answer: "1"
+            - answer_cmd: "echo $(( $(wc -l < /etc/passwd) - 1 ))"
+            - { answer_cmd: "wc -w < /etc/passwd", feedback: 0 }
+            - { answer_cmd: "wc -c < /etc/passwd", feedback: 0 }
+
+      - id: doc-author
+        goal:
+          de: |
+            Debian installiert Programme in **Paketen** (englisch *packages*): Ein Paket enthält ein Programm und seine Dateien, auch Hilfetexte. Fast jedes installierte Paket hat ein eigenes Verzeichnis unter `/usr/share/doc`. In `/usr/share/doc/less/copyright` steht, wer `less` geschrieben hat. Wie heißt die Person?
+          en: |
+            Debian installs programs in **packages**: a package holds a program and its files, help texts included. Almost every installed package has a directory of its own under `/usr/share/doc`. `/usr/share/doc/less/copyright` says who wrote `less`. What is the person's name?
+        objectives:
+          - text: { de: "Name der Person, die `less` geschrieben hat", en: "Name of the person who wrote `less`" }
+            answer: true
+            check: |
+              n=$(sed -n 's/^Upstream-Contact: *\([^<]*[^< ]\) *<.*/\1/p' /usr/share/doc/less/copyright)
+              a=$(answer); a=${a%%<*}; a=${a% }
+              [ -n "$n" ] && LL_ANSWER="$a" answer_is_i "$n"
+        feedback:
+          # people in the comment at the top or with a debian.org address: Debian packagers
+          - when: |
+              a=$(answer); f=/usr/share/doc/less/copyright
+              [[ "$a" == *" "* ]] || exit 1
+              { sed -n '1,/^Source:/p' "$f"; grep -i '@debian\.org' "$f"; } | grep -qiF -- "$a <"
+            de: "Diese Person hat `less` für Debian verpackt, aber nicht geschrieben."
+            en: "This person packaged `less` for Debian but did not write it."
+          - when: a=$(answer); [[ "$a" == *" "* ]] && grep -qiF -- "$a <" /usr/share/doc/less/copyright
+            de: "Diese Person steht in der Datei, hat aber nicht `less` selbst geschrieben. Schau an den Anfang der Datei."
+            en: "This person is mentioned in the file but did not write `less` itself. Look at the beginning of the file."
+        hints:
+          - de: "Die Datei ist lang, aber die wichtigen Angaben stehen am Anfang. Achte auf die Zeilen, die mit `Upstream-Contact:` und `Copyright:` beginnen."
+            en: "The file is long, but the important details are at the beginning. Look for the lines that start with `Upstream-Contact:` and `Copyright:`."
+          - de: "`head -n 15 /usr/share/doc/less/copyright` – *upstream* ist das ursprüngliche Projekt, also der Autor von `less`."
+            en: "`head -n 15 /usr/share/doc/less/copyright` – *upstream* is the original project, so the author of `less`."
+        solution:
+          commands: head -n 15 /usr/share/doc/less/copyright
+          note:
+            de: "Unter `Upstream-Contact:` und in der ersten `Copyright:`-Zeile steht derselbe Name: Mark Nudelman. Die anderen Namen gehören zu Leuten, die das Paket für Debian betreuen oder früher betreut haben. Mit `less` geht es auch; bei `cat` läuft der Anfang oben aus dem Fenster."
+            en: "The same name appears under `Upstream-Contact:` and in the first `Copyright:` line: Mark Nudelman. The other names belong to people who look after the package for Debian, now or in the past. `less` works too; with `cat`, the beginning scrolls out of the window."
+        debrief:
+          de: "In `/usr/share/doc/PAKET` liegen zu jedem Paket die Lizenz (`copyright`) und oft Hinweise für Debian (`README.Debian`). Auf diese Dateien weist auch der Text hin, den Debian beim Öffnen des Terminals zeigt. Größere Texte sind meist komprimiert (`.gz`); die liest du mit `zless`, das wie `less` funktioniert – mehr dazu in Modul 16."
+          en: "`/usr/share/doc/PACKAGE` holds the licence (`copyright`) of every package and often notes for Debian (`README.Debian`). The text that Debian shows when you open the terminal points to these files, too. Larger texts are usually compressed (`.gz`); you read them with `zless`, which works like `less` – more about this in module 16."
+        tests:
+          pass:
+            - { run: "head -n 15 /usr/share/doc/less/copyright", answer: "Mark Nudelman" }
+            - { run: "less /usr/share/doc/less/copyright < /dev/null > /dev/null", answer: "mark nudelman" }
+            - { answer_cmd: "sed -n 's/^Upstream-Contact: //p' /usr/share/doc/less/copyright" }
+          fail:
+            - { answer_cmd: "grep -o 'debianized by [A-Za-z]* [A-Za-z]*' /usr/share/doc/less/copyright | cut -d' ' -f3-", feedback: 0 }
+            - { answer_cmd: "sed -n 's/^ *[0-9-]* \\([A-Z][a-z]* [A-Z][a-z]*\\) <.*@debian.org>$/\\1/p' /usr/share/doc/less/copyright | head -n 1", feedback: 0 }
+            - { answer_cmd: "sed -n 's/^Copyright: \\([A-Za-z]* [A-Za-z]*\\) <.*/\\1/p' /usr/share/doc/less/copyright | tail -n 1", feedback: 1 }
+            - { answer: "Debian", feedback: none }
+            - answer: "Nudelman"
+
+      - id: useradd
+        goal:
+          de: |
+            Das Programm `useradd` legt neue Benutzerkonten an – eine Aufgabe für die Verwaltung des Systems. Wie groß ist die Programmdatei in Byte?
+          en: |
+            The program `useradd` creates new user accounts – a job for managing the system. How big is the program file in bytes?
+        objectives:
+          - text: { de: "Größe von `useradd` in Byte", en: "Size of `useradd` in bytes" }
+            answer: true
+            check: |
+              a=$(answer); a=${a%% *}; a=${a//[.,]/}
+              [ -n "$a" ] && [ "$a" = "$(stat -c %s /usr/sbin/useradd)" ]
+        feedback:
+          - when: answer_is_number "$(stat -c %o /usr/sbin/useradd)" || answer_is_number "$(stat -c %b /usr/sbin/useradd)"
+            de: "Diese Zahl beschreibt Blöcke auf dem Datenträger, nicht die Größe der Datei. Die steht bei `stat` hinter `Size:`."
+            en: "This number describes blocks on the disk, not the size of the file. That is shown by `stat` after `Size:`."
+          - when: answer_matches '^[0-9]+([.,][0-9]+)? ?[KkMm]'
+            de: "Das ist eine gerundete Angabe, wie sie `ls -lh` zeigt. Gesucht ist die genaue Zahl in Byte."
+            en: "That is a rounded size, as `ls -lh` shows it. The exact number in bytes is wanted."
+        hints:
+          - de: "Programme für die Verwaltung: In welchem Verzeichnis aus der Tabelle liegen sie? Prüfe mit `ls`, ob `useradd` dort ist."
+            en: "Programs for managing the system: in which directory from the table are they? Check with `ls` whether `useradd` is there."
+          - de: "Es ist `/usr/sbin/useradd`. Die Größe zeigt `stat` (Zeile `Size`) oder `ls -l` (die Zahl vor dem Datum)."
+            en: "It is `/usr/sbin/useradd`. The size is shown by `stat` (line `Size`) or `ls -l` (the number before the date)."
+        solution:
+          commands: stat /usr/sbin/useradd
+          note:
+            de: "`stat` zeigt hinter `Size:` die Größe in Byte. `ls -l /usr/sbin/useradd` zeigt dieselbe Zahl. Wer zuerst in `/usr/bin` sucht, bekommt `No such file or directory`."
+            en: "`stat` shows the size in bytes after `Size:`. `ls -l /usr/sbin/useradd` shows the same number. If you look in `/usr/bin` first, you get `No such file or directory`."
+        debrief:
+          de: "`file /usr/sbin/useradd` meldet ein binäres Programm (`ELF … executable`). Das Programm `adduser` daneben ist dagegen Text: ein Skript in der Sprache Perl. Programme können also beides sein."
+          en: "`file /usr/sbin/useradd` reports a binary program (`ELF … executable`). The program `adduser` next to it, however, is text: a script in the Perl language. So programs can be either."
+        tests:
+          pass:
+            - { run: "stat /usr/sbin/useradd", answer_cmd: "stat -c %s /usr/sbin/useradd" }
+            - { run: "ls -l /usr/sbin/useradd", answer_cmd: "echo $(wc -c < /usr/sbin/useradd) bytes" }
+            - { answer_cmd: "stat -c %s /usr/sbin/useradd | sed 's/\\(...\\)$/.\\1/'" }
+          fail:
+            - { answer_cmd: "stat -c %o /usr/sbin/useradd", feedback: 0 }
+            - { run: "ls -lh /usr/sbin/useradd", answer_cmd: "ls -lh /usr/sbin/useradd | awk '{print $5}'", feedback: 1 }
+            - { run: "stat /usr/bin/useradd", answer_cmd: "stat -c %s /usr/sbin/adduser", feedback: none }
+
+      - id: boot
+        goal:
+          de: |
+            In `/boot` liegt alles, was der Computer zum Starten braucht – auch der Kernel, mit dem dieses System läuft. Welche Datei ist der Kernel? Trage ihren Namen ein. `ls`, `uname -r` und `file` helfen dir.
+          en: |
+            `/boot` holds everything the computer needs to start – including the kernel this system is running. Which file is the kernel? Enter its name. `ls`, `uname -r` and `file` help you.
+        objectives:
+          - text: { de: "Name der Kernel-Datei", en: "Name of the kernel file" }
+            answer: true
+            check: a=$(boot_entry); [ "$a" = "vmlinuz-$(uname -r)" ] && [ -f "/boot/$a" ]
+        feedback:
+          - when: |
+              a=$(boot_entry)
+              [[ "$a" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] && [[ "$a" != vmlinuz* ]] && [ -e "/boot/$a" ]
+            de: "Diesen Eintrag gibt es in `/boot`, aber er ist nicht der Kernel."
+            en: "This entry exists in `/boot`, but it is not the kernel."
+          - when: answer_is_i vmlinuz /boot/vmlinuz
+            de: "Der Name der Datei ist länger: Nach `vmlinuz` geht er noch weiter."
+            en: "The name of the file is longer: it goes on after `vmlinuz`."
+          - when: answer_is "$(uname -r)"
+            de: "Das ist die Version des Kernels. Gesucht ist der Name der Datei in `/boot`."
+            en: "That is the version of the kernel. The name of the file in `/boot` is wanted."
+          - when: '[[ "$(boot_entry)" == vmlinuz-?* ]]'
+            de: "Fast: Hinter `vmlinuz-` muss genau die Ausgabe von `uname -r` stehen, Zeichen für Zeichen. Am sichersten kopierst du den Namen."
+            en: "Almost: after `vmlinuz-` there must be exactly the output of `uname -r`, character by character. The safest way is to copy the name."
+        hints:
+          - de: "`ls /boot` zeigt, was dort liegt. Mehrere Namen enthalten die Version, die `uname -r` ausgibt."
+            en: "`ls /boot` shows what is there. Several names contain the version that `uname -r` prints."
+          - de: "`file` verrät, was in einer Datei steckt. Beim Kernel beginnt seine Antwort mit `Linux kernel`."
+            en: "`file` tells you what is in a file. For the kernel, its answer starts with `Linux kernel`."
+          - de: "`cd /boot` und dann `file` mit jedem Namen, z. B. `file vm` und [[Tab]]. Den Namen kopierst du mit der Maus und [[Ctrl+Shift+C]]."
+            en: "`cd /boot` and then `file` with each name, e.g. `file vm` and [[Tab]]. Copy the name with the mouse and [[Ctrl+Shift+C]]."
+        solution:
+          commands: |
+            cd /boot
+            ls
+            file vmlinuz-6.12.122+deb13-cloud-amd64
+          note:
+            de: "`file` nennt diese Datei `Linux kernel x86 boot executable`. Ihr Name ist `vmlinuz-` und die Version aus `uname -r` – bei dir kann die Nummer anders lauten, zum Beispiel nach einem Update. Die anderen Einträge sind Text, ein Archiv oder Verzeichnisse."
+            en: "`file` calls this file `Linux kernel x86 boot executable`. Its name is `vmlinuz-` plus the version from `uname -r` – your number may be different, for example after an update. The other entries are text, an archive or directories."
+        debrief:
+          de: "`vmlinuz` ist der Kernel in gepackter Form. Beim Start lädt der Bootloader GRUB (Verzeichnis `grub`) ihn zusammen mit `initrd.img-…`, einem kleinen Startsystem – auch in dieser virtuellen Maschine. Wie ein Computer startet, lernst du in Modul 26."
+          en: "`vmlinuz` is the kernel in compressed form. At start-up, the boot loader GRUB (directory `grub`) loads it together with `initrd.img-…`, a small start-up system – in this virtual machine, too. You will learn how a computer starts in module 26."
+        tests:
+          pass:
+            - { run: "ls /boot && file /boot/vmlinuz-$(uname -r)", answer_cmd: "echo vmlinuz-$(uname -r)" }
+            - { run: "cd /boot && file *", answer_cmd: "cd /boot && file * | grep 'Linux kernel' | cut -d: -f1" }
+            - { answer_cmd: "echo /boot/vmlinuz-$(uname -r)" }
+          fail:
+            - { answer_cmd: "echo initrd.img-$(uname -r)", feedback: 0 }
+            - { answer: "grub", feedback: 0 }
+            - { answer: "vmlinuz", feedback: 1 }
+            - { answer_cmd: "uname -r", feedback: 2 }
+            - { answer_cmd: "echo vmlinuz-$(uname -r | sed 's/.$//')", feedback: 3 }
+            - { answer: "kernel", feedback: none }
+
+  # ---------------------------------------------------------------- 3.6 --
+  - id: system-files
+    title:
+      de: Ins laufende System schauen
+      en: Looking into the running system
+    explain:
+      de: |
+        Der zweite Teil des Rundgangs führt zu Orten, deren Inhalt sich ständig ändert:
+
+        | Verzeichnis | Was dort liegt |
+        |---|---|
+        | `/var` | veränderliche Daten, z. B. Protokolle in `/var/log` |
+        | `/tmp` | Zwischendateien; Debian 13 hält `/tmp` im Arbeitsspeicher, nach einem Neustart ist es leer |
+        | `/dev` | Gerätedateien (englisch *device files*): Festplatten, Terminals … |
+        | `/proc` | Angaben zu laufenden Programmen und zum Kernel |
+        | `/sys` | Angaben zu Hardware und Treibern |
+        | `/mnt`, `/media` | Einhängepunkte (englisch *mount points*) für weitere Datenträger, z. B. USB-Sticks |
+
+        Die Einträge in `/dev`, `/proc` und `/sys` liegen nicht auf der Festplatte. Der Kernel stellt sie bereit; den Inhalt von `/proc` und `/sys` erzeugt er erst in dem Moment, in dem du ihn liest. Trotzdem liest du sie mit denselben Befehlen wie jede andere Datei. Unter Linux gilt: **Alles ist eine Datei** (englisch *everything is a file*).
+
+        ```
+        {user}@rootcamp:~$ cat /proc/sys/kernel/hostname
+        rootcamp
+        ```
+      en: |
+        The second part of the tour leads to places whose content changes all the time:
+
+        | Directory | What is there |
+        |---|---|
+        | `/var` | changing data, e.g. logs in `/var/log` |
+        | `/tmp` | temporary files; Debian 13 keeps `/tmp` in memory, after a restart it is empty |
+        | `/dev` | device files: disks, terminals … |
+        | `/proc` | information about running programs and the kernel |
+        | `/sys` | information about hardware and drivers |
+        | `/mnt`, `/media` | mount points for more storage devices, e.g. USB sticks |
+
+        The entries in `/dev`, `/proc` and `/sys` are not stored on the disk. The kernel provides them; it creates the content of `/proc` and `/sys` only at the moment you read it. Still, you read them with the same commands as any other file. On Linux: **everything is a file.**
+
+        ```
+        {user}@rootcamp:~$ cat /proc/sys/kernel/hostname
+        rootcamp
+        ```
+    more:
+      de: |
+        **In `/var`** liegt noch mehr: `/var/cache` (Zwischenspeicher, z. B. heruntergeladene Pakete), `/var/lib` (Daten von Programmen) und `/var/spool` (Warteschlangen, z. B. für Mails und geplante Aufgaben).
+
+        **`/run`** enthält Daten, die nur bis zum nächsten Neustart gebraucht werden; wie `/tmp` liegt es im Arbeitsspeicher.
+
+        **`/proc/1234`:** Für jedes laufende Programm gibt es in `/proc` ein Verzeichnis mit seiner Prozessnummer. Mehr dazu in Modul 17; `/dev`, `/proc` und `/sys` genauer in Modul 26.
+
+        **Einhängen** (englisch *mounting*) heißt: Ein Datenträger wird an einer Stelle im Verzeichnisbaum sichtbar gemacht. Unter Linux gibt es keine Laufwerksbuchstaben wie `C:`. Diese virtuelle Maschine hat nur eine virtuelle Festplatte (`/dev/vda`); darum sind `/mnt` und `/media` hier leer. Wie Einhängen geht, lernst du in Modul 25.
+      en: |
+        **`/var`** holds even more: `/var/cache` (cached data, e.g. downloaded packages), `/var/lib` (data of programs) and `/var/spool` (queues, e.g. for mail and scheduled tasks).
+
+        **`/run`** contains data that is only needed until the next restart; like `/tmp`, it is kept in memory.
+
+        **`/proc/1234`:** for every running program there is a directory in `/proc` named after its process number. More about this in module 17; `/dev`, `/proc` and `/sys` in more detail in module 26.
+
+        **Mounting** means making a storage device visible at a place in the directory tree. Linux has no drive letters like `C:`. This virtual machine has just one virtual disk (`/dev/vda`); that is why `/mnt` and `/media` are empty here. You will learn how mounting works in module 25.
+    glossary:
+      - term: device file
+        de: Gerätedatei in `/dev`, über die Programme ein Gerät ansprechen, z. B. eine Festplatte oder ein Terminal.
+        en: A file in `/dev` through which programs use a device, e.g. a disk or a terminal.
+      - term: mount point
+        de: Einhängepunkt – das Verzeichnis, unter dem der Inhalt eines Datenträgers erscheint, z. B. `/media/usb`.
+        en: The directory under which the content of a storage device appears, e.g. `/media/usb`.
+      - term: journal
+        de: Journal – hier sammelt Debian 13 die Meldungen des Systems, statt sie in Textdateien zu schreiben. `journalctl` zeigt sie an (Modul 19).
+        en: Where Debian 13 collects the system's messages instead of writing them into text files. `journalctl` shows them (module 19).
+      - term: everything is a file
+        de: Grundidee von Linux – auch Geräte und Angaben des Kernels erscheinen als Dateien, die man mit `cat` lesen kann.
+        en: A basic idea of Linux – devices and kernel information also appear as files that you can read with `cat`.
+    tasks:
+      - id: kernel-file
+        goal:
+          de: |
+            `uname -r` zeigt die Version des Kernels (Modul 1). Dieselbe Angabe steht in der Datei `/proc/sys/kernel/osrelease`. Zeige sie mit `cat` an und trage sie ein.
+          en: |
+            `uname -r` shows the version of the kernel (module 1). The same information is in the file `/proc/sys/kernel/osrelease`. Show it with `cat` and enter it.
+        objectives:
+          - text: { de: "Kernel-Version aus `/proc`", en: "Kernel version from `/proc`" }
+            answer: true
+            check: answer_is "$(cat /proc/sys/kernel/osrelease)"
+        feedback:
+          - when: answer_is_i "vmlinuz-$(uname -r)" "/boot/vmlinuz-$(uname -r)"
+            de: "Das ist der Name der Kernel-Datei in `/boot`. Gesucht ist nur die Version."
+            en: "That is the name of the kernel file in `/boot`. Only the version is wanted."
+        hints:
+          - de: "Tippe `cat` und den ganzen Pfad. [[Tab]] hilft: `/proc/sys/ker` [[Tab]]."
+            en: "Type `cat` and the whole path. [[Tab]] helps: `/proc/sys/ker` [[Tab]]."
+          - de: "`cat /proc/sys/kernel/osrelease` – kopiere die Zeile mit der Maus und [[Ctrl+Shift+C]]."
+            en: "`cat /proc/sys/kernel/osrelease` – copy the line with the mouse and [[Ctrl+Shift+C]]."
+        solution:
+          commands: cat /proc/sys/kernel/osrelease
+          note:
+            de: "Die Datei enthält genau eine Zeile – dieselbe, die `uname -r` ausgibt."
+            en: "The file contains exactly one line – the same one that `uname -r` prints."
+        debrief:
+          de: "`ls -l /proc/sys/kernel/osrelease` zeigt die Größe `0` – die Datei hat keinen gespeicherten Inhalt. Der Kernel erzeugt den Text erst, wenn ein Programm sie liest."
+          en: "`ls -l /proc/sys/kernel/osrelease` shows the size `0` – the file has no stored content. The kernel only creates the text when a program reads it."
+        tests:
+          pass:
+            - { run: "cat /proc/sys/kernel/osrelease", answer_cmd: "cat /proc/sys/kernel/osrelease" }
+            - { run: "uname -r", answer_cmd: "uname -r" }
+          fail:
+            - answer: Linux
+            - answer: "13"
+            - { answer_cmd: "echo vmlinuz-$(uname -r)", feedback: 0 }
+
+      - id: memory
+        goal:
+          de: |
+            Wie viel Arbeitsspeicher hat dieses System? Das steht in der ersten Zeile von `/proc/meminfo` (`MemTotal`, in Kibibyte – die Datei schreibt `kB`). Trage die Zahl ein.
+          en: |
+            How much memory does this system have? It is in the first line of `/proc/meminfo` (`MemTotal`, in kibibytes – the file writes `kB`). Enter the number.
+        objectives:
+          - text: { de: "`MemTotal` in Kibibyte", en: "`MemTotal` in kibibytes" }
+            answer: true
+            check: |
+              a=$(answer); a=${a#[Mm]em[Tt]otal:}; a=${a# }; a=${a%% *}; a=${a%[kK][bB]}
+              [ -n "$a" ] && [ "$a" = "$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)" ]
+        hints:
+          - de: "Nur die erste Zeile einer Datei – welches Werkzeug aus Lektion 3.3 passt?"
+            en: "Only the first line of a file – which tool from lesson 3.3 fits?"
+          - de: "`head -n 1 /proc/meminfo` – trage die Zahl ohne `kB` ein."
+            en: "`head -n 1 /proc/meminfo` – enter the number without `kB`."
+        solution:
+          commands: head -n 1 /proc/meminfo
+          note:
+            de: "Die erste Zeile lautet `MemTotal:` gefolgt von der Zahl und `kB`. `cat /proc/meminfo` zeigt alle Zeilen; `MemTotal` steht ganz oben."
+            en: "The first line reads `MemTotal:` followed by the number and `kB`. `cat /proc/meminfo` shows all lines; `MemTotal` is at the very top."
+        debrief:
+          de: "Rootcamp gibt der virtuellen Maschine nur wenig Arbeitsspeicher, etwa 1 GB. `MemTotal` ist etwas kleiner, denn ein Teil ist schon beim Start reserviert, unter anderem für den Kernel selbst. `free -h` zeigt die Zahlen lesbarer an (Modul 4)."
+          en: "Rootcamp gives the virtual machine only a little memory, about 1 GB. `MemTotal` is a bit smaller, because part of it is reserved at start-up, among other things for the kernel itself. `free -h` shows the numbers in a more readable way (module 4)."
+        tests:
+          pass:
+            - { run: "head -n 1 /proc/meminfo", answer_cmd: "awk '/^MemTotal:/ {print $2}' /proc/meminfo" }
+            - { run: "cat /proc/meminfo", answer_cmd: "head -n 1 /proc/meminfo | awk '{print $2 \" \" $3}'" }
+            - { answer_cmd: "head -n 1 /proc/meminfo" }
+          fail:
+            - answer: "16 GB"
+            - answer_cmd: "awk '/^MemTotal:/ {print $2 + 1}' /proc/meminfo"
+            - answer_cmd: "awk '/^MemFree:/ {print $2}' /proc/meminfo"
+
+      - id: logs
+        goal:
+          de: |
+            Protokolle liegen in `/var/log`. Eine klassische Datei `syslog` gibt es bei Debian 13 aber nicht mehr. Die Datei `/var/log/README` erklärt, warum. Mit welchem Befehl liest du die Protokolle stattdessen?
+          en: |
+            Logs are kept in `/var/log`. Debian 13, however, no longer has a classic `syslog` file. The file `/var/log/README` explains why. Which command do you use to read the logs instead?
+        objectives:
+          - text: { de: "Befehl zum Lesen der Protokolle", en: "Command for reading the logs" }
+            answer: true
+            # journalctl, "journalctl", journalctl(1), sudo journalctl ... all count
+            check: |
+              a=$(answer | tr -d "\"'\`" | tr 'A-Z' 'a-z'); a=${a#sudo }
+              [ "${a%%[ (]*}" = journalctl ]
+        feedback:
+          - when: answer_is_i rsyslog syslog-ng
+            de: "Das sind Programme, die du zusätzlich installieren könntest. Gefragt ist der Befehl, der das vorhandene Journal liest."
+            en: "Those are programs you could install in addition. The command that reads the existing journal is wanted."
+        hints:
+          - de: "Schau zuerst mit `ls /var/log`, was dort liegt. Die Datei `README` liest du mit `cat` oder `less`."
+            en: "First look at what is in `/var/log` with `ls /var/log`. You read the file `README` with `cat` or `less`."
+          - de: "`cat /var/log/README` – der Befehl steht in Anführungszeichen hinter *simply invoke*."
+            en: "`cat /var/log/README` – the command is in quotes after *simply invoke*."
+        solution:
+          commands: cat /var/log/README
+          note:
+            de: "Der Text erklärt: Statt `syslog` sammelt das *Journal* die Meldungen, und `journalctl` gibt sie aus. `less /var/log/README` geht genauso."
+            en: "The text explains: instead of `syslog`, the *journal* collects the messages, and `journalctl` prints them. `less /var/log/README` works just as well."
+        debrief:
+          de: "`journalctl` lernst du in Modul 19 kennen. `/var/log/README` ist übrigens selbst ein Verweis auf eine Datei in `/usr/share/doc/systemd` – `ls -l /var/log` zeigt den Pfeil."
+          en: "You will get to know `journalctl` in module 19. By the way, `/var/log/README` is itself a link to a file in `/usr/share/doc/systemd` – `ls -l /var/log` shows the arrow."
+        tests:
+          pass:
+            - { run: "cat /var/log/README", answer: "journalctl" }
+            - { run: "less /var/log/README < /dev/null > /dev/null", answer: "\"journalctl\"" }
+            - { answer: "journalctl(1)" }
+            - { answer: "sudo journalctl" }
+          fail:
+            - { answer: "rsyslog", feedback: 0 }
+            - { answer: "syslog", feedback: none }
+            - answer: "journal"
+
+      - id: dev-null
+        goal:
+          de: |
+            Auch Geräte sind Dateien. Was für eine Datei ist `/dev/null`? Frag `file` und trage die Art der Datei ein, ohne die Zahlen in Klammern.
+          en: |
+            Devices are files, too. What kind of file is `/dev/null`? Ask `file` and enter the kind of file, without the numbers in brackets.
+        objectives:
+          - text: { de: "Art der Datei `/dev/null`", en: "Kind of the file `/dev/null`" }
+            answer: true
+            check: |
+              a=$(answer | tr 'A-Z' 'a-z')
+              case "$a" in
+                "character special"|"character special file"|"character special (1/3)"|"character device"|"character special device") true ;;
+                *) false ;;
+              esac
+        hints:
+          - de: "`file` braucht nur den Pfad als Argument."
+            en: "`file` only needs the path as its argument."
+          - de: "`file /dev/null` – trage die zwei Wörter hinter dem Doppelpunkt ein."
+            en: "`file /dev/null` – enter the two words after the colon."
+        solution:
+          commands: file /dev/null
+          note:
+            de: "`file` antwortet `character special (1/3)`. *Character special* heißt: ein Gerät, das Zeichen für Zeichen arbeitet. `stat /dev/null` zeigt `character special file`."
+            en: "`file` answers `character special (1/3)`. *Character special* means a device that works character by character. `stat /dev/null` shows `character special file`."
+        debrief:
+          de: "`/dev/null` ist ein Gerät ohne Hardware: Was man hineinschreibt, verschwindet; wer daraus liest, bekommt nichts. In Modul 7 nutzt du es, um unerwünschte Ausgaben loszuwerden. Auch dein Terminal ist ein solches Gerät, etwa `/dev/pts/0`."
+          en: "`/dev/null` is a device without hardware: whatever you write into it disappears; whoever reads from it gets nothing. In module 7 you will use it to get rid of unwanted output. Your terminal is such a device as well, for example `/dev/pts/0`."
+        tests:
+          pass:
+            - { run: "file /dev/null", answer: "character special" }
+            - { run: "stat /dev/null", answer: "Character special file" }
+            - { answer: "character special (1/3)" }
+          fail:
+            - answer: "1/3"
+            - answer: "empty"
+            - answer: "character"
+
+  # ---------------------------------------------------------------- 3.7 --
+  - id: review
+    title:
+      de: "Wiederholung: Dateien ansehen"
+      en: "Review: reading files"
+    explain:
+      de: |
+        Hier wendest du alles aus diesem Modul an – zusammen mit dem, was du aus den Modulen 1 und 2 kennst. Die Aufgaben sagen nur noch, *was* du herausfinden sollst.
+
+        Dein Werkzeugkasten: `cat`, `cat -n`, `less` (mit [[Space]], [[b]], `/`, [[n]], [[g]], [[Shift+G]], [[q]]), `head`, `tail`, `-n`, `tail -f`, `wc`, `file`, `stat` – und dazu `ls -l`, `ls -a`, `cd`, `pwd`, Anführungszeichen und [[Tab]].
+
+        Wenn du hängen bleibst: Lies die Fehlermeldung genau und überlege, welches Werkzeug die Frage beantwortet. Die Tipps helfen danach.
+      en: |
+        Here you use everything from this module – together with what you know from modules 1 and 2. The tasks only say *what* you should find out.
+
+        Your toolbox: `cat`, `cat -n`, `less` (with [[Space]], [[b]], `/`, [[n]], [[g]], [[Shift+G]], [[q]]), `head`, `tail`, `-n`, `tail -f`, `wc`, `file`, `stat` – plus `ls -l`, `ls -a`, `cd`, `pwd`, quotes and [[Tab]].
+
+        If you get stuck: read the error message carefully and think about which tool answers the question. The hints help after that.
+    glossary:
+      - term: MAC address
+        de: MAC-Adresse – die Hardware-Adresse einer Netzwerkkarte, sechs Paare aus Ziffern und Buchstaben wie `a4:5e:60:c2:19:0b`.
+        en: The hardware address of a network card, six pairs of digits and letters such as `a4:5e:60:c2:19:0b`.
+    setup: |
+      a="$LL_HOME/library/archive"
+      empty_dir "$a"
+
+      # hidden file with the weekly door codes, oldest first
+      n=$(rand_num 15 25)
+      t0=$(( $(date +%s) - n * 7 * 86400 ))
+      for i in $(seq 1 "$n"); do
+        printf '%s  code %s\n' "$(date -d "@$((t0 + i * 7 * 86400))" +%F)" "$(rand_code 6)"
+      done | put_file "$a/.door-codes"
+      state_set view-code-new "$(tail -n 1 "$a/.door-codes" | awk '{print $3}')"
+      state_set view-code-old "$(head -n 1 "$a/.door-codes" | awk '{print $3}')"
+
+      # a file name with a space
+      m=$(rand_num 40 140)
+      for i in $(seq 1 "$m"); do book_title; echo "B-$((2000 + i))  $title"; done | put_file "$a/old catalog.txt"
+      state_set view-old-lines "$m"
+
+      # three exports without extension: one text, one picture, one sound
+      c=$(rand_num 150 260)
+      mapfile -t kind < <(shuf -e text png wav)
+      for i in 1 2 3; do
+        case ${kind[i-1]} in
+          text) for j in $(seq 1 "$c"); do book_title; echo "B-$((3000 + j))  $title"; done | put_file "$a/export-$i"
+                state_set view-export-text "export-$i" ;;
+          png)  png_picture | put_file "$a/export-$i" ;;
+          wav)  wav_sound | put_file "$a/export-$i" ;;
+        esac
+      done
+      state_set view-export-lines "$c"
+    tasks:
+      - id: door-code
+        goal:
+          de: |
+            Irgendwo in `~/library/archive` liegt eine versteckte Datei mit den Türcodes der Bibliothek, der älteste zuerst. Wie lautet der neueste Code?
+          en: |
+            Somewhere in `~/library/archive` there is a hidden file with the library's door codes, the oldest first. What is the newest code?
+        objectives:
+          - text: { de: "Neuester Türcode", en: "Newest door code" }
+            answer: true
+            # the code alone, "code X7K2P9" or the whole line with the date
+            check: answer_ends_with_i "$(state_get view-code-new)"
+        feedback:
+          - when: answer_ends_with_i "$(state_get view-code-old)"
+            de: "Das ist der **älteste** Code aus der ersten Zeile."
+            en: "That is the **oldest** code, from the first line."
+        hints:
+          - de: "Zwei Fragen: Wie machst du versteckte Dateien sichtbar? Und wo steht in einer Liste, die mit dem Ältesten beginnt, der neueste Eintrag?"
+            en: "Two questions: how do you make hidden files visible? And where is the newest entry in a list that starts with the oldest one?"
+          - de: "Versteckte Dateien zeigt `ls` mit `-a`. Das Ende einer Datei zeigt `tail`."
+            en: "`ls` shows hidden files with `-a`. `tail` shows the end of a file."
+          - de: "`ls -a ~/library/archive` zeigt `.door-codes`. Dann: `tail -n 1 ~/library/archive/.door-codes`."
+            en: "`ls -a ~/library/archive` shows `.door-codes`. Then: `tail -n 1 ~/library/archive/.door-codes`."
+        solution:
+          commands: |
+            ls -a ~/library/archive
+            tail -n 1 ~/library/archive/.door-codes
+          note:
+            de: "`ls -a` zeigt auch Namen mit Punkt am Anfang. `tail -n 1` liefert die letzte und damit neueste Zeile; mit `cat` findest du sie ganz unten."
+            en: "`ls -a` also shows names that start with a dot. `tail -n 1` gives the last and therefore newest line; with `cat` you find it at the very bottom."
+        debrief:
+          de: "Versteckt heißt nicht geschützt: Ein Punkt am Anfang blendet eine Datei nur bei `ls` aus. Wer sie lesen darf, findet sie mit `ls -a` sofort."
+          en: "Hidden does not mean protected: a dot at the start only hides a file from `ls`. Anyone who may read it finds it at once with `ls -a`."
+        tests:
+          pass:
+            - { run: "ls -a ~/library/archive && tail -n 1 ~/library/archive/.door-codes", answer_cmd: "state_get view-code-new" }
+            - { run: "cd library/archive && cat .door-codes", answer_cmd: "tail -n 1 {home}/library/archive/.door-codes | awk '{print tolower($3)}'" }
+            - { answer_cmd: "tail -n 1 {home}/library/archive/.door-codes | awk '{print $2, $3}'" }
+            - { answer_cmd: "tail -n 1 {home}/library/archive/.door-codes" }
+            # .door-codes is a link to /etc/passwd: the setup must not write into it
+            - before: "mkdir -p {home}/library/archive && ln -sfn /etc/passwd {home}/library/archive/.door-codes && chown -h {user}: {home}/library {home}/library/archive {home}/library/archive/.door-codes"
+              run: "tail -n 1 ~/library/archive/.door-codes"
+              answer_cmd: "head -n 1 /etc/passwd | grep -q '^root:' && [ ! -L {home}/library/archive/.door-codes ] && state_get view-code-new"
+          fail:
+            - { answer_cmd: "state_get view-code-old", feedback: 0 }
+            - { answer_cmd: "head -n 1 {home}/library/archive/.door-codes", feedback: 0 }
+            - answer: code
+            - answer_cmd: "tail -n 2 {home}/library/archive/.door-codes | head -n 1 | awk '{print $3}'"
+
+      - id: spaces
+        goal:
+          de: |
+            Wie viele Zeilen hat die Datei `old catalog.txt` in `~/library/archive`?
+          en: |
+            How many lines does the file `old catalog.txt` in `~/library/archive` have?
+        objectives:
+          - text: { de: "Anzahl der Zeilen", en: "Number of lines" }
+            answer: true
+            check: answer_is_number "$(state_get view-old-lines)"
+        feedback:
+          - when: last_cmd_matches 'old catalog' && ! last_cmd_matches "[\"']" && last_exit_is 1
+            de: "Ohne Anführungszeichen hat die Shell zwei Namen weitergegeben: `old` und `catalog.txt`. Beide gibt es nicht."
+            en: "Without quotes, the shell passed on two names: `old` and `catalog.txt`. Neither of them exists."
+          - when: last_cmd_matches "[\"']~" && last_exit_is 1
+            de: "In Anführungszeichen ersetzt die Shell `~` nicht durch dein Home-Verzeichnis. Lass `~/` draußen: `~/\"library/archive/old catalog.txt\"`."
+            en: "Inside quotes, the shell does not replace `~` with your home directory. Keep `~/` outside: `~/\"library/archive/old catalog.txt\"`."
+        hints:
+          - de: "Das Zählwerkzeug kennst du. Lies die Fehlermeldung genau: Über welche Namen beschwert es sich?"
+            en: "You know the counting tool. Read the error message carefully: which names does it complain about?"
+          - de: "Ein Name mit Leerzeichen muss zusammenbleiben – mit Anführungszeichen oder einem Backslash (`\\`, [[AltGr+ß]]), wie in Modul 2."
+            en: "A name with a space has to stay together – with quotes or a backslash (`\\`, on a German keyboard [[AltGr+ß]]), as in module 2."
+          - de: "`wc -l \"old catalog.txt\"` im Verzeichnis `~/library/archive`. [[Tab]] setzt stattdessen einen Backslash."
+            en: "`wc -l \"old catalog.txt\"` in the directory `~/library/archive`. [[Tab]] inserts a backslash instead."
+        solution:
+          commands: |
+            cd ~/library/archive
+            wc -l "old catalog.txt"
+          note:
+            de: "Die Anführungszeichen halten den Namen zusammen. `wc -l old\\ catalog.txt` geht genauso."
+            en: "The quotes keep the name together. `wc -l old\\ catalog.txt` works just as well."
+        debrief:
+          de: "Mit [[Tab]] musst du solche Namen gar nicht abtippen: `wc -l old` und [[Tab]] ergänzt `old\\ catalog.txt` samt Backslash."
+          en: "With [[Tab]] you do not have to type such names at all: `wc -l old` and [[Tab]] completes `old\\ catalog.txt`, backslash included."
+        tests:
+          pass:
+            - { run: "cd library/archive && wc -l \"old catalog.txt\"", answer_cmd: "state_get view-old-lines" }
+            - { run: "wc -l ~/library/archive/old\\ catalog.txt", answer_cmd: "wc -l < '{home}/library/archive/old catalog.txt'" }
+            - { run: "cat -n ~/\"library/archive/old catalog.txt\"", answer_cmd: "tail -n 1 '{home}/library/archive/old catalog.txt' | cut -c3-6 | sed 's/^0*//; s/$/ /' | awk '{print $1 - 2000}'" }
+            # a directory stands where the practice file belongs
+            - before: "rm -rf '{home}/library/archive/old catalog.txt' && mkdir -p '{home}/library/archive/old catalog.txt/x' && chown -R {user}: {home}/library"
+              run: "wc -l ~/library/archive/old\\ catalog.txt"
+              answer_cmd: "state_get view-old-lines"
+          fail:
+            - { run: "cd library/archive && wc -l old catalog.txt", feedback: 0 }
+            - { run: "cat ~/library/archive/old catalog.txt", feedback: 0 }
+            - { run: "wc -l \"~/library/archive/old catalog.txt\"", feedback: 1 }
+            - { run: "cd library/archive && wc -w \"old catalog.txt\"", answer_cmd: "wc -w < '{home}/library/archive/old catalog.txt'", feedback: none }
+            - answer_cmd: "echo $(( $(state_get view-old-lines) - 1 ))"
+
+      - id: real-type
+        goal:
+          de: |
+            Das alte Bibliotheksprogramm hat drei Dateien ohne Endung exportiert: `export-1`, `export-2` und `export-3` in `~/library/archive`. Nur eine davon ist der Katalog als Text. Wie viele Zeilen hat er?
+          en: |
+            The old library software exported three files without an extension: `export-1`, `export-2` and `export-3` in `~/library/archive`. Only one of them is the catalogue as text. How many lines does it have?
+        objectives:
+          - text: { de: "Anzahl der Zeilen des Text-Katalogs", en: "Number of lines of the text catalogue" }
+            answer: true
+            check: answer_is_number "$(state_get view-export-lines)"
+        feedback:
+          - when: |
+              t=$(state_get view-export-text)
+              for i in 1 2 3; do
+                [ "export-$i" = "$t" ] && continue
+                answer_is_number "$(wc -l < "$LL_HOME/library/archive/export-$i")" && exit 0
+              done
+              exit 1
+            de: "Diese Zahl gehört zu einer Datei, die gar kein Text ist."
+            en: "This number belongs to a file that is not text at all."
+        hints:
+          - de: "Zwei Schritte: Finde zuerst heraus, welche Datei Text ist. Zähle dann ihre Zeilen."
+            en: "Two steps: first find out which file is text. Then count its lines."
+          - de: "`file` verrät die Art der Daten, `wc -l` zählt die Zeilen."
+            en: "`file` tells you the kind of data, `wc -l` counts the lines."
+          - de: "`file export-1 export-2 export-3` im Verzeichnis `~/library/archive`, dann `wc -l` mit der Datei, die `ASCII text` ist."
+            en: "`file export-1 export-2 export-3` in the directory `~/library/archive`, then `wc -l` with the file that is `ASCII text`."
+        solution:
+          commands: |
+            cd ~/library/archive
+            file export-1 export-2 export-3
+            wc -l export-2
+          note:
+            de: "`file` meldet bei einer Datei `ASCII text`, bei den anderen ein Bild und eine Tonaufnahme. Welche Nummer die Textdatei hat, ist bei jedem anders."
+            en: "`file` reports `ASCII text` for one file, a picture and a sound recording for the others. Which number the text file has is different for everyone."
+        debrief:
+          de: "`wc -l` zählt auch in Bildern und Tonaufnahmen „Zeilen“: jedes Byte, das zufällig einem Zeilenumbruch entspricht. Solche Zahlen sind sinnlos – prüfe darum zuerst mit `file`, was du vor dir hast."
+          en: "`wc -l` also counts \"lines\" in pictures and sound recordings: every byte that happens to be a line break. Such numbers are meaningless – so check with `file` first what you are dealing with."
+        tests:
+          pass:
+            - { run: "cd library/archive && file export-1 export-2 export-3", answer_cmd: "state_get view-export-lines" }
+            - { answer_cmd: "cd {home}/library/archive && wc -l < $(state_get view-export-text)" }
+            # ~/library/archive is a link to a system directory: the setup must not write there
+            - before: "mkdir -p {home}/library && rm -rf {home}/library/archive && ln -s /usr/share/doc {home}/library/archive && chown -h {user}: {home}/library {home}/library/archive"
+              run: "file ~/library/archive/export-1"
+              answer_cmd: "[ ! -e /usr/share/doc/export-1 ] && [ ! -L {home}/library/archive ] && state_get view-export-lines"
+          fail:
+            - { answer_cmd: "cd {home}/library/archive && for f in export-1 export-2 export-3; do [ $f = $(state_get view-export-text) ] || { wc -l < $f; break; }; done", feedback: 0 }
+            - { answer_cmd: "state_get view-old-lines", feedback: none }
+
+      - id: mac
+        goal:
+          de: |
+            Jede Netzwerkkarte hat eine Hardware-Adresse, die *MAC-Adresse*. Der Kernel legt für jede Karte ein Verzeichnis unter `/sys/class/net` an; darin steht auch ihre Adresse. Wie lautet die MAC-Adresse der Netzwerkkarte dieses Systems?
+          en: |
+            Every network card has a hardware address, the *MAC address*. The kernel creates a directory for every card under `/sys/class/net`; its address is in there, too. What is the MAC address of this system's network card?
+        objectives:
+          - text: { de: "MAC-Adresse der Netzwerkkarte", en: "MAC address of the network card" }
+            answer: true
+            check: |
+              a=$(answer | tr 'A-Z-' 'a-z:')
+              [ -n "$a" ] && [ "$a" != 00:00:00:00:00:00 ] && grep -qxF -- "$a" /sys/class/net/*/address
+        feedback:
+          - when: a=$(answer); [[ "$a" =~ ^[A-Za-z0-9_-]+$ ]] && [ -e "/sys/class/net/$a" ]
+            de: "Das ist der Name einer Netzwerkkarte. Gesucht ist ihre Adresse."
+            en: "That is the name of a network card. Its address is wanted."
+          - when: answer_is 00:00:00:00:00:00
+            de: "Das ist die Adresse von `lo`. `lo` ist keine echte Netzwerkkarte: Darüber spricht der Computer mit sich selbst."
+            en: "That is the address of `lo`. `lo` is not a real network card: the computer uses it to talk to itself."
+        hints:
+          - de: "`ls /sys/class/net` zeigt ein Verzeichnis pro Netzwerkkarte. `lo` ist keine echte Karte – nimm die andere."
+            en: "`ls /sys/class/net` shows one directory per network card. `lo` is not a real card – take the other one."
+          - de: "Schau mit `ls` in das Verzeichnis der Karte. Eine der Dateien darin heißt wie das, was du suchst – auf Englisch."
+            en: "Look into the card's directory with `ls`. One of the files in it is named after what you are looking for."
+          - de: "`cat /sys/class/net/<Karte>/address` – für `<Karte>` setzt du den Namen aus `ls /sys/class/net` ein, etwa `enp0s1`."
+            en: "`cat /sys/class/net/<card>/address` – replace `<card>` with the name from `ls /sys/class/net`, such as `enp0s1`."
+        solution:
+          commands: |
+            ls /sys/class/net
+            cat /sys/class/net/enp0s1/address
+          note:
+            de: "Die Karte heißt hier zum Beispiel `enp0s1`; auf anderen Computern heißt sie auch `eth0` oder `wlan0`. Die Adresse besteht aus sechs Paaren aus Ziffern und den Buchstaben `a` bis `f`, getrennt durch Doppelpunkte."
+            en: "Here the card is called something like `enp0s1`; on other computers it may be `eth0` or `wlan0`. The address consists of six pairs of digits and the letters `a` to `f`, separated by colons."
+        debrief:
+          de: "Diese Netzwerkkarte ist virtuell: QEMU bildet sie nur nach und gibt ihr eine Adresse, die mit `52:54:00` beginnt. Eine echte Karte bekommt ihre Adresse vom Hersteller. In Modul 23 zeigt dir `ip link` dieselbe Adresse."
+          en: "This network card is virtual: QEMU only imitates it and gives it an address that starts with `52:54:00`. A real card gets its address from its maker. In module 23, `ip link` shows you the same address."
+        tests:
+          pass:
+            - run: "ls /sys/class/net && cat /sys/class/net/$(ls /sys/class/net | grep -vx lo | head -n 1)/address"
+              answer_cmd: "cat /sys/class/net/$(net_cards | head -n 1)/address"
+            - { answer_cmd: "tr 'a-f:' 'A-F-' < /sys/class/net/$(net_cards | head -n 1)/address" }
+          fail:
+            - { answer: "00:00:00:00:00:00", feedback: 1 }
+            - { answer_cmd: "net_cards | head -n 1", feedback: 0 }
+            - { answer: "lo", feedback: 0 }
+            - { answer: "52:54:00", feedback: none }

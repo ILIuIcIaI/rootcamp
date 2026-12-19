@@ -1,0 +1,2357 @@
+id: text-tools
+title:
+  de: Textwerkzeuge
+  en: Text tools
+description:
+  de: Textdaten sortieren, zählen, in Spalten zerlegen, verändern und vergleichen – mit sort, uniq, cut, tr, diff, sha256sum, sed und awk.
+  en: Sort, count, split into columns, change and compare text data – with sort, uniq, cut, tr, diff, sha256sum, sed and awk.
+
+# Loaded before every setup, check and feedback of this module.
+functions: |
+  # All practice files of this module are in ~/data.
+  DATA="$LL_HOME/data"
+
+  # m08_put KEY FILE  (content on stdin): write a practice file and remember
+  # its content under KEY, so that a later task setup can restore it
+  m08_put() { local t; t=$(cat); state_set "$1" "$t"; printf '%s\n' "$t" | put_file "$2"; }
+
+  # m08_restore KEY FILE: put a practice file back if the learner changed,
+  # moved or replaced it (an unchanged file keeps its times)
+  m08_restore() { printf '%s\n' "$(state_get "$1")" | ensure_file "$2"; }
+
+  # m08_elsewhere NAME DIR: during this task, a file NAME was written into
+  # the learner's current directory or home directory instead of into DIR
+  m08_elsewhere() {
+    local d
+    for d in "${LL_CWD:-}" "$LL_HOME"; do
+      [ -n "$d" ] && [ -f "$d/$1" ] || continue
+      [ "$(realpath -m -- "$d")" = "$(realpath -m -- "$2")" ] && continue
+      changed_since_task "$d/$1" && return 0
+    done
+    return 1
+  }
+
+lessons:
+  # ---------------------------------------------------------------- 8.1 --
+  - id: sorting
+    title:
+      de: Zeilen sortieren
+      en: Sorting lines
+    explain:
+      de: |
+        Die Befehle in diesem Modul sind **Filter** (englisch *filters*): Sie lesen Text Zeile für Zeile, verarbeiten ihn und schreiben das Ergebnis auf den Bildschirm. Die Datei selbst ändern sie nicht. Mit `>` speicherst du das Ergebnis in einer Datei, mit `|` gibst du es an den nächsten Befehl weiter – beides kennst du aus Modul 7.
+
+        Den Filter `sort` hast du dort schon benutzt. Bei Zahlen musst du mit ihm aufpassen:
+
+        ```
+        {user}@rootcamp:~/data$ cat visits.txt
+        85
+        120
+        9
+        {user}@rootcamp:~/data$ sort visits.txt
+        120
+        85
+        9
+        {user}@rootcamp:~/data$ sort -n visits.txt
+        9
+        85
+        120
+        ```
+
+        Ohne Option vergleicht `sort` Zeichen für Zeichen, wie im Wörterbuch: `120` steht vor `85`, weil `1` vor `8` kommt. Mit `-n` (*numeric*) vergleicht es den Wert der Zahlen. `-r` (*reverse*) dreht die Reihenfolge um.
+
+        Alle Übungsdateien dieses Moduls liegen in `~/data`. Wechsle gleich mit `cd ~/data` dorthin.
+      en: |
+        The commands in this module are **filters**: they read text line by line, process it and write the result to the screen. They do not change the file itself. With `>` you save the result in a file, with `|` you pass it on to the next command – you know both from module 7.
+
+        You have already used the filter `sort` there. With numbers, take care:
+
+        ```
+        {user}@rootcamp:~/data$ cat visits.txt
+        85
+        120
+        9
+        {user}@rootcamp:~/data$ sort visits.txt
+        120
+        85
+        9
+        {user}@rootcamp:~/data$ sort -n visits.txt
+        9
+        85
+        120
+        ```
+
+        Without an option, `sort` compares character by character, like a dictionary: `120` comes before `85` because `1` comes before `8`. With `-n` (*numeric*) it compares the value of the numbers. `-r` (*reverse*) turns the order around.
+
+        All practice files of this module are in `~/data`. Change there right away with `cd ~/data`.
+    more:
+      de: |
+        **Wie sortiert `sort` Buchstaben?** Nach den Regeln der eingestellten Sprache, hier `en_US.UTF-8`: Groß- und Kleinschreibung zählt erst in zweiter Linie, Satzzeichen übergeht es zunächst. Mit `LC_ALL=C sort` sortiert es streng nach den Codes der Zeichen – dann stehen alle Großbuchstaben vor den Kleinbuchstaben.
+
+        **Weitere Optionen:** `-V` sortiert Versionsnummern richtig (`1.9` vor `1.10`). `-o DATEI` schreibt das Ergebnis in eine Datei – sogar in die Eingabedatei selbst, denn `sort` liest erst alles, bevor es schreibt. Mit `>` auf dieselbe Datei wäre ihr Inhalt verloren (Modul 7).
+
+        **Verwandte Befehle:** `shuf` mischt Zeilen zufällig, `nl` nummeriert sie.
+      en: |
+        **How does `sort` sort letters?** By the rules of the language that is set, here `en_US.UTF-8`: upper and lower case only count in second place, and punctuation is skipped at first. With `LC_ALL=C sort` it sorts strictly by the codes of the characters – then all capital letters come before the lower-case ones.
+
+        **More options:** `-V` sorts version numbers correctly (`1.9` before `1.10`). `-o FILE` writes the result into a file – even into the input file itself, because `sort` reads everything before it writes. With `>` to the same file, its content would be lost (module 7).
+
+        **Related commands:** `shuf` shuffles lines randomly, `nl` numbers them.
+    glossary:
+      - term: filter
+        de: Befehl, der Text liest, verarbeitet und das Ergebnis ausgibt, z. B. `sort`, `uniq`, `cut`. Die Eingabedatei bleibt dabei unverändert.
+        en: A command that reads text, processes it and prints the result, e.g. `sort`, `uniq`, `cut`. The input file stays unchanged.
+    reference:
+      - { cmd: "sort -n FILE", de: "sortiert nach dem Wert der Zahlen (numeric)", en: "sorts by the value of the numbers (numeric)" }
+      - { cmd: "sort -r FILE", de: "sortiert in umgekehrter Reihenfolge (reverse)", en: "sorts in reverse order" }
+      - { cmd: "sort -nr FILE", de: "sortiert Zahlen absteigend, die größte zuerst", en: "sorts numbers in descending order, the biggest first" }
+      - { cmd: "sort -h FILE", de: "sortiert Größen wie 4.0K, 15M, 1.2G (human-numeric)", en: "sorts sizes like 4.0K, 15M, 1.2G (human-numeric)" }
+    setup: |
+      ensure_dir "$DATA"
+      remove "$DATA/top3.txt" "$DATA/head"
+      # downloads.txt: one number per day. The biggest number (2000-8999) is
+      # unique. One number starts with 9, so sorting as text puts a number
+      # that starts with 9 at the bottom. The last line is an ordinary number
+      # (100-899).
+      max=$(rand_num 2000 8999)
+      nums=$( { rand_num 900 999; for i in $(seq 1 12); do rand_num 40 1999; done; } | shuf)
+      last=$(rand_num 100 899)
+      { printf '%s\n' "$nums" | sed "$(rand_num 2 12)i $max"; echo "$last"; } | m08_put m08-downloads "$DATA/downloads.txt"
+      state_set m08-max "$max"
+      state_set m08-text-last "$(state_get m08-downloads | sort | tail -n 1)"
+      state_set m08-last-line "$last"
+    tasks:
+      - id: biggest-number
+        goal:
+          de: |
+            In `~/data/downloads.txt` steht für jeden Tag eine Zahl: wie oft eine App heruntergeladen wurde. Sortiere die Datei mit `sort -n` wie im Beispiel. Die größte Zahl steht dann ganz unten. Wie lautet sie?
+          en: |
+            `~/data/downloads.txt` contains one number for each day: how often an app was downloaded. Sort the file with `sort -n` as in the example. The biggest number is then at the very bottom. What is it?
+        setup: m08_restore m08-downloads "$DATA/downloads.txt"
+        objectives:
+          - text: { de: "Die größte Zahl in `downloads.txt`", en: "The biggest number in `downloads.txt`" }
+            answer: true
+            check: answer_is_number "$(state_get m08-max)"
+        feedback:
+          - when: answer_is_number "$(state_get m08-text-last)"
+            de: "Diese Zahl steht unten, wenn `sort` ohne `-n` sortiert: Dann vergleicht es Zeichen für Zeichen, und eine Zahl mit `9` am Anfang landet ganz unten."
+            en: "This number is at the bottom when `sort` runs without `-n`: it then compares character by character, and a number that starts with `9` ends up at the very bottom."
+          - when: answer_is_number "$(state_get m08-last-line)"
+            de: "Das ist die letzte Zeile der unsortierten Datei."
+            en: "That is the last line of the unsorted file."
+        hints:
+          - de: "Wechsle zuerst mit `cd ~/data` in das Verzeichnis (`~` tippst du mit [[AltGr++]]). Oder gib den Pfad mit an: `sort -n ~/data/downloads.txt`."
+            en: "First change into the directory with `cd ~/data` (on a German keyboard, `~` is [[AltGr++]]). Or give the path: `sort -n ~/data/downloads.txt`."
+          - de: "Die letzte Zeile der Ausgabe, direkt über der neuen Eingabeaufforderung, ist die größte Zahl. Vergleiche ruhig mit der Ausgabe von `sort downloads.txt` ohne `-n`."
+            en: "The last line of the output, right above the new prompt, is the biggest number. Feel free to compare it with the output of `sort downloads.txt` without `-n`."
+        solution:
+          commands: |
+            cd ~/data
+            sort -n downloads.txt
+          note:
+            de: "`-n` vergleicht den Wert der Zahlen, die größte steht unten. `sort -nr downloads.txt | head -n 1` zeigt sie allein – jeder Weg zur richtigen Zahl zählt."
+            en: "`-n` compares the value of the numbers; the biggest is at the bottom. `sort -nr downloads.txt | head -n 1` shows it on its own – every way to the right number counts."
+        debrief:
+          de: "Zahlen sortierst du immer mit `-n`. Ohne `-n` sieht das Ergebnis oft fast richtig aus – genau das macht den Fehler gefährlich."
+          en: "Always sort numbers with `-n`. Without `-n` the result often looks almost right – that is exactly what makes the mistake dangerous."
+        tests:
+          pass:
+            - { run: "cd data && sort -n downloads.txt", answer_cmd: "state_get m08-max" }
+            - { answer_cmd: "sort -nr {home}/data/downloads.txt | head -n 1" }
+            - answer_cmd: sort -n {home}/data/downloads.txt | tail -n 1
+              # ~/data is a plain file: the setup moves it aside
+              before: rm -rf {home}/data && echo 42 > {home}/data
+          fail:
+            - { answer_cmd: "sort {home}/data/downloads.txt | tail -n 1", feedback: 0 }
+            - { answer_cmd: "tail -n 1 {home}/data/downloads.txt", feedback: 1 }
+            - { answer_cmd: "sort -n {home}/data/downloads.txt | head -n 1", feedback: none }
+
+      - id: top-three
+        goal:
+          de: |
+            Schreib die drei größten Zahlen aus `downloads.txt` in die neue Datei `~/data/top3.txt`, die größte zuerst. Du brauchst `sort` mit `-n` und `-r`, dazu `head` aus Modul 3, eine Pipe `|` und eine Umleitung `>`.
+          en: |
+            Write the three biggest numbers from `downloads.txt` into the new file `~/data/top3.txt`, the biggest first. You need `sort` with `-n` and `-r`, plus `head` from module 3, a pipe `|` and a redirection `>`.
+        setup: |
+          # downloads.txt as it was; no result files yet
+          m08_restore m08-downloads "$DATA/downloads.txt"
+          remove "$DATA/top3.txt" "$DATA/head"
+        objectives:
+          - text: { de: "`~/data/top3.txt` enthält die drei größten Zahlen, die größte zuerst", en: "`~/data/top3.txt` contains the three biggest numbers, the biggest first" }
+            check: file_lines_are "$DATA/top3.txt" "$(state_get m08-downloads | sort -nr | head -n 3)"
+        feedback:
+          - when: file_lines_are "$DATA/top3.txt" "$(state_get m08-downloads | sort -n | tail -n 3)"
+            de: "In `top3.txt` stehen die richtigen Zahlen, aber die größte steht unten statt oben."
+            en: "`top3.txt` contains the right numbers, but the biggest one is at the bottom instead of the top."
+          - when: file_lines_are "$DATA/top3.txt" "$(state_get m08-downloads | sort -n | head -n 3)"
+            de: "In `top3.txt` stehen die drei kleinsten Zahlen."
+            en: "`top3.txt` contains the three smallest numbers."
+          - when: file_lines_are "$DATA/top3.txt" "$(state_get m08-downloads | sort -r | head -n 3)"
+            de: "`top3.txt` ist nach Zeichen sortiert statt nach dem Wert der Zahlen."
+            en: "`top3.txt` is sorted by characters instead of by the value of the numbers."
+          - when: |
+              f="$DATA/top3.txt"
+              [ -f "$f" ] && [ "$(grep -c . "$f")" -gt 3 ]
+            de: "`top3.txt` hat mehr als drei Zeilen."
+            en: "`top3.txt` has more than three lines."
+          - when: test -e "$DATA/head"
+            de: "In `~/data` liegt jetzt eine Datei namens `head`: `>` hat in eine Datei geschrieben, statt die Ausgabe an den Befehl `head` weiterzugeben."
+            en: "There is now a file called `head` in `~/data`: `>` wrote into a file instead of passing the output on to the command `head`."
+          - when: m08_elsewhere top3.txt "$DATA"
+            de: "Du hast `top3.txt` in einem anderen Verzeichnis angelegt, nicht in `~/data`."
+            en: "You created `top3.txt` in another directory, not in `~/data`."
+        hints:
+          - de: "Teile die Aufgabe in drei Schritte: sortieren (größte zuerst), die ersten drei Zeilen nehmen, in die Datei schreiben. Probiere die ersten beiden Schritte ohne `>` aus – dann siehst du das Ergebnis."
+            en: "Split the task into three steps: sort (biggest first), take the first three lines, write them into the file. Try the first two steps without `>` – then you see the result."
+          - de: "Größte zuerst: `sort -n -r`, kurz `sort -nr`. Die ersten drei Zeilen: `head -n 3`. Das `|` tippst du mit [[AltGr+<]]."
+            en: "Biggest first: `sort -n -r`, or short `sort -nr`. The first three lines: `head -n 3`. On a German keyboard, `|` is [[AltGr+<]]."
+          - de: "Die Form ist `sort <Optionen> downloads.txt | head <Option> > top3.txt`, im Verzeichnis `~/data`."
+            en: "The form is `sort <options> downloads.txt | head <option> > top3.txt`, in the directory `~/data`."
+        solution:
+          commands: |
+            cd ~/data
+            sort -nr downloads.txt | head -n 3 > top3.txt
+            cat top3.txt
+          note:
+            de: "`-nr` heißt `-n` und `-r` zusammen: nach dem Wert, größte zuerst. `head -n 3` behält die ersten drei Zeilen, `>` schreibt sie in die Datei. Andere Wege zum selben Inhalt zählen genauso."
+            en: "`-nr` means `-n` and `-r` together: by value, biggest first. `head -n 3` keeps the first three lines, `>` writes them into the file. Other ways to the same content count just as well."
+        debrief:
+          de: "Erst sortieren, dann `head` – dieses Muster beantwortet viele Fragen: die größten Dateien, die häufigsten Fehler, die aktivsten Benutzer. `sort -n | tail -n 3` findet zwar auch die drei größten, aber in umgekehrter Reihenfolge."
+          en: "Sort first, then `head` – this pattern answers many questions: the biggest files, the most frequent errors, the most active users. `sort -n | tail -n 3` also finds the three biggest, but in reverse order."
+        tests:
+          pass:
+            - run: cd data && sort -nr downloads.txt | head -n 3 > top3.txt
+            - run: sort -n -r ~/data/downloads.txt | head -3 > ~/data/top3.txt
+            - run: cd ~/data/ && sort -n downloads.txt | tail -n 3 | sort -rn | tee top3.txt
+            - run: cd data && sort -rn downloads.txt | head -n 3 > top3.txt
+              # ~/data is a link to /etc: the setup must not write into /etc
+              before: rm -rf {home}/data && ln -s /etc {home}/data
+          fail:
+            - run: cd data && sort -n downloads.txt | tail -n 3 > top3.txt
+              feedback: 0
+            - run: cd data && sort -n downloads.txt | head -n 3 > top3.txt
+              feedback: 1
+            - run: cd data && sort -r downloads.txt | head -n 3 > top3.txt
+              feedback: 2
+            - run: cd data && sort -nr downloads.txt > top3.txt
+              feedback: 3
+            - run: cd data && sort -nr downloads.txt > head -n 3
+              feedback: 4
+            - run: sort -nr ~/data/downloads.txt | head -n 3 > top3.txt
+              feedback: 5
+
+      - id: newest-backup
+        goal:
+          de: |
+            In `~/data/backups.txt` stehen die Namen von Sicherungsdateien, mit dem Datum im Namen. Welche Sicherung ist die neueste? Gib den Dateinamen ein.
+
+            Werkzeugkasten: `sort`, `-n`, `-r`, `head`, `tail`, `wc` – nicht alles davon brauchst du.
+          en: |
+            `~/data/backups.txt` contains the names of backup files, with the date in the name. Which backup is the newest? Enter the file name.
+
+            Toolbox: `sort`, `-n`, `-r`, `head`, `tail`, `wc` – you do not need all of them.
+        setup: |
+          # 12 backups with different dates; the last line of the file is
+          # neither the newest nor the oldest backup
+          dates=$(for m in 06 07 08 09 10 11; do for d in 01 04 08 11 15 18 22 25 28; do echo "2026-$m-$d"; done; done | shuf -n 12 | sort)
+          newest=$(printf '%s\n' "$dates" | tail -n 1)
+          oldest=$(printf '%s\n' "$dates" | head -n 1)
+          mid=$(printf '%s\n' "$dates" | sed -n "$(rand_num 2 11)p")
+          { printf '%s\n' "$dates" | grep -vxF "$mid" | shuf; echo "$mid"; } | sed 's/.*/backup-&.tar.gz/' | put_file "$DATA/backups.txt"
+          state_set m08-newest "$newest"
+          state_set m08-oldest "$oldest"
+          state_set m08-backup-last "$mid"
+        objectives:
+          - text: { de: "Name der neuesten Sicherung", en: "Name of the newest backup" }
+            answer: true
+            check: |
+              d=$(state_get m08-newest)
+              answer_is "backup-$d.tar.gz" "backup-$d" "$d"
+        feedback:
+          - when: |
+              d=$(state_get m08-oldest)
+              answer_is "backup-$d.tar.gz" "backup-$d" "$d"
+            de: "Das ist die älteste Sicherung."
+            en: "That is the oldest backup."
+          - when: |
+              d=$(state_get m08-backup-last)
+              answer_is "backup-$d.tar.gz" "backup-$d" "$d"
+            de: "Das ist einfach die letzte Zeile der Datei – die Datei ist nicht sortiert."
+            en: "That is simply the last line of the file – the file is not sorted."
+        hints:
+          - de: "Sieh dir die Datei zuerst an. Das Datum steht als Jahr-Monat-Tag im Namen."
+            en: "Look at the file first. The date is in the name as year-month-day."
+          - de: "In dieser Schreibweise ergibt die normale Sortierung (ohne `-n`) die zeitliche Reihenfolge. Die neueste Sicherung steht dann unten – mit `-r` oben."
+            en: "Written like this, normal sorting (without `-n`) gives the order in time. The newest backup is then at the bottom – with `-r` at the top."
+          - de: "Die Form ist `sort … backups.txt | head -n 1` oder `sort … backups.txt | tail -n 1`."
+            en: "The form is `sort … backups.txt | head -n 1` or `sort … backups.txt | tail -n 1`."
+        solution:
+          commands: sort -r backups.txt | head -n 1
+          note:
+            de: "`sort -r` stellt das späteste Datum nach oben, `head -n 1` zeigt nur diese Zeile. `sort backups.txt | tail -n 1` geht genauso."
+            en: "`sort -r` puts the latest date at the top, `head -n 1` shows only that line. `sort backups.txt | tail -n 1` works just as well."
+        debrief:
+          de: "Datumsangaben im Format `JJJJ-MM-TT` (nach der Norm ISO 8601) sortieren sich als Text von selbst richtig. Darum benennt man Dateien gern so. Mit `15.12.2026` klappt das nicht."
+          en: "Dates in the format `YYYY-MM-DD` (as in the standard ISO 8601) sort correctly as plain text. That is why files are often named this way. With `12/15/2026` it does not work."
+        tests:
+          pass:
+            - { run: "cd data && sort -r backups.txt | head -n 1", answer_cmd: "sort -r {home}/data/backups.txt | head -n 1" }
+            - { answer_cmd: "sort {home}/data/backups.txt | tail -n 1" }
+            - { answer_cmd: "state_get m08-newest" }
+            - { answer_cmd: "echo backup-$(state_get m08-newest)" }
+          fail:
+            - { answer_cmd: "sort {home}/data/backups.txt | head -n 1", feedback: 0 }
+            - { answer_cmd: "tail -n 1 {home}/data/backups.txt", feedback: 1 }
+            - { answer_cmd: "sort -n {home}/data/backups.txt | wc -l", feedback: none }
+
+      - id: human-sizes
+        goal:
+          de: |
+            `~/data/dir-sizes.txt` zeigt die Größe von Verzeichnissen, so wie der Befehl `du -h` sie ausgibt: `4.0K`, `15M`, `1.2G`. Speichere die Zeilen nach Größe sortiert, die kleinste zuerst, in `~/data/sizes-sorted.txt`.
+
+            `sort -n` versteht `K`, `M` und `G` nicht. Finde in `sort --help` die passende Option.
+          en: |
+            `~/data/dir-sizes.txt` shows the size of directories as the command `du -h` prints them: `4.0K`, `15M`, `1.2G`. Save the lines sorted by size, the smallest first, in `~/data/sizes-sorted.txt`.
+
+            `sort -n` does not understand `K`, `M` and `G`. Find the right option in `sort --help`.
+        setup: |
+          remove "$DATA/dir-sizes.txt" "$DATA/sizes-sorted.txt"
+          # nine different sizes; at least one "x.xG" and one "NNM", so that
+          # sort -n gives a wrong order. Size and name are separated by a tab,
+          # as in the output of du.
+          sizes=$( { printf '%s\n' 1.2G 2.8G | shuf -n 1; printf '%s\n' 15M 48M 260M 730M | shuf -n 1; printf '%s\n' 4.0K 8.0K 36K 120K 512K 980K 1.1M 3.4M 14G | shuf -n 7; } )
+          names=$(printf '%s\n' docs photos music videos projects mail games notes scripts downloads | shuf -n 9)
+          paste <(printf '%s\n' "$sizes") <(printf '%s\n' "$names") | shuf | m08_put m08-sizes "$DATA/dir-sizes.txt"
+        objectives:
+          - text: { de: "`~/data/sizes-sorted.txt` enthält die Zeilen nach Größe sortiert, die kleinste zuerst", en: "`~/data/sizes-sorted.txt` contains the lines sorted by size, the smallest first" }
+            check: file_lines_are "$DATA/sizes-sorted.txt" "$(state_get m08-sizes | sort -h)"
+        feedback:
+          - when: file_lines_are "$DATA/sizes-sorted.txt" "$(state_get m08-sizes | sort -n)"
+            de: "`sizes-sorted.txt` ist nur nach den Zahlen sortiert: Ein Wert wie `1.2G` steht vor `15M`, weil 1,2 kleiner als 15 ist."
+            en: "`sizes-sorted.txt` is only sorted by the numbers: a value like `1.2G` comes before `15M` because 1.2 is smaller than 15."
+          - when: file_lines_are "$DATA/sizes-sorted.txt" "$(state_get m08-sizes | sort -hr)"
+            de: "Die Reihenfolge ist umgekehrt: Die kleinste Größe soll oben stehen."
+            en: "The order is reversed: the smallest size should be at the top."
+        hints:
+          - de: "Probiere zuerst `sort -n dir-sizes.txt` und schau, wo die Zeilen mit `G` landen."
+            en: "First try `sort -n dir-sizes.txt` and see where the lines with `G` end up."
+          - de: "`sort --help` listet alle Optionen. Die Liste ist lang: Mit `sort --help | less` kannst du blättern und mit `/human` suchen. Gesucht ist die Option für *human readable numbers*."
+            en: "`sort --help` lists all options. The list is long: with `sort --help | less` you can scroll and search with `/human`. You are looking for the option for *human readable numbers*."
+          - de: "Die Option heißt `-h`. Die Form: `sort -h dir-sizes.txt > <Datei>`."
+            en: "The option is `-h`. The form: `sort -h dir-sizes.txt > <file>`."
+        solution:
+          commands: sort -h dir-sizes.txt > sizes-sorted.txt
+          note:
+            de: "`-h` (*human-numeric-sort*) versteht die Einheiten K, M, G und T. `sort --human-numeric-sort` ist dieselbe Option in lang."
+            en: "`-h` (*human-numeric-sort*) understands the units K, M, G and T. `sort --human-numeric-sort` is the same option in long form."
+        debrief:
+          de: "In Modul 25 brauchst du genau das: `du -h --max-depth=1 | sort -h` zeigt, welche Verzeichnisse am meisten Platz belegen. Vorsicht: Bei manchen Befehlen heißt `-h` „Hilfe“, bei `sort`, `ls` und `du` dagegen *human readable*. `--help` ist darum die sichere Wahl."
+          en: "In module 25 you need exactly this: `du -h --max-depth=1 | sort -h` shows which directories use the most space. Careful: with some commands `-h` means \"help\", but with `sort`, `ls` and `du` it means *human readable*. That is why `--help` is the safe choice."
+        tests:
+          pass:
+            - run: cd data && sort -h dir-sizes.txt > sizes-sorted.txt
+            - run: sort --human-numeric-sort ~/data/dir-sizes.txt > ~/data/sizes-sorted.txt
+            - run: cd ~/data && sort -h < dir-sizes.txt | tee sizes-sorted.txt
+          fail:
+            - run: cd data && sort -n dir-sizes.txt > sizes-sorted.txt
+              feedback: 0
+            - run: cd data && sort -hr dir-sizes.txt > sizes-sorted.txt
+              feedback: 1
+            - run: cd data && cp dir-sizes.txt sizes-sorted.txt
+              feedback: none
+
+  # ---------------------------------------------------------------- 8.2 --
+  - id: duplicates
+    title:
+      de: Doppelte Zeilen finden und zählen
+      en: Finding and counting duplicate lines
+    explain:
+      de: |
+        `uniq` (von *unique*, einzigartig) fasst gleiche Zeilen zu einer zusammen – aber nur, wenn sie **direkt untereinander** stehen. Darum kommt vor `uniq` fast immer `sort`:
+
+        ```
+        {user}@rootcamp:~/data$ cat fruit.txt
+        apple
+        pear
+        apple
+        apple
+        {user}@rootcamp:~/data$ sort fruit.txt | uniq -c
+              3 apple
+              1 pear
+        ```
+
+        `-c` (*count*) schreibt vor jede Zeile, wie oft sie vorkam. `-d` (*duplicated*) gibt nur Zeilen aus, die mehrfach vorkommen – jede einmal. `sort -u` (*unique*) sortiert und entfernt Doppelte in einem Schritt, genau wie `sort | uniq`.
+
+        Zum Zählen der Ergebnisse dient `wc -l` aus Modul 3: `sort -u fruit.txt | wc -l` gibt `2` aus – zwei verschiedene Früchte.
+      en: |
+        `uniq` (from *unique*) merges equal lines into one – but only if they are **directly below each other**. That is why `sort` almost always comes before `uniq`:
+
+        ```
+        {user}@rootcamp:~/data$ cat fruit.txt
+        apple
+        pear
+        apple
+        apple
+        {user}@rootcamp:~/data$ sort fruit.txt | uniq -c
+              3 apple
+              1 pear
+        ```
+
+        `-c` (*count*) writes in front of each line how often it occurred. `-d` (*duplicated*) prints only lines that occur more than once – each one once. `sort -u` (*unique*) sorts and removes duplicates in one step, just like `sort | uniq`.
+
+        To count the results, use `wc -l` from module 3: `sort -u fruit.txt | wc -l` prints `2` – two different fruits.
+    more:
+      de: |
+        `uniq -u` ist das Gegenteil von `-d`: Es zeigt nur Zeilen, die genau einmal vorkommen. `uniq -i` ignoriert Groß- und Kleinschreibung.
+
+        Vorsicht mit einem zweiten Dateinamen: `uniq names.txt result.txt` schreibt das Ergebnis in `result.txt` und überschreibt die Datei ohne Nachfrage.
+      en: |
+        `uniq -u` is the opposite of `-d`: it shows only lines that occur exactly once. `uniq -i` ignores upper and lower case.
+
+        Careful with a second file name: `uniq names.txt result.txt` writes the result into `result.txt` and overwrites that file without asking.
+    glossary:
+      - term: duplicate
+        de: Duplikat – eine Zeile (oder ein Eintrag), die mehr als einmal vorkommt. `sort | uniq -d` findet Duplikate.
+        en: A line (or an entry) that occurs more than once. `sort | uniq -d` finds duplicates.
+    reference:
+      - { cmd: "sort FILE | uniq", de: "gibt jede Zeile nur einmal aus (uniq braucht sortierte Eingabe)", en: "prints each line only once (uniq needs sorted input)" }
+      - { cmd: "sort FILE | uniq -c", de: "zählt, wie oft jede Zeile vorkommt (count)", en: "counts how often each line occurs" }
+      - { cmd: "sort FILE | uniq -d", de: "zeigt nur Zeilen, die mehrfach vorkommen (duplicated)", en: "shows only lines that occur more than once" }
+      - { cmd: "sort -u FILE", de: "sortiert und entfernt Doppelte (unique)", en: "sorts and removes duplicates (unique)" }
+      - { cmd: "sort FILE | uniq -c | sort -n", de: "zählt gleiche Zeilen, die häufigste steht unten", en: "counts equal lines, the most frequent one at the bottom" }
+    setup: |
+      ensure_dir "$DATA"
+      remove "$DATA/doubles.txt" "$DATA/newsletter-clean.txt"
+      # logins.txt: 7 users, all with different counts, so the most active
+      # user is unique; at least once the same name stands in two lines in a
+      # row (so that uniq without sort gives a different, wrong count)
+      users=$(printf '%s\n' anna ben carla david emma felix greta hugo ida jonas | shuf -n 7)
+      counts="$(rand_num 11 14) $(shuf -i 2-9 -n 6 | tr '\n' ' ')"
+      for try in 1 2 3 4 5 6 7 8 9 10; do
+        logins=$(set -- $counts; for u in $users; do for i in $(seq 1 "$1"); do echo "$u"; done; shift; done | shuf)
+        [ "$(printf '%s\n' "$logins" | uniq | wc -l)" -lt "$(printf '%s\n' "$logins" | wc -l)" ] && break
+      done
+      printf '%s\n' "$logins" | m08_put m08-logins "$DATA/logins.txt"
+      state_set m08-top-user "$(printf '%s\n' "$users" | head -n 1)"
+      state_set m08-top-count "$(set -- $counts; echo "$1")"
+      state_set m08-low-user "$(printf '%s\n' "$logins" | sort | uniq -c | sort -n | head -n 1 | awk '{print $2}')"
+      state_set m08-distinct "$(printf '%s\n' "$logins" | sort -u | wc -l)"
+      state_set m08-uniq-unsorted "$(printf '%s\n' "$logins" | uniq | wc -l)"
+      state_set m08-logins-total "$(printf '%s\n' "$logins" | wc -l)"
+      # newsletter.txt: 16 addresses, 3-5 of them entered twice (one of them
+      # three times), never two equal lines directly one after the other
+      addrs=$(for f in anna ben carla david emma felix greta hugo ida jonas karla leon; do for l in berg fischer hahn klein lang meyer roth vogel; do echo "$f.$l"; done; done | shuf -n 16 | while read -r a; do echo "$a@$(rand_pick example.com example.org example.net)"; done)
+      dups=$(printf '%s\n' "$addrs" | shuf -n "$(rand_num 3 5)")
+      for try in $(seq 1 30); do
+        news=$( { printf '%s\n' "$addrs" "$dups"; printf '%s\n' "$dups" | head -n 1; } | shuf)
+        [ -z "$(printf '%s\n' "$news" | uniq -d)" ] && break
+      done
+      printf '%s\n' "$news" | m08_put m08-newsletter "$DATA/newsletter.txt"
+      state_set m08-doubles "$(printf '%s\n' "$news" | sort | uniq -d)"
+      state_set m08-news-unique "$(printf '%s\n' "$news" | sort -u)"
+    tasks:
+      - id: most-logins
+        goal:
+          de: |
+            In `~/data/logins.txt` steht für jede Anmeldung der Name des Benutzers. Zähle mit `sort logins.txt | uniq -c` wie im Beispiel. Wer hat sich am häufigsten angemeldet?
+          en: |
+            `~/data/logins.txt` contains the user's name for every login. Count with `sort logins.txt | uniq -c` as in the example. Who logged in most often?
+        setup: m08_restore m08-logins "$DATA/logins.txt"
+        objectives:
+          - text: { de: "Name des Benutzers mit den meisten Anmeldungen", en: "Name of the user with the most logins" }
+            answer: true
+            check: answer_is_i "$(state_get m08-top-user)"
+        feedback:
+          - when: answer_matches '^[0-9]+( |$)'
+            de: "Gesucht ist nur der Name, ohne die Anzahl."
+            en: "Only the name is wanted, without the number."
+        hints:
+          - de: "Erst `sort`, dann `uniq -c` – in dieser Reihenfolge, verbunden mit `|` ([[AltGr+<]])."
+            en: "First `sort`, then `uniq -c` – in this order, connected with `|` (on a German keyboard [[AltGr+<]])."
+          - de: "Die Zahl vor jedem Namen ist die Anzahl der Anmeldungen. Hängst du noch `| sort -n` an, steht der häufigste Name ganz unten."
+            en: "The number in front of each name is the number of logins. If you add `| sort -n`, the most frequent name is at the very bottom."
+        solution:
+          commands: |
+            cd ~/data
+            sort logins.txt | uniq -c | sort -n
+          note:
+            de: "`sort` bringt gleiche Namen zusammen, `uniq -c` zählt sie, das zweite `sort -n` ordnet nach der Anzahl. Wer die größte Zahl mit den Augen sucht, kommt genauso zum Ziel."
+            en: "`sort` brings equal names together, `uniq -c` counts them, the second `sort -n` orders by the count. Looking for the biggest number with your eyes gets you there just as well."
+        debrief:
+          de: "`sort | uniq -c | sort -n` ist eine der bekanntesten Pipelines unter Linux. Sie zählt, wie oft etwas vorkommt: Anmeldungen, Fehler, Besucher. Du brauchst sie in diesem Modul noch öfter."
+          en: "`sort | uniq -c | sort -n` is one of the best-known pipelines on Linux. It counts how often something occurs: logins, errors, visitors. You will need it more often in this module."
+        tests:
+          pass:
+            - { run: "cd data && sort logins.txt | uniq -c", answer_cmd: "state_get m08-top-user" }
+            - { answer_cmd: "sort {home}/data/logins.txt | uniq -c | sort -n | tail -n 1 | awk '{print $2}'" }
+            - answer_cmd: state_get m08-top-user | sed 's/./\u&/'
+              # logins.txt is a link to /etc/passwd: the setups must not write into /etc/passwd
+              before: mkdir -p {home}/data && ln -sfn /etc/passwd {home}/data/logins.txt
+          fail:
+            - { answer_cmd: "state_get m08-top-count", feedback: 0 }
+            - { answer_cmd: "sort {home}/data/logins.txt | uniq -c | sort -n | tail -n 1", feedback: 0 }
+            - { answer_cmd: "state_get m08-low-user", feedback: none }
+
+      - id: distinct-users
+        goal:
+          de: |
+            Probiere zuerst `uniq logins.txt` **ohne** `sort`: Manche Namen erscheinen trotzdem mehrmals. Wie viele **verschiedene** Benutzer stehen in `logins.txt`? Nutze `sort -u` oder `sort` und `uniq`, dazu `wc -l`.
+          en: |
+            First try `uniq logins.txt` **without** `sort`: some names still appear several times. How many **different** users are in `logins.txt`? Use `sort -u`, or `sort` and `uniq`, plus `wc -l`.
+        setup: m08_restore m08-logins "$DATA/logins.txt"
+        objectives:
+          - text: { de: "Anzahl der verschiedenen Benutzer", en: "Number of different users" }
+            answer: true
+            check: answer_is_number "$(state_get m08-distinct)"
+        feedback:
+          - when: answer_is_number "$(state_get m08-uniq-unsorted)"
+            de: "Diese Zahl liefert `uniq` ohne `sort`: Es fasst nur gleiche Zeilen zusammen, die direkt untereinander stehen."
+            en: "This is the number `uniq` gives without `sort`: it only merges equal lines that are directly below each other."
+          - when: answer_is_number "$(state_get m08-logins-total)"
+            de: "Das ist die Zahl aller Zeilen, also aller Anmeldungen."
+            en: "That is the number of all lines, so of all logins."
+        hints:
+          - de: "`uniq` allein reicht nicht, weil gleiche Namen verstreut in der Datei stehen. Erst müssen sie direkt untereinander stehen."
+            en: "`uniq` alone is not enough because equal names are scattered across the file. First they have to be directly below each other."
+          - de: "`sort -u logins.txt` gibt jeden Namen genau einmal aus. Die Zeilen der Ausgabe zählt `wc -l`."
+            en: "`sort -u logins.txt` prints each name exactly once. `wc -l` counts the lines of the output."
+          - de: "Die Form: `sort -u logins.txt | wc <Option>`."
+            en: "The form: `sort -u logins.txt | wc <option>`."
+        solution:
+          commands: sort -u logins.txt | wc -l
+          note:
+            de: "`sort -u` gibt jeden Namen einmal aus, `wc -l` zählt die Zeilen. `sort logins.txt | uniq | wc -l` ergibt dieselbe Zahl."
+            en: "`sort -u` prints each name once, `wc -l` counts the lines. `sort logins.txt | uniq | wc -l` gives the same number."
+        debrief:
+          de: "Dieser Fehler meldet sich nicht: `uniq` ohne `sort` liefert eine Zahl, die plausibel aussieht. Merke dir: Vor `uniq` kommt `sort`."
+          en: "This mistake does not announce itself: `uniq` without `sort` gives a number that looks plausible. Remember: `sort` comes before `uniq`."
+        tests:
+          pass:
+            - { run: "cd data && sort -u logins.txt | wc -l", answer_cmd: "state_get m08-distinct" }
+            - { answer_cmd: "sort {home}/data/logins.txt | uniq | wc -l" }
+          fail:
+            - { answer_cmd: "uniq {home}/data/logins.txt | wc -l", feedback: 0 }
+            - { answer_cmd: "wc -l < {home}/data/logins.txt", feedback: 1 }
+
+      - id: double-entries
+        goal:
+          de: |
+            In die Adressliste `~/data/newsletter.txt` haben sich manche Leute mehrmals eingetragen. Schreib diese Adressen – jede nur einmal – in die neue Datei `~/data/doubles.txt`.
+
+            Werkzeugkasten: `sort`, `uniq`, `-c`, `-d`, `wc -l`, `|`, `>`.
+          en: |
+            Some people signed up more than once in the address list `~/data/newsletter.txt`. Write these addresses – each only once – into the new file `~/data/doubles.txt`.
+
+            Toolbox: `sort`, `uniq`, `-c`, `-d`, `wc -l`, `|`, `>`.
+        setup: |
+          # newsletter.txt as it was; no result file yet
+          m08_restore m08-newsletter "$DATA/newsletter.txt"
+          remove "$DATA/doubles.txt"
+        objectives:
+          - text: { de: "`~/data/doubles.txt` enthält genau die mehrfach eingetragenen Adressen, jede einmal", en: "`~/data/doubles.txt` contains exactly the addresses entered more than once, each once" }
+            check: file_lines_any_order "$DATA/doubles.txt" "$(state_get m08-doubles)"
+        feedback:
+          - when: grep -qE '^[[:space:]]*[0-9]+[[:space:]]' "$DATA/doubles.txt" 2>/dev/null
+            de: "In `doubles.txt` steht vor jeder Adresse eine Anzahl. Gesucht sind nur die Adressen."
+            en: "In `doubles.txt` there is a count in front of each address. Only the addresses are wanted."
+          - when: file_lines_any_order "$DATA/doubles.txt" "$(state_get m08-news-unique)"
+            de: "In `doubles.txt` stehen alle Adressen, nicht nur die mehrfach eingetragenen."
+            en: "`doubles.txt` contains all addresses, not only the ones entered more than once."
+          - when: |
+              f="$DATA/doubles.txt"
+              [ -f "$f" ] && [ ! -s "$f" ]
+            de: "`doubles.txt` ist leer. `uniq` erkennt nur gleiche Zeilen, die direkt untereinander stehen – und das ist in `newsletter.txt` nie der Fall."
+            en: "`doubles.txt` is empty. `uniq` only recognises equal lines that are directly below each other – and in `newsletter.txt` that is never the case."
+        hints:
+          - de: "Zwei Schritte: erst gleiche Adressen nebeneinander bringen, dann nur die mehrfachen behalten."
+            en: "Two steps: first bring equal addresses next to each other, then keep only the ones that occur more than once."
+          - de: "`uniq -d` gibt nur Zeilen aus, die mehrfach vorkommen – aber nur, wenn die Eingabe sortiert ist."
+            en: "`uniq -d` prints only lines that occur more than once – but only if the input is sorted."
+          - de: "Die Form: `sort newsletter.txt | uniq <Option> > doubles.txt`."
+            en: "The form: `sort newsletter.txt | uniq <option> > doubles.txt`."
+        solution:
+          commands: sort newsletter.txt | uniq -d > doubles.txt
+          note:
+            de: "`uniq -d` gibt jede mehrfache Zeile einmal aus. Mit `uniq -c` hättest du die Anzahlen gesehen und die Adressen abschreiben können – auch das zählt."
+            en: "`uniq -d` prints each repeated line once. With `uniq -c` you would have seen the counts and could have copied the addresses – that counts, too."
+        debrief:
+          de: "Doppelte Einträge sind ein Alltagsproblem: Kundenlisten, Verteiler, Konfigurationsdateien. `sort | uniq -d` findet sie in Sekunden, auch bei 100 000 Zeilen."
+          en: "Duplicate entries are an everyday problem: customer lists, mailing lists, configuration files. `sort | uniq -d` finds them in seconds, even in 100,000 lines."
+        tests:
+          pass:
+            - run: cd data && sort newsletter.txt | uniq -d > doubles.txt
+            - run: sort ~/data/newsletter.txt | uniq -c | awk '$1 > 1 {print $2}' > ~/data/doubles.txt
+            - run: cd data && sort newsletter.txt | uniq -d | sort -r > doubles.txt
+          fail:
+            - run: cd data && sort newsletter.txt | uniq -c -d > doubles.txt
+              feedback: 0
+            - run: cd data && sort -u newsletter.txt > doubles.txt
+              feedback: 1
+            - run: cd data && uniq -d newsletter.txt > doubles.txt
+              feedback: 2
+            - run: cd data && sort newsletter.txt | uniq -D > doubles.txt
+              feedback: none
+
+      - id: clean-list
+        goal:
+          de: |
+            Erstelle `~/data/newsletter-clean.txt`: alle Adressen aus `newsletter.txt`, alphabetisch sortiert, jede genau einmal.
+          en: |
+            Create `~/data/newsletter-clean.txt`: all addresses from `newsletter.txt`, sorted alphabetically, each exactly once.
+        setup: |
+          # newsletter.txt as it was; no result file yet
+          m08_restore m08-newsletter "$DATA/newsletter.txt"
+          remove "$DATA/newsletter-clean.txt"
+        objectives:
+          - text: { de: "`~/data/newsletter-clean.txt` enthält jede Adresse genau einmal", en: "`~/data/newsletter-clean.txt` contains every address exactly once" }
+            check: file_lines_any_order "$DATA/newsletter-clean.txt" "$(state_get m08-news-unique)"
+          - text: { de: "Die Adressen sind alphabetisch sortiert", en: "The addresses are sorted alphabetically" }
+            check: |
+              f="$DATA/newsletter-clean.txt"
+              [ -s "$f" ] && { sort -C "$f" || LC_ALL=C sort -C "$f"; }
+        feedback:
+          - when: |
+              f="$DATA/newsletter-clean.txt"
+              [ -f "$f" ] && [ -n "$(grep . "$f" | sort | uniq -d)" ]
+            de: "In `newsletter-clean.txt` stehen noch Adressen mehrfach."
+            en: "`newsletter-clean.txt` still contains some addresses more than once."
+          - when: |
+              f="$DATA/newsletter.txt"
+              [ -f "$f" ] && [ ! -s "$f" ]
+            de: "`newsletter.txt` ist leer: Eine Umleitung mit `>` leert ihre Zieldatei, bevor der Befehl davor sie lesen kann."
+            en: "`newsletter.txt` is empty: a redirection with `>` empties its target file before the command in front of it can read it."
+        hints:
+          - de: "Das geht mit einer einzigen Option von `sort`. Ist `newsletter.txt` inzwischen leer? Dann stellt *Aufgabe → Aufgabe neu vorbereiten* sie wieder her."
+            en: "This works with a single option of `sort`. Is `newsletter.txt` empty by now? Then *Task → Re-prepare task* brings it back."
+          - de: "`sort -u` sortiert und entfernt Doppelte. Das Ergebnis gehört in eine **neue** Datei – nie in die Datei, die `sort` gerade liest."
+            en: "`sort -u` sorts and removes duplicates. The result belongs in a **new** file – never in the file that `sort` is reading."
+          - de: "Die Form: `sort -u newsletter.txt > <neue Datei>`."
+            en: "The form: `sort -u newsletter.txt > <new file>`."
+        solution:
+          commands: sort -u newsletter.txt > newsletter-clean.txt
+          note:
+            de: "`sort -u` macht dasselbe wie `sort | uniq`. `sort -u newsletter.txt > newsletter.txt` dagegen hinterlässt eine leere Datei: `>` leert sie, bevor `sort` liest."
+            en: "`sort -u` does the same as `sort | uniq`. `sort -u newsletter.txt > newsletter.txt`, however, leaves an empty file: `>` empties it before `sort` reads."
+        debrief:
+          de: "Willst du die Liste selbst bereinigen, nimm `sort -u -o newsletter.txt newsletter.txt`: `-o` schreibt erst, wenn alles gelesen ist. Oder du schreibst in eine neue Datei und benennst sie danach mit `mv` um."
+          en: "If you want to clean the list itself, use `sort -u -o newsletter.txt newsletter.txt`: `-o` only writes once everything has been read. Or write into a new file and rename it with `mv` afterwards."
+        tests:
+          pass:
+            - run: cd data && sort -u newsletter.txt > newsletter-clean.txt
+            - run: sort ~/data/newsletter.txt | uniq > ~/data/newsletter-clean.txt
+            - run: cd data && sort -u -o newsletter-clean.txt newsletter.txt
+          fail:
+            - run: cd data && sort newsletter.txt > newsletter-clean.txt
+              feedback: 0
+            - run: cd data && sort -u newsletter.txt > newsletter.txt
+              feedback: 1
+            - run: cd data && uniq newsletter.txt > newsletter-clean.txt
+              feedback: 0
+            - run: cd data && sort newsletter.txt | uniq -d > newsletter-clean.txt
+              feedback: none
+
+  # ---------------------------------------------------------------- 8.3 --
+  - id: columns
+    title:
+      de: Spalten herausschneiden
+      en: Cutting out columns
+    explain:
+      de: |
+        Viele Daten liegen als Tabelle vor: eine Zeile pro Eintrag, die Spalten durch ein Trennzeichen getrennt. In einer **CSV-Datei** (*comma-separated values*) ist das Trennzeichen ein Komma. `cut` schneidet Spalten heraus:
+
+        ```
+        {user}@rootcamp:~/data$ cat staff.csv
+        anna,Berlin,42
+        ben,Vienna,7
+        carla,Berlin,19
+        {user}@rootcamp:~/data$ cut -d, -f2 staff.csv
+        Berlin
+        Vienna
+        Berlin
+        ```
+
+        `-d` (*delimiter*) nennt das Trennzeichen, `-f` (*fields*) die Spalten: `-f2`, `-f1,3` oder `-f2-4`.
+
+        Auch `sort` kann nach einer Spalte sortieren. Dort heißt die Option für das Trennzeichen `-t`, die für die Spalte `-k` (*key*): `sort -t, -k3 -n staff.csv` sortiert nach der dritten Spalte, als Zahl.
+      en: |
+        A lot of data comes as tables: one line per entry, with the columns separated by a delimiter. In a **CSV file** (*comma-separated values*), the delimiter is a comma. `cut` cuts out columns:
+
+        ```
+        {user}@rootcamp:~/data$ cat staff.csv
+        anna,Berlin,42
+        ben,Vienna,7
+        carla,Berlin,19
+        {user}@rootcamp:~/data$ cut -d, -f2 staff.csv
+        Berlin
+        Vienna
+        Berlin
+        ```
+
+        `-d` (*delimiter*) names the delimiter, `-f` (*fields*) the columns: `-f2`, `-f1,3` or `-f2-4`.
+
+        `sort` can sort by a column, too. There the option for the delimiter is `-t`, the one for the column `-k` (*key*): `sort -t, -k3 -n staff.csv` sorts by the third column, as a number.
+    more:
+      de: |
+        Ohne `-d` trennt `cut` an Tabulatorzeichen; Zeilen ohne Trennzeichen gibt es unverändert aus. Die Spalten kommen immer in der Reihenfolge der Datei heraus: `cut -d, -f3,1` zeigt Spalte 1 vor Spalte 3.
+
+        `-k3` heißt bei `sort` genau genommen „ab Spalte 3 bis zum Zeilenende“. Mit `-k3,3` zählt nur Spalte 3 – wichtig, wenn du nach Text in einer mittleren Spalte sortierst.
+
+        Zum Ansehen einer CSV-Datei hilft `column -t -s,`: Es zeigt sie als ausgerichtete Tabelle. `paste` setzt mehrere Dateien Zeile für Zeile nebeneinander.
+      en: |
+        Without `-d`, `cut` splits at tab characters; lines without a delimiter are printed unchanged. The columns always come out in the order of the file: `cut -d, -f3,1` shows column 1 before column 3.
+
+        Strictly speaking, `-k3` means "from column 3 to the end of the line" for `sort`. With `-k3,3` only column 3 counts – important when you sort by text in a middle column.
+
+        To look at a CSV file, `column -t -s,` helps: it shows the file as a lined-up table. `paste` puts several files next to each other, line by line.
+    glossary:
+      - term: CSV
+        de: "*Comma-separated values*: Textdatei mit einer Tabelle, eine Zeile pro Eintrag, die Spalten durch Kommas getrennt."
+        en: "*Comma-separated values*: a text file with a table, one line per entry, the columns separated by commas."
+      - term: field
+        de: Feld – eine Spalte in einer Zeile. Bei `cut -f`, `sort -k` und `awk` werden Felder ab 1 gezählt.
+        en: A column in a line. `cut -f`, `sort -k` and `awk` count fields from 1.
+      - term: delimiter
+        de: Trennzeichen zwischen den Feldern, z. B. Komma, Doppelpunkt oder Tabulator. Bei `cut` mit `-d`, bei `sort` mit `-t` angegeben.
+        en: The character between the fields, e.g. a comma, a colon or a tab. Given with `-d` for `cut` and with `-t` for `sort`.
+    reference:
+      - { cmd: "cut -d, -f2 FILE", de: "schneidet Spalte 2 aus, Trennzeichen Komma (delimiter, fields)", en: "cuts out column 2, delimiter comma (delimiter, fields)" }
+      - { cmd: "cut -d, -f1,3 FILE", de: "schneidet die Spalten 1 und 3 aus", en: "cuts out columns 1 and 3" }
+      - { cmd: "cut -c6-7 FILE", de: "schneidet die Zeichen 6 bis 7 jeder Zeile aus (characters)", en: "cuts out characters 6 to 7 of each line" }
+      - { cmd: "sort -t, -k3 -n FILE", de: "sortiert nach Spalte 3 als Zahl, Trennzeichen Komma (key)", en: "sorts by column 3 as a number, delimiter comma (key)" }
+    setup: |
+      ensure_dir "$DATA"
+      remove "$DATA/customers.txt"
+      # orders.csv: order,date,customer,city,amount - one line per order, in
+      # date order. The busiest month is unique. One line has the highest
+      # amount (400-499), one line an amount that starts with 9 (90-99), all
+      # other amounts start with 1-8; neither of the two is the last line.
+      months=$(printf '%s\n' 07 08 09 10 11 | shuf -n 4 | sort)
+      topm=$(printf '%s\n' "$months" | shuf -n 1)
+      others=$(shuf -i 2-6 -n 3)
+      dates=$(i=0; for m in $months; do
+        if [ "$m" = "$topm" ]; then c=$(rand_num 8 10); else i=$((i + 1)); c=$(printf '%s\n' "$others" | sed -n "${i}p"); fi
+        shuf -i 1-28 -n "$c" | while read -r d; do printf '2026-%s-%02d\n' "$m" "$d"; done
+      done | sort)
+      n=$(printf '%s\n' "$dates" | wc -l)
+      people=$(printf '%s\n' anna.berg ben.fischer carla.hahn david.klein emma.lang felix.meyer greta.roth hugo.vogel ida.weber jonas.wolf | shuf -n 7)
+      cust=$(printf '%s\n' "$people" | while read -r p; do printf '%s@example.com,%s\n' "$p" "$(rand_pick Hamburg Berlin Munich Cologne Leipzig Dresden Bremen)"; done)
+      maxl=$(rand_num 1 $((n - 1)))
+      ninel=$(rand_num 1 $((n - 1))); while [ "$ninel" = "$maxl" ]; do ninel=$(rand_num 1 $((n - 1))); done
+      id=$(rand_num 1001 8800)
+      i=0
+      printf '%s\n' "$dates" | while read -r d; do
+        i=$((i + 1))
+        if [ "$i" = "$maxl" ]; then a=$(rand_num 400 499)
+        elif [ "$i" = "$ninel" ]; then a=$(rand_num 90 99)
+        else a=$(rand_pick "$(rand_num 10 89)" "$(rand_num 100 389)"); fi
+        printf '%s,%s,%s,%s.%02d\n' "$((id + i))" "$d" "$(printf '%s\n' "$cust" | shuf -n 1)" "$a" "$(rand_num 0 99)"
+      done | m08_put m08-orders "$DATA/orders.csv"
+      f="$DATA/orders.csv"
+      state_set m08-cities "$(cut -d, -f4 "$f" | sort -u | wc -l)"
+      state_set m08-orders-total "$(wc -l < "$f")"
+      state_set m08-max-order "$(sed -n "${maxl}p" "$f" | cut -d, -f1)"
+      state_set m08-text-order "$(sed -n "${ninel}p" "$f" | cut -d, -f1)"
+      state_set m08-last-order "$(tail -n 1 "$f" | cut -d, -f1)"
+      state_set m08-top-month "$topm"
+      state_set m08-low-month "$(cut -d, -f2 "$f" | cut -c6-7 | sort | uniq -c | sort -n | head -n 1 | awk '{print $2}')"
+    tasks:
+      - id: city-count
+        goal:
+          de: |
+            In `~/data/orders.csv` steht eine Bestellung pro Zeile: Nummer, Datum, Kunde, Stadt, Betrag. Zeige mit `cut -d, -f4 orders.csv` die Städte an. Aus wie vielen **verschiedenen** Städten kamen Bestellungen?
+          en: |
+            `~/data/orders.csv` contains one order per line: number, date, customer, city, amount. Show the cities with `cut -d, -f4 orders.csv`. From how many **different** cities did orders come?
+        setup: m08_restore m08-orders "$DATA/orders.csv"
+        objectives:
+          - text: { de: "Anzahl der verschiedenen Städte", en: "Number of different cities" }
+            answer: true
+            check: answer_is_number "$(state_get m08-cities)"
+        feedback:
+          - when: answer_is_number "$(state_get m08-orders-total)"
+            de: "Das ist die Zahl aller Bestellungen. Gesucht sind die verschiedenen Städte."
+            en: "That is the number of all orders. The different cities are wanted."
+        hints:
+          - de: "Zuerst nur `cut -d, -f4 orders.csv`: Du siehst eine Stadt pro Zeile, viele davon mehrmals."
+            en: "First just `cut -d, -f4 orders.csv`: you see one city per line, many of them several times."
+          - de: "Doppelte entfernen und zählen kennst du aus der letzten Lektion: `sort -u` und `wc -l`. Häng beides mit `|` ([[AltGr+<]]) an den `cut`-Befehl."
+            en: "You know how to remove duplicates and count from the last lesson: `sort -u` and `wc -l`. Attach both to the `cut` command with `|` (on a German keyboard [[AltGr+<]])."
+          - de: "Die Form: `cut -d, -f4 orders.csv | sort … | wc …`."
+            en: "The form: `cut -d, -f4 orders.csv | sort … | wc …`."
+        solution:
+          commands: |
+            cd ~/data
+            cut -d, -f4 orders.csv | sort -u | wc -l
+          note:
+            de: "`cut` liefert die Spalte, `sort -u` entfernt Doppelte, `wc -l` zählt. Jeder andere Weg zur richtigen Zahl zählt auch."
+            en: "`cut` delivers the column, `sort -u` removes duplicates, `wc -l` counts. Any other way to the right number counts, too."
+        debrief:
+          de: "So arbeiten Filter zusammen: Jeder erledigt eine Kleinigkeit, die Pipe verbindet sie. Lies so eine Kette von links nach rechts und baue sie Stück für Stück auf."
+          en: "This is how filters work together: each one does a small job, the pipe connects them. Read such a chain from left to right and build it up piece by piece."
+        tests:
+          pass:
+            - { run: "cd data && cut -d, -f4 orders.csv | sort -u | wc -l", answer_cmd: "state_get m08-cities" }
+            - { answer_cmd: "cut -d, -f4 {home}/data/orders.csv | sort | uniq | wc -l" }
+            - answer_cmd: awk -F, '{print $4}' {home}/data/orders.csv | sort -u | wc -l
+              # a directory where the practice file belongs
+              before: rm -rf {home}/data/orders.csv && mkdir -p {home}/data/orders.csv/old
+          fail:
+            - { answer_cmd: "wc -l < {home}/data/orders.csv", feedback: 0 }
+            - { answer_cmd: "echo $(( $(state_get m08-cities) + 1 ))", feedback: none }
+
+      - id: customer-list
+        goal:
+          de: |
+            Schreib alle Kundenadressen (Spalte 3) aus `orders.csv` in die neue Datei `~/data/customers.txt` – sortiert und jede nur einmal. Nutze `cut` und `sort`.
+          en: |
+            Write all customer addresses (column 3) from `orders.csv` into the new file `~/data/customers.txt` – sorted and each only once. Use `cut` and `sort`.
+        setup: |
+          # orders.csv as it was; no result file yet
+          m08_restore m08-orders "$DATA/orders.csv"
+          remove "$DATA/customers.txt"
+        objectives:
+          - text: { de: "`~/data/customers.txt` enthält jede Kundenadresse einmal, sortiert", en: "`~/data/customers.txt` contains every customer address once, sorted" }
+            check: |
+              f="$DATA/customers.txt"
+              file_lines_are "$f" "$(state_get m08-orders | cut -d, -f3 | sort -u)" || file_lines_are "$f" "$(state_get m08-orders | cut -d, -f3 | LC_ALL=C sort -u)"
+        feedback:
+          - when: grep -q ',' "$DATA/customers.txt" 2>/dev/null
+            de: "In `customers.txt` stehen Kommas – also mehr als nur Spalte 3."
+            en: "`customers.txt` contains commas – so more than just column 3."
+          - when: grep -v '@' "$DATA/customers.txt" 2>/dev/null | grep -q .
+            de: "In `customers.txt` stehen Zeilen ohne `@` – das ist nicht die Spalte mit den Adressen."
+            en: "`customers.txt` contains lines without `@` – that is not the column with the addresses."
+          - when: |
+              f="$DATA/customers.txt"
+              [ -f "$f" ] && [ -n "$(grep . "$f" | sort | uniq -d)" ]
+            de: "In `customers.txt` stehen Adressen mehrfach."
+            en: "`customers.txt` contains some addresses more than once."
+        hints:
+          - de: "Probiere den `cut`-Teil zuerst allein aus. Fehlt `-f`, meldet `cut`: `you must specify a list of bytes, characters, or fields` – es weiß dann nicht, welche Spalte du willst."
+            en: "Try the `cut` part on its own first. If `-f` is missing, `cut` reports: `you must specify a list of bytes, characters, or fields` – it does not know which column you want."
+          - de: "`cut -d, -f3` liefert die Adressen, `sort -u` sortiert sie und entfernt Doppelte, `>` schreibt in die Datei."
+            en: "`cut -d, -f3` delivers the addresses, `sort -u` sorts them and removes duplicates, `>` writes into the file."
+          - de: "Die Form: `cut -d, -f<Spalte> orders.csv | sort <Option> > customers.txt`."
+            en: "The form: `cut -d, -f<column> orders.csv | sort <option> > customers.txt`."
+        solution:
+          commands: cut -d, -f3 orders.csv | sort -u > customers.txt
+          note:
+            de: "`-d,` macht das Komma zum Trennzeichen, `-f3` wählt die dritte Spalte. Statt `sort -u` geht auch `sort | uniq`."
+            en: "`-d,` makes the comma the delimiter, `-f3` picks the third column. Instead of `sort -u`, `sort | uniq` works as well."
+        debrief:
+          de: "Ohne `-d` trennt `cut` an Tabulatorzeichen. Findet es keins, gibt es die ganze Zeile aus – darum siehst du bei vergessenem `-d,` plötzlich alle Spalten."
+          en: "Without `-d`, `cut` splits at tab characters. If it finds none, it prints the whole line – that is why you suddenly see all columns when you forget `-d,`."
+        tests:
+          pass:
+            - run: cd data && cut -d, -f3 orders.csv | sort -u > customers.txt
+            - run: cut -d , -f 3 ~/data/orders.csv | sort | uniq > ~/data/customers.txt
+            - run: cd ~/data && cut -d',' -f3 < orders.csv | sort -u | tee customers.txt
+          fail:
+            - run: cd data && cut -f3 orders.csv | sort -u > customers.txt
+              feedback: 0
+            - run: cd data && cut -d, -f4 orders.csv | sort -u > customers.txt
+              feedback: 1
+            - run: cd data && cut -d, -f3 orders.csv | sort > customers.txt
+              feedback: 2
+            - run: cd data && cut -d, -f3 orders.csv | uniq > customers.txt
+              feedback: 2
+
+      - id: biggest-order
+        goal:
+          de: |
+            Welche Bestellung hat den höchsten Betrag? Sortiere `orders.csv` mit `sort` nach der fünften Spalte, als Zahl, und gib die Bestellnummer (Spalte 1) ein.
+          en: |
+            Which order has the highest amount? Sort `orders.csv` with `sort` by the fifth column, as a number, and enter the order number (column 1).
+        setup: m08_restore m08-orders "$DATA/orders.csv"
+        objectives:
+          - text: { de: "Nummer der Bestellung mit dem höchsten Betrag", en: "Number of the order with the highest amount" }
+            answer: true
+            check: answer_is_number "$(state_get m08-max-order)"
+        feedback:
+          - when: answer_is_number "$(state_get m08-text-order)"
+            de: "Diese Bestellung steht unten, wenn `sort` die Beträge Zeichen für Zeichen vergleicht statt als Zahl."
+            en: "This order is at the bottom when `sort` compares the amounts character by character instead of as numbers."
+          - when: answer_is_number "$(state_get m08-last-order)"
+            de: "Das ist die höchste Bestellnummer. Ohne `-t` und `-k` sortiert `sort` nach dem Anfang der Zeile, also nach der Nummer."
+            en: "That is the highest order number. Without `-t` and `-k`, `sort` sorts by the start of the line, so by the number."
+          - when: answer_matches '^[0-9]+,'
+            de: "Gesucht ist nur die Bestellnummer, also das erste Feld der Zeile – ohne den Rest."
+            en: "Only the order number is wanted, so the first field of the line – without the rest."
+        hints:
+          - de: "Das Trennzeichen ist das Komma, gesucht ist Spalte 5. Bei `sort` heißen die Optionen dafür `-t` und `-k`."
+            en: "The delimiter is the comma, column 5 is wanted. For `sort`, the options for this are `-t` and `-k`."
+          - de: "Mit `-n` vergleicht `sort` Zahlen. Die Bestellung mit dem höchsten Betrag steht dann unten; ihre Nummer ist das erste Feld der Zeile."
+            en: "With `-n`, `sort` compares numbers. The order with the highest amount is then at the bottom; its number is the first field of the line."
+          - de: "Die Form: `sort -t<Zeichen> -k<Spalte> -n orders.csv`, danach `tail -n 1`."
+            en: "The form: `sort -t<character> -k<column> -n orders.csv`, followed by `tail -n 1`."
+        solution:
+          commands: sort -t, -k5 -n orders.csv | tail -n 1
+          note:
+            de: "`-t,` nennt das Trennzeichen, `-k5` die Spalte, `-n` vergleicht Zahlen. Mit `-r` und `head -n 1` geht es genauso."
+            en: "`-t,` names the delimiter, `-k5` the column, `-n` compares numbers. With `-r` and `head -n 1` it works just as well."
+        debrief:
+          de: "Leider uneinheitlich: Bei `cut` heißt die Option für das Trennzeichen `-d`, bei `sort` `-t`. Im Zweifel hilft `--help`. Ohne `-n` hätte `sort` die Beträge als Text verglichen – ein Betrag mit `9` vorne wäre dann ganz unten gelandet."
+          en: "Unfortunately not consistent: for `cut` the option for the delimiter is `-d`, for `sort` it is `-t`. When in doubt, `--help` helps. Without `-n`, `sort` would have compared the amounts as text – an amount starting with `9` would then have ended up at the very bottom."
+        tests:
+          pass:
+            - { run: "cd data && sort -t, -k5 -n orders.csv | tail -n 1", answer_cmd: "state_get m08-max-order" }
+            - { answer_cmd: "sort -t, -k5 -nr {home}/data/orders.csv | head -n 1 | cut -d, -f1" }
+            - { answer_cmd: "sort -t ',' -k 5,5 -n {home}/data/orders.csv | tail -n 1 | cut -d, -f1" }
+          fail:
+            - { answer_cmd: "sort -t, -k5 {home}/data/orders.csv | tail -n 1 | cut -d, -f1", feedback: 0 }
+            - { answer_cmd: "sort -n {home}/data/orders.csv | tail -n 1 | cut -d, -f1", feedback: 1 }
+            - { answer_cmd: "sort -t, -k5 -n {home}/data/orders.csv | tail -n 1", feedback: 2 }
+
+      - id: busiest-month
+        goal:
+          de: |
+            In welchem Monat gab es die meisten Bestellungen? Das Datum steht in Spalte 2, zum Beispiel `2026-11-03`; die Zeichen 6 und 7 sind der Monat. `cut` kann auch einzelne **Zeichen** ausschneiden – finde die Option in `cut --help`. Antworte mit der Monatszahl, z. B. `09`.
+          en: |
+            In which month were the most orders placed? The date is in column 2, for example `2026-11-03`; characters 6 and 7 are the month. `cut` can also cut out single **characters** – find the option in `cut --help`. Answer with the number of the month, e.g. `09`.
+        setup: m08_restore m08-orders "$DATA/orders.csv"
+        objectives:
+          - text: { de: "Monat mit den meisten Bestellungen", en: "Month with the most orders" }
+            answer: true
+            check: answer_is_number "$(state_get m08-top-month)"
+        feedback:
+          - when: answer_is 20
+            de: "Das sind die Zeichen 6 und 7 der ganzen Zeile, ein Teil der Jahreszahl. Gemeint sind die Zeichen 6 und 7 des Datums."
+            en: "Those are characters 6 and 7 of the whole line, part of the year. Characters 6 and 7 of the date are meant."
+          - when: answer_is_number "$(state_get m08-low-month)"
+            de: "In diesem Monat gab es die wenigsten Bestellungen."
+            en: "This is the month with the fewest orders."
+        hints:
+          - de: "Zweimal `cut`: erst mit `-d, -f2` die Datumsspalte, dann daraus die Zeichen 6 bis 7. Danach zählst du wie in Lektion 2."
+            en: "`cut` twice: first the date column with `-d, -f2`, then characters 6 to 7 from it. After that you count as in lesson 2."
+          - de: "`cut --help` nennt die Option für Zeichen (*characters*). Einen Bereich schreibst du wie bei `-f` mit Bindestrich: `6-7`."
+            en: "`cut --help` names the option for characters. You write a range with a hyphen, as with `-f`: `6-7`."
+          - de: "Die Form: `cut -d, -f2 orders.csv | cut <Option>6-7 | sort | uniq -c`."
+            en: "The form: `cut -d, -f2 orders.csv | cut <option>6-7 | sort | uniq -c`."
+        solution:
+          commands: cut -d, -f2 orders.csv | cut -c6-7 | sort | uniq -c
+          note:
+            de: "`-c6-7` schneidet die Zeichen 6 bis 7 aus, `uniq -c` zählt jeden Monat. Weil alle Bestellnummern gleich lang sind, ginge auch `cut -c11-12 orders.csv`."
+            en: "`-c6-7` cuts out characters 6 to 7, `uniq -c` counts each month. Because all order numbers have the same length, `cut -c11-12 orders.csv` would work, too."
+        debrief:
+          de: "`cut -c` passt zu Daten mit fester Breite: Datumsangaben, Uhrzeiten, Kennnummern. Sind die Spalten unterschiedlich breit, nimm `-d` und `-f`."
+          en: "`cut -c` suits data with a fixed width: dates, times, ID numbers. If the columns have different widths, use `-d` and `-f`."
+        tests:
+          pass:
+            - { run: "cd data && cut -d, -f2 orders.csv | cut -c6-7 | sort | uniq -c", answer_cmd: "state_get m08-top-month" }
+            - { answer_cmd: "cut -c11-12 {home}/data/orders.csv | sort | uniq -c | sort -n | tail -n 1 | awk '{print $2}'" }
+            - { answer_cmd: "state_get m08-top-month | sed 's/^0//'" }
+          fail:
+            - { answer_cmd: "cut -c6-7 {home}/data/orders.csv | sort -u | head -n 1", feedback: 0 }
+            - { answer_cmd: "state_get m08-low-month", feedback: 1 }
+
+  # ---------------------------------------------------------------- 8.4 --
+  - id: characters
+    title:
+      de: Zeichen ersetzen und löschen
+      en: Replacing and deleting characters
+    explain:
+      de: |
+        `tr` (*translate*) ersetzt einzelne Zeichen: jedes Zeichen aus der ersten Liste durch das Zeichen an derselben Stelle der zweiten Liste. `a-z` steht für alle Kleinbuchstaben, `A-Z` für alle Großbuchstaben.
+
+        ```
+        {user}@rootcamp:~/data$ echo "Hello World" | tr a-z A-Z
+        HELLO WORLD
+        {user}@rootcamp:~/data$ echo "2026-12-15" | tr -d -
+        20261215
+        {user}@rootcamp:~/data$ echo "a    lot   of space" | tr -s ' '
+        a lot of space
+        ```
+
+        `-d` (*delete*) löscht die genannten Zeichen, `-s` (*squeeze*) macht aus mehreren gleichen Zeichen hintereinander eines.
+
+        **Wichtig:** `tr` nimmt keinen Dateinamen an. Es liest nur von der Standardeingabe – aus einer Pipe oder mit `<` aus einer Datei: `tr a-z A-Z < notes.txt`.
+      en: |
+        `tr` (*translate*) replaces single characters: each character from the first list by the character in the same position of the second list. `a-z` stands for all lower-case letters, `A-Z` for all capital letters.
+
+        ```
+        {user}@rootcamp:~/data$ echo "Hello World" | tr a-z A-Z
+        HELLO WORLD
+        {user}@rootcamp:~/data$ echo "2026-12-15" | tr -d -
+        20261215
+        {user}@rootcamp:~/data$ echo "a    lot   of space" | tr -s ' '
+        a lot of space
+        ```
+
+        `-d` (*delete*) deletes the characters you name, `-s` (*squeeze*) turns several equal characters in a row into one.
+
+        **Important:** `tr` does not accept a file name. It only reads from standard input – from a pipe, or with `<` from a file: `tr a-z A-Z < notes.txt`.
+    more:
+      de: |
+        Statt `a-z` kannst du `'[:lower:]'` schreiben, statt `A-Z` `'[:upper:]'` – solche Zeichenklassen begegnen dir auch in anderen Befehlen. Umlaute wie `ü` verarbeitet GNU `tr` übrigens nicht, denn es arbeitet mit Bytes statt mit Buchstaben.
+
+        **Zeilenenden:** Windows beendet jede Textzeile mit zwei Zeichen, *Carriage Return* und *Line Feed* (`\r\n`, kurz *CRLF*). Linux nimmt nur `\n`. Viele Linux-Programme stolpern über das zusätzliche `\r`. `file` erkennt solche Dateien: `with CRLF line terminators`.
+      en: |
+        Instead of `a-z` you can write `'[:lower:]'`, instead of `A-Z` `'[:upper:]'` – you will meet such character classes in other commands, too. By the way, GNU `tr` does not handle umlauts like `ü`, because it works with bytes instead of letters.
+
+        **Line endings:** Windows ends every line of text with two characters, *carriage return* and *line feed* (`\r\n`, *CRLF* for short). Linux only uses `\n`. Many Linux programs trip over the extra `\r`. `file` recognises such files: `with CRLF line terminators`.
+    glossary:
+      - term: CRLF
+        de: "Zeilenende unter Windows: die Zeichen `\\r` (Carriage Return) und `\\n` (Line Feed). Linux nutzt nur `\\n`. `file` meldet solche Dateien mit `with CRLF line terminators`."
+        en: "The line ending on Windows: the characters `\\r` (carriage return) and `\\n` (line feed). Linux only uses `\\n`. `file` reports such files with `with CRLF line terminators`."
+      - term: extra operand
+        de: "Fehlergrund: Der Befehl hat ein Argument zu viel bekommen, z. B. `tr a-z A-Z notes.txt` – `tr` nimmt keinen Dateinamen an."
+        en: "Error reason: the command got one argument too many, e.g. `tr a-z A-Z notes.txt` – `tr` does not accept a file name."
+    reference:
+      - { cmd: "tr a-z A-Z < FILE", de: "wandelt Klein- in Großbuchstaben um (translate)", en: "turns lower-case into capital letters (translate)" }
+      - { cmd: "tr -d 'CHARS'", de: "löscht die genannten Zeichen (delete)", en: "deletes the characters you name" }
+      - { cmd: "tr -s ' '", de: "fasst mehrere Leerzeichen hintereinander zu einem zusammen (squeeze)", en: "squeezes several spaces in a row into one" }
+      - { cmd: "tr -d '\\r' < FILE", de: "entfernt Windows-Zeilenenden (Carriage Return)", en: "removes Windows line endings (carriage return)" }
+    tasks:
+      - id: lowercase
+        goal:
+          de: |
+            In `~/data/hostnames.txt` sind Rechnernamen mal groß, mal klein geschrieben. Schreib sie alle in Kleinbuchstaben in die neue Datei `~/data/hostnames-lower.txt`. Nutze `tr A-Z a-z`, mit `<` für die Eingabe und `>` für die Ausgabe.
+          en: |
+            In `~/data/hostnames.txt`, host names are written sometimes in capitals, sometimes in lower case. Write them all in lower case into the new file `~/data/hostnames-lower.txt`. Use `tr A-Z a-z`, with `<` for the input and `>` for the output.
+        setup: |
+          remove "$DATA/hostnames.txt" "$DATA/hostnames-lower.txt"
+          # seven host names in mixed case; at least one fully in capitals
+          first=1
+          printf '%s\n' web01 web02 db01 db02 mail backup01 proxy cache01 files monitor dns01 vpn | shuf -n 7 | while read -r h; do
+            if [ "$first" = 1 ]; then first=0; echo "$h" | tr a-z A-Z; continue; fi
+            case $(rand_num 1 3) in 1) echo "$h" | tr a-z A-Z ;; 2) echo "${h^}" ;; *) echo "$h" ;; esac
+          done | shuf | m08_put m08-hosts "$DATA/hostnames.txt"
+        objectives:
+          - text: { de: "`~/data/hostnames-lower.txt` enthält alle Rechnernamen in Kleinbuchstaben", en: "`~/data/hostnames-lower.txt` contains all host names in lower case" }
+            check: file_lines_are "$DATA/hostnames-lower.txt" "$(state_get m08-hosts | tr A-Z a-z)"
+        feedback:
+          - when: file_lines_are "$DATA/hostnames-lower.txt" "$(state_get m08-hosts | tr a-z A-Z)"
+            de: "In `hostnames-lower.txt` steht alles in Großbuchstaben – die beiden Listen sind vertauscht."
+            en: "`hostnames-lower.txt` is all in capitals – the two lists are swapped."
+          - when: |
+              f="$DATA/hostnames-lower.txt"
+              [ -f "$f" ] && [ ! -s "$f" ]
+            de: "`hostnames-lower.txt` ist leer – `tr` hat keinen Text bekommen."
+            en: "`hostnames-lower.txt` is empty – `tr` did not get any text."
+        hints:
+          - de: "`tr` liest nur von der Standardeingabe. Die Eingabedatei gibst du mit `<` an, die Ausgabedatei mit `>`."
+            en: "`tr` only reads from standard input. You give the input file with `<` and the output file with `>`."
+          - de: "Erst die Zeichen, die ersetzt werden (`A-Z`), dann ihr Ersatz (`a-z`). Probiere es zuerst ohne `>` aus, dann siehst du das Ergebnis."
+            en: "First the characters to be replaced (`A-Z`), then their replacement (`a-z`). Try it without `>` first, then you see the result."
+          - de: "Die Form: `tr A-Z a-z < hostnames.txt > <neue Datei>`."
+            en: "The form: `tr A-Z a-z < hostnames.txt > <new file>`."
+        solution:
+          commands: |
+            cd ~/data
+            tr A-Z a-z < hostnames.txt > hostnames-lower.txt
+          note:
+            de: "`< hostnames.txt` liefert die Eingabe, `> hostnames-lower.txt` nimmt die Ausgabe auf. `cat hostnames.txt | tr A-Z a-z > hostnames-lower.txt` geht genauso."
+            en: "`< hostnames.txt` provides the input, `> hostnames-lower.txt` takes the output. `cat hostnames.txt | tr A-Z a-z > hostnames-lower.txt` works just as well."
+        debrief:
+          de: "Rechnernamen, Benutzernamen und E-Mail-Adressen schreibt man unter Linux meist klein. Statt `A-Z a-z` findest du in vielen Anleitungen `'[:upper:]' '[:lower:]'` – das macht dasselbe."
+          en: "On Linux, host names, user names and e-mail addresses are usually written in lower case. Instead of `A-Z a-z`, many guides use `'[:upper:]' '[:lower:]'` – it does the same."
+        tests:
+          pass:
+            - run: cd data && tr A-Z a-z < hostnames.txt > hostnames-lower.txt
+            - run: cat ~/data/hostnames.txt | tr '[:upper:]' '[:lower:]' > ~/data/hostnames-lower.txt
+            - run: cd ~/data && awk '{print tolower($0)}' hostnames.txt > hostnames-lower.txt
+          fail:
+            - run: cd data && tr a-z A-Z < hostnames.txt > hostnames-lower.txt
+              feedback: 0
+            - run: cd data && tr A-Z a-z hostnames.txt > hostnames-lower.txt
+              feedback: 1
+            - run: cd data && tr A-Z a-z < hostnames.txt | head -n 3 > hostnames-lower.txt
+              feedback: none
+
+      - id: extra-operand
+        goal:
+          de: |
+            Tippe in `~/data` absichtlich `tr a-z A-Z motto.txt` und lies die Fehlermeldung. Trag die zwei englischen Wörter vor dem Dateinamen ins Antwortfeld ein.
+
+            Behebe dann den Fehler: `~/data/motto-upper.txt` soll den Text von `motto.txt` in Großbuchstaben enthalten.
+          en: |
+            In `~/data`, type `tr a-z A-Z motto.txt` on purpose and read the error message. Enter the two English words in front of the file name in the answer field.
+
+            Then fix the mistake: `~/data/motto-upper.txt` should contain the text of `motto.txt` in capital letters.
+        setup: |
+          remove "$DATA/motto.txt" "$DATA/motto-upper.txt"
+          printf '%s\n' "small tools, big results" "one command at a time" "read the error message first" "text is the universal interface" "keep calm and press tab" "every correct way counts" | shuf -n 3 | m08_put m08-motto "$DATA/motto.txt"
+        objectives:
+          - text: { de: "Die zwei Wörter aus der Fehlermeldung", en: "The two words from the error message" }
+            answer: true
+            check: |
+              answer_matches_i '^[^[:alnum:]]*(tr: )?extra operand'
+          - text: { de: "`~/data/motto-upper.txt` enthält den Text in Großbuchstaben", en: "`~/data/motto-upper.txt` contains the text in capital letters" }
+            check: file_lines_are "$DATA/motto-upper.txt" "$(state_get m08-motto | tr a-z A-Z)"
+        feedback:
+          - when: |
+              f="$DATA/motto-upper.txt"
+              [ -f "$f" ] && [ ! -s "$f" ]
+            de: "`motto-upper.txt` ist leer: `tr` hat wegen des Fehlers nichts ausgegeben."
+            en: "`motto-upper.txt` is empty: because of the error, `tr` did not print anything."
+        hints:
+          - de: "Die Meldung hat die Form `tr: GRUND ‘OBJEKT’`. *Operand* nennt man die Argumente eines Befehls, *extra* heißt hier „überzählig“."
+            en: "The message has the form `tr: REASON ‘OBJECT’`. *Operand* is a name for the arguments of a command, *extra* means \"one too many\" here."
+          - de: "`tr` erwartet nur die zwei Zeichenlisten. Den Text bekommt es über die Standardeingabe – mit `<` oder über eine Pipe."
+            en: "`tr` expects only the two lists of characters. It gets the text via standard input – with `<` or through a pipe."
+          - de: "Die Form: `tr a-z A-Z < motto.txt > <neue Datei>`."
+            en: "The form: `tr a-z A-Z < motto.txt > <new file>`."
+        solution:
+          commands: |
+            cd ~/data
+            tr a-z A-Z motto.txt
+            tr a-z A-Z < motto.txt > motto-upper.txt
+          note:
+            de: "Die Meldung lautet `tr: extra operand ‘motto.txt’`. `tr` kennt nur zwei Argumente, die Zeichenlisten – ein Dateiname ist eines zu viel. Mit einer Pipe (`cat motto.txt | tr a-z A-Z > motto-upper.txt`) geht es auch."
+            en: "The message is `tr: extra operand ‘motto.txt’`. `tr` only knows two arguments, the lists of characters – a file name is one too many. A pipe (`cat motto.txt | tr a-z A-Z > motto-upper.txt`) works, too."
+        debrief:
+          de: "Darunter steht `Try 'tr --help' for more information.` – der übliche Hinweis der GNU-Werkzeuge bei falscher Bedienung. Der Exit-Status ist dann `1`."
+          en: "Below it is `Try 'tr --help' for more information.` – the usual hint of the GNU tools when they are used the wrong way. The exit status is then `1`."
+        tests:
+          pass:
+            - run: cd data && tr a-z A-Z motto.txt; tr a-z A-Z < motto.txt > motto-upper.txt
+              answer: extra operand
+            - run: cat ~/data/motto.txt | tr '[:lower:]' '[:upper:]' > ~/data/motto-upper.txt
+              answer: "tr: extra operand ‘motto.txt’"
+            - run: cd ~/data && tr a-z A-Z < motto.txt | tee motto-upper.txt
+              answer: "\"Extra Operand\""
+          fail:
+            - run: cd data && tr a-z A-Z motto.txt > motto-upper.txt
+              answer: extra operand
+              feedback: 0
+            - run: cd data && tr a-z A-Z < motto.txt > motto-upper.txt
+              answer: missing operand
+              feedback: none
+            - run: cd data && tr a-z A-Z < motto.txt > motto-upper.txt
+              answer: operand
+
+      - id: line-endings
+        goal:
+          de: |
+            `~/data/windows.txt` kommt von einem Windows-Rechner: `file windows.txt` meldet `with CRLF line terminators`. Jede Zeile endet mit einem unsichtbaren Zeichen `\r` vor dem Zeilenumbruch. Speichere den Text ohne die `\r` in `~/data/unix.txt`.
+
+            Werkzeugkasten: `tr`, `-d`, `-s`, `<`, `>`, `file`.
+          en: |
+            `~/data/windows.txt` comes from a Windows computer: `file windows.txt` reports `with CRLF line terminators`. Every line ends with an invisible character `\r` before the line break. Save the text without the `\r` in `~/data/unix.txt`.
+
+            Toolbox: `tr`, `-d`, `-s`, `<`, `>`, `file`.
+        setup: |
+          remove "$DATA/windows.txt" "$DATA/unix.txt"
+          # five lines (each with a lower-case r) with Windows line endings
+          text=$(printf '%s\n' "Meeting notes from Friday" "Order more printer paper" "The server room key is at the reception" "Call the repair service for the printer" "Remember: the backup runs every night" "Room 3 is free on Thursday" "Send the report to Laura" "Check the router in the storage room" | shuf -n 5)
+          state_set m08-win-plain "$text"
+          printf '%s\n' "$text" | sed 's/$/\r/' | put_file "$DATA/windows.txt"
+        objectives:
+          - text:
+              de: "`~/data/unix.txt` enthält keine `\\r`-Zeichen"
+              en: "`~/data/unix.txt` contains no `\\r` characters"
+            check: |
+              f="$DATA/unix.txt"
+              [ -s "$f" ] && ! grep -q $'\r' "$f"
+          - text: { de: "Sonst ist der Text unverändert", en: "Apart from that, the text is unchanged" }
+            check: file_is "$DATA/unix.txt" "$(state_get m08-win-plain)"
+        feedback:
+          - when: |
+              f="$DATA/unix.txt"
+              [ -f "$f" ] && [ ! -s "$f" ]
+            de: "`unix.txt` ist leer – `tr` hat keinen Text bekommen."
+            en: "`unix.txt` is empty – `tr` did not get any text."
+          - when: |
+              f="$DATA/unix.txt"
+              [ -s "$f" ] && ! grep -q r "$f"
+            de: |
+              In `unix.txt` fehlen alle kleinen `r`. Ohne Anführungszeichen macht die Shell aus `\r` ein einfaches `r`.
+            en: |
+              All lower-case `r` are missing in `unix.txt`. Without quotes, the shell turns `\r` into a plain `r`.
+          - when: grep -q $'\r' "$DATA/unix.txt" 2>/dev/null
+            de: |
+              `unix.txt` enthält noch `\r`-Zeichen.
+            en: |
+              `unix.txt` still contains `\r` characters.
+        hints:
+          - de: "`cat -A windows.txt` aus Modul 4 macht das Zeichen sichtbar: Es erscheint als `^M` vor dem `$` am Zeilenende. Gesucht ist eine Option von `tr`, die Zeichen **löscht**."
+            en: "`cat -A windows.txt` from module 4 makes the character visible: it shows up as `^M` before the `$` at the end of the line. You are looking for an option of `tr` that **deletes** characters."
+          - de: |
+              `tr -d` löscht Zeichen. Setz `\r` in einfache Anführungszeichen: `'\r'`. Ohne sie entfernt die Shell den Backslash, und `tr` löscht jedes `r`. Den Backslash `\` tippst du mit [[AltGr+ß]].
+            en: |
+              `tr -d` deletes characters. Put `\r` in single quotes: `'\r'`. Without them, the shell removes the backslash and `tr` deletes every `r`. On a German keyboard, you type the backslash `\` with [[AltGr+ß]].
+          - de: |
+              Die Form: `tr -d '\r' < windows.txt > <neue Datei>`. Prüfe das Ergebnis danach mit `file`.
+            en: |
+              The form: `tr -d '\r' < windows.txt > <new file>`. Check the result with `file` afterwards.
+        solution:
+          commands: |
+            tr -d '\r' < windows.txt > unix.txt
+            file unix.txt
+          note:
+            de: |
+              `-d '\r'` löscht jedes Carriage Return. `file unix.txt` meldet danach nur noch `ASCII text`. `sed 's/\r$//' windows.txt > unix.txt` führt zum selben Ergebnis.
+            en: |
+              `-d '\r'` deletes every carriage return. Afterwards, `file unix.txt` only reports `ASCII text`. `sed 's/\r$//' windows.txt > unix.txt` leads to the same result.
+        debrief:
+          de: |
+            Solche Dateien entstehen, wenn Texte unter Windows geschrieben werden. Ein Skript mit `\r` läuft unter Linux nicht richtig – das begegnet dir in Modul 20 wieder. Viele Systeme haben dafür das Programm `dos2unix`; hier ist es nicht installiert.
+          en: |
+            Such files appear when texts are written on Windows. A script with `\r` does not run properly on Linux – you will meet that again in module 20. Many systems have the program `dos2unix` for this; it is not installed here.
+        tests:
+          pass:
+            - run: |
+                cd data && tr -d '\r' < windows.txt > unix.txt
+            - run: |
+                sed 's/\r$//' ~/data/windows.txt > ~/data/unix.txt
+            - run: |
+                cd ~/data && cat windows.txt | tr -d '\015' > unix.txt
+          fail:
+            - run: cd data && tr -d '\r' windows.txt > unix.txt
+              feedback: 0
+            - run: |
+                cd data && tr -d \r < windows.txt > unix.txt
+              feedback: 1
+            - run: cd data && cp windows.txt unix.txt
+              feedback: 2
+            - run: |
+                cd data && tr '\r' ' ' < windows.txt > unix.txt
+              feedback: none
+
+      - id: squeeze
+        goal:
+          de: |
+            `~/data/servers.txt` ist eine Tabelle, deren Spalten mit unterschiedlich vielen Leerzeichen ausgerichtet sind. Mach daraus die CSV-Datei `~/data/servers.csv`: Zwischen zwei Werten steht genau ein Komma.
+          en: |
+            `~/data/servers.txt` is a table whose columns are lined up with different numbers of spaces. Turn it into the CSV file `~/data/servers.csv`: between two values there is exactly one comma.
+        setup: |
+          remove "$DATA/servers.txt" "$DATA/servers.csv"
+          { printf '%-9s %-5s %-7s %s\n' name cpus memory state
+            printf '%s\n' web01 web02 db01 mail backup proxy files monitor | shuf -n 5 | while read -r h; do
+              printf '%-9s %-5s %-7s %s\n' "$h" "$(rand_pick 2 4 8 16)" "$(rand_pick 4G 8G 16G 32G 64G)" "$(rand_pick running running running stopped)"
+            done; } | m08_put m08-servers "$DATA/servers.txt"
+        objectives:
+          - text: { de: "`~/data/servers.csv` enthält die Tabelle mit genau einem Komma zwischen zwei Werten", en: "`~/data/servers.csv` contains the table with exactly one comma between two values" }
+            check: file_is "$DATA/servers.csv" "$(state_get m08-servers | tr -s ' ' ',')"
+        feedback:
+          - when: grep -q ',,' "$DATA/servers.csv" 2>/dev/null
+            de: "In `servers.csv` stehen mehrere Kommas hintereinander."
+            en: "`servers.csv` contains several commas in a row."
+          - when: |
+              f="$DATA/servers.csv"
+              [ -s "$f" ] && ! grep -q ',' "$f"
+            de: "In `servers.csv` steht kein einziges Komma."
+            en: "`servers.csv` does not contain a single comma."
+        hints:
+          - de: "Zwei Dinge auf einmal: Leerzeichen durch Kommas ersetzen und mehrere hintereinander zu einem zusammenfassen. `tr` kann beides in einem Aufruf."
+            en: "Two things at once: replace spaces by commas and squeeze several in a row into one. `tr` can do both in one call."
+          - de: "Mit `-s` und zwei Listen ersetzt `tr` erst und fasst danach gleiche Zeichen zusammen. Ein Leerzeichen als Liste schreibst du `' '`."
+            en: "With `-s` and two lists, `tr` first replaces and then squeezes equal characters. You write a space as a list like this: `' '`."
+          - de: "Die Form: `tr -s ' ' ',' < servers.txt > <neue Datei>`."
+            en: "The form: `tr -s ' ' ',' < servers.txt > <new file>`."
+        solution:
+          commands: tr -s ' ' ',' < servers.txt > servers.csv
+          note:
+            de: "`tr` ersetzt jedes Leerzeichen durch ein Komma, `-s` macht aus mehreren Kommas hintereinander eines. In zwei Schritten geht es auch: `tr -s ' ' < servers.txt | tr ' ' ','`."
+            en: "`tr` replaces every space by a comma, `-s` turns several commas in a row into one. Two steps work as well: `tr -s ' ' < servers.txt | tr ' ' ','`."
+        debrief:
+          de: "Jetzt kann `cut -d,` die Spalten zuverlässig herausschneiden. Auf der ausgerichteten Tabelle ginge das mit `cut -d' '` nicht: Dort zählt jedes einzelne Leerzeichen als Trenner. In Lektion 6 lernst du mit `awk` einen bequemeren Weg."
+          en: "Now `cut -d,` can cut out the columns reliably. On the lined-up table, `cut -d' '` would not work: there, every single space counts as a delimiter. In lesson 6 you will learn a more convenient way with `awk`."
+        tests:
+          pass:
+            - run: cd data && tr -s ' ' ',' < servers.txt > servers.csv
+            - run: tr -s ' ' < ~/data/servers.txt | tr ' ' ',' > ~/data/servers.csv
+            - run: cd ~/data && sed 's/  */,/g' servers.txt > servers.csv
+          fail:
+            - run: cd data && tr ' ' ',' < servers.txt > servers.csv
+              feedback: 0
+            - run: cd data && tr -s ' ' < servers.txt > servers.csv
+              feedback: 1
+            - run: cd data && tr -s ' ' ',' < servers.txt | tail -n +2 > servers.csv
+              feedback: none
+
+  # ---------------------------------------------------------------- 8.5 --
+  - id: compare
+    title:
+      de: Dateien vergleichen und prüfen
+      en: Comparing and checking files
+    explain:
+      de: |
+        `diff` vergleicht zwei Textdateien Zeile für Zeile und zeigt nur die Unterschiede. Mit `-u` (*unified*) siehst du auch die Zeilen davor und danach: `-` vor einer Zeile heißt „nur in der ersten Datei“, `+` heißt „nur in der zweiten“. Sind beide Dateien gleich, gibt `diff` nichts aus.
+
+        ```
+        {user}@rootcamp:~/data$ diff -u old.conf new.conf
+        --- old.conf    2026-12-15 10:00:00.000000000 +0100
+        +++ new.conf    2026-12-15 10:05:00.000000000 +0100
+        @@ -1,3 +1,3 @@
+         name=shop
+        -port=8080
+        +port=8081
+         debug=off
+        ```
+
+        Die Kopfzeilen nennen die beiden Dateien, `@@` die Zeilennummern.
+
+        Für große oder binäre Dateien gibt es **Prüfsummen** (englisch *checksums*): `sha256sum` berechnet aus dem Inhalt einer Datei eine lange Zeichenfolge. Ändert sich auch nur ein Byte, ist sie völlig anders.
+
+        ```
+        {user}@rootcamp:~/data$ sha256sum notes.txt
+        5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03  notes.txt
+        ```
+
+        Downloads kommen oft mit einer Liste solcher Prüfsummen; `sha256sum -c LISTE` (*check*) prüft alle Dateien darin und meldet `OK` oder `FAILED`.
+      en: |
+        `diff` compares two text files line by line and shows only the differences. With `-u` (*unified*) you also see the lines before and after: `-` in front of a line means "only in the first file", `+` means "only in the second one". If both files are the same, `diff` prints nothing.
+
+        ```
+        {user}@rootcamp:~/data$ diff -u old.conf new.conf
+        --- old.conf    2026-12-15 10:00:00.000000000 +0100
+        +++ new.conf    2026-12-15 10:05:00.000000000 +0100
+        @@ -1,3 +1,3 @@
+         name=shop
+        -port=8080
+        +port=8081
+         debug=off
+        ```
+
+        The header lines name the two files, `@@` the line numbers.
+
+        For big or binary files there are **checksums**: `sha256sum` calculates a long string of characters from the content of a file. If even a single byte changes, the string is completely different.
+
+        ```
+        {user}@rootcamp:~/data$ sha256sum notes.txt
+        5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03  notes.txt
+        ```
+
+        Downloads often come with a list of such checksums; `sha256sum -c LIST` (*check*) checks all files in it and reports `OK` or `FAILED`.
+    more:
+      de: |
+        Ohne `-u` zeigt `diff` ein älteres, knapperes Format: `2c2` heißt „Zeile 2 geändert“, `<` steht vor Zeilen der ersten Datei, `>` vor Zeilen der zweiten. Der Exit-Status von `diff` ist `0`, wenn die Dateien gleich sind, `1`, wenn sie sich unterscheiden, und `2` bei einem Fehler – praktisch in Skripten.
+
+        **Weitere Werkzeuge:** `cmp` vergleicht Dateien Byte für Byte, auch binäre. `comm` vergleicht zwei sortierte Listen. `md5sum` und `sha1sum` arbeiten wie `sha256sum`, gelten aber nicht mehr als sicher.
+
+        Eine Prüfsumme schützt vor beschädigten Downloads. Vor absichtlich veränderten Dateien schützt sie nur, wenn die Liste selbst aus einer vertrauenswürdigen Quelle stammt. Debian signiert seine Listen deshalb zusätzlich.
+      en: |
+        Without `-u`, `diff` shows an older, shorter format: `2c2` means "line 2 changed", `<` is in front of lines from the first file, `>` in front of lines from the second one. The exit status of `diff` is `0` if the files are the same, `1` if they differ and `2` on an error – handy in scripts.
+
+        **More tools:** `cmp` compares files byte by byte, binary files too. `comm` compares two sorted lists. `md5sum` and `sha1sum` work like `sha256sum` but are no longer considered secure.
+
+        A checksum protects against damaged downloads. It only protects against files that were changed on purpose if the list itself comes from a trustworthy source. That is why Debian also signs its lists.
+    glossary:
+      - term: checksum
+        de: Prüfsumme – eine Zeichenfolge, die aus dem Inhalt einer Datei berechnet wird (z. B. mit `sha256sum`). Ändert sich die Datei, ändert sich die Prüfsumme.
+        en: A string calculated from the content of a file (e.g. with `sha256sum`). If the file changes, the checksum changes.
+      - term: patch
+        de: Datei mit den Unterschieden zwischen zwei Fassungen, meist im Format von `diff -u`. Das Programm `patch` wendet sie auf eine Datei an.
+        en: A file with the differences between two versions, usually in the format of `diff -u`. The program `patch` applies it to a file.
+    reference:
+      - { cmd: "diff OLD NEW", de: "zeigt die Unterschiede zwischen zwei Dateien", en: "shows the differences between two files" }
+      - { cmd: "diff -u OLD NEW", de: "zeigt sie im Format mit - und + (unified)", en: "shows them in the format with - and + (unified)" }
+      - { cmd: "sha256sum FILE...", de: "berechnet die Prüfsummen von Dateien", en: "calculates the checksums of files" }
+      - { cmd: "sha256sum -c LIST", de: "prüft alle Dateien einer Prüfsummen-Liste (check)", en: "checks all files of a checksum list" }
+    tasks:
+      - id: changed-setting
+        goal:
+          de: |
+            `~/data/app-old.conf` und `~/data/app-new.conf` unterscheiden sich in genau einer Einstellung. Vergleiche sie mit `diff -u` wie im Beispiel. Wie heißt die geänderte Einstellung (der Name vor dem `=`)?
+          en: |
+            `~/data/app-old.conf` and `~/data/app-new.conf` differ in exactly one setting. Compare them with `diff -u` as in the example. What is the name of the changed setting (the name before the `=`)?
+        setup: |
+          remove "$DATA/app-old.conf" "$DATA/app-new.conf"
+          keys="port workers timeout cache_size max_connections backup_hour session_minutes retries"
+          changed=$(rand_pick $keys)
+          {
+            echo "# settings for the shop application"
+            echo "name=shop"
+            echo "port=$(rand_num 8000 8999)"
+            echo "workers=$(rand_num 2 16)"
+            echo "timeout=$(rand_pick 10 30 60 90)"
+            echo "log_level=$(rand_pick info warning error)"
+            echo "cache_size=$(rand_pick 64 128 256 512)"
+            echo "max_connections=$(rand_num 50 500)"
+            echo "language=en"
+            echo "backup_hour=$(rand_num 0 5)"
+            echo "session_minutes=$(rand_pick 15 20 30 45)"
+            echo "retries=$(rand_num 2 5)"
+            echo "mail_from=shop@example.com"
+          } | put_file "$DATA/app-old.conf"
+          old=$(grep "^$changed=" "$DATA/app-old.conf" | cut -d= -f2)
+          sed "s/^$changed=.*/$changed=$((old + $(rand_num 1 9)))/" "$DATA/app-old.conf" | put_file "$DATA/app-new.conf"
+          touch -d '-3 days' "$DATA/app-old.conf"
+          state_set m08-setting "$changed"
+          state_set m08-other-setting "$(printf '%s\n' $keys | grep -vxF "$changed" | shuf -n 1)"
+        objectives:
+          - text: { de: "Name der geänderten Einstellung", en: "Name of the changed setting" }
+            answer: true
+            check: answer_is_i "$(state_get m08-setting)"
+        feedback:
+          - when: answer_matches '='
+            de: "Gesucht ist nur der Name vor dem `=`, ohne Wert."
+            en: "Only the name before the `=` is wanted, without the value."
+        hints:
+          - de: "Erst die alte, dann die neue Datei: `diff -u app-old.conf app-new.conf`."
+            en: "First the old file, then the new one: `diff -u app-old.conf app-new.conf`."
+          - de: "Die Zeilen, die mit einem einzelnen `-` oder `+` beginnen, sind die Unterschiede. Der Name steht vor dem `=`."
+            en: "The lines that start with a single `-` or `+` are the differences. The name is in front of the `=`."
+        solution:
+          commands: |
+            cd ~/data
+            diff -u app-old.conf app-new.conf
+          note:
+            de: "Die Zeile mit `-` stammt aus `app-old.conf`, die mit `+` aus `app-new.conf`. Auch `diff` ohne `-u` zeigt sie, dann mit `<` und `>`."
+            en: "The line with `-` comes from `app-old.conf`, the one with `+` from `app-new.conf`. `diff` without `-u` shows them, too, then with `<` and `>`."
+        debrief:
+          de: "In langen Konfigurationsdateien sucht niemand Unterschiede mit den Augen. `diff -u` ist außerdem das übliche Format, in dem Programmierer Änderungen austauschen."
+          en: "Nobody looks for differences in long configuration files with their eyes. `diff -u` is also the usual format in which programmers exchange changes."
+        tests:
+          pass:
+            - { run: "cd data && diff -u app-old.conf app-new.conf", answer_cmd: "state_get m08-setting" }
+            - { answer_cmd: "diff {home}/data/app-old.conf {home}/data/app-new.conf | grep '^>' | cut -c3- | cut -d= -f1" }
+          fail:
+            - { answer_cmd: "diff {home}/data/app-old.conf {home}/data/app-new.conf | grep '^>' | cut -c3-", feedback: 0 }
+            - { answer_cmd: "state_get m08-other-setting", feedback: none }
+
+      - id: save-patch
+        goal:
+          de: |
+            Im Team hat sich etwas geändert: `~/data/team-old.txt` ist die alte Liste, `~/data/team-new.txt` die neue. Speichere die Unterschiede im Format von `diff -u` in der Datei `~/data/team.diff`, damit du sie verschicken kannst.
+          en: |
+            Something changed in the team: `~/data/team-old.txt` is the old list, `~/data/team-new.txt` the new one. Save the differences in the format of `diff -u` in the file `~/data/team.diff`, so that you can send them.
+        setup: |
+          remove "$DATA/team-old.txt" "$DATA/team-new.txt" "$DATA/team.diff"
+          # one person left the team, one person joined
+          pool=$(printf '%s\n' Anna Ben Carla David Emma Felix Greta Hugo Ida Jonas Karla Leon Mila Nora | shuf)
+          old=$(printf '%s\n' "$pool" | head -n 7 | sort)
+          added=$(printf '%s\n' "$pool" | sed -n 8p)
+          removed=$(printf '%s\n' "$old" | shuf -n 1)
+          printf '%s\n' "$old" | put_file "$DATA/team-old.txt"
+          { printf '%s\n' "$old" | grep -vxF "$removed"; echo "$added"; } | sort | put_file "$DATA/team-new.txt"
+          state_set m08-team-added "$added"
+          state_set m08-team-removed "$removed"
+        objectives:
+          - text: { de: "`~/data/team.diff` enthält die Unterschiede im Format von `diff -u`, alte Liste zuerst", en: "`~/data/team.diff` contains the differences in the format of `diff -u`, old list first" }
+            check: |
+              f="$DATA/team.diff"
+              file_matches "$f" '^--- ' && file_matches "$f" '^\+\+\+ ' && file_matches "$f" '^@@ ' \
+                && file_has_line "$f" "-$(state_get m08-team-removed)" && file_has_line "$f" "+$(state_get m08-team-added)"
+        feedback:
+          - when: grep -qE '^[<>] ' "$DATA/team.diff" 2>/dev/null
+            de: "`team.diff` hat das knappe Format ohne `-u`, mit `<` und `>`."
+            en: "`team.diff` has the short format without `-u`, with `<` and `>`."
+          - when: file_has_line "$DATA/team.diff" "+$(state_get m08-team-removed)"
+            de: "In `team.diff` sind `+` und `-` vertauscht: Die alte Datei gehört an die erste Stelle."
+            en: "In `team.diff`, `+` and `-` are swapped: the old file belongs in the first place."
+          - when: |
+              f="$DATA/team.diff"
+              [ -f "$f" ] && [ ! -s "$f" ]
+            de: "`team.diff` ist leer."
+            en: "`team.diff` is empty."
+        hints:
+          - de: "Probiere es zuerst ohne Umleitung: `diff -u`, die alte Liste zuerst, dann die neue."
+            en: "Try it without redirection first: `diff -u`, the old list first, then the new one."
+          - de: "Was `diff` auf den Bildschirm schreibt, landet mit `>` in einer Datei."
+            en: "What `diff` writes to the screen ends up in a file with `>`."
+          - de: "Die Form: `diff -u <alt> <neu> > team.diff`."
+            en: "The form: `diff -u <old> <new> > team.diff`."
+        solution:
+          commands: |
+            diff -u team-old.txt team-new.txt > team.diff
+            cat team.diff
+          note:
+            de: "Die Reihenfolge zählt: erst alt, dann neu. Dann bedeutet `-` „entfernt“ und `+` „hinzugekommen“. `diff --unified` ist dieselbe Option in lang."
+            en: "The order matters: first old, then new. Then `-` means \"removed\" and `+` means \"added\". `diff --unified` is the same option in long form."
+        debrief:
+          de: "So eine Datei heißt **Patch** (englisch für *Flicken*). Mit dem Programm `patch` (hier nicht installiert) überträgt jemand die Änderungen auf seine eigene Kopie. Übrigens endet `diff` hier mit dem Exit-Status `1` – das heißt bei `diff` nur „Unterschiede gefunden“, nicht „Fehler“."
+          en: "Such a file is called a **patch**. With the program `patch` (not installed here), someone else applies the changes to their own copy. By the way, `diff` ends with exit status `1` here – for `diff` that only means \"differences found\", not \"error\"."
+        tests:
+          pass:
+            - run: cd data && diff -u team-old.txt team-new.txt > team.diff
+            - run: diff -U 3 ~/data/team-old.txt ~/data/team-new.txt > ~/data/team.diff
+            - run: diff --unified data/team-old.txt data/team-new.txt > data/team.diff
+          fail:
+            - run: cd data && diff team-old.txt team-new.txt > team.diff
+              feedback: 0
+            - run: cd data && diff -u team-new.txt team-old.txt > team.diff
+              feedback: 1
+            - run: cd data && diff -u team-old.txt team-new.txt 2> team.diff
+              feedback: 2
+            - run: cd data && diff -u team-old.txt team-old.txt > team.diff
+              feedback: 2
+
+      - id: make-checksums
+        goal:
+          de: |
+            In `~/data/reports` liegen Berichte als CSV-Dateien. Wechsle dorthin und lege mit `sha256sum` eine Prüfsummen-Liste `SHA256SUMS` an, die jede `.csv`-Datei enthält – und nur diese.
+          en: |
+            `~/data/reports` contains reports as CSV files. Change there and use `sha256sum` to create a checksum list `SHA256SUMS` that contains every `.csv` file – and only those.
+        setup: |
+          # an empty reports directory, emptied in place (the learner's shell
+          # may stand in it; a file or link of this name is moved aside)
+          empty_dir "$DATA/reports"
+          for m in $(printf '%s\n' 08 09 10 11 | shuf -n "$(rand_num 3 4)" | sort); do
+            { echo "date,product,qty"
+              for d in $(shuf -i 1-28 -n 5 | sort -n); do printf '2026-%s-%02d,%s,%s\n' "$m" "$d" "$(rand_pick keyboard mouse monitor cable laptop)" "$(rand_num 1 20)"; done
+            } | put_file "$DATA/reports/sales-2026-$m.csv"
+          done
+          printf '%s\n' "Monthly sales reports." "Ask Laura before you delete anything." | put_file "$DATA/reports/notes.txt"
+        objectives:
+          - text: { de: "`~/data/reports/SHA256SUMS` enthält jede CSV-Datei mit der richtigen Prüfsumme – und nur diese", en: "`~/data/reports/SHA256SUMS` contains every CSV file with the right checksum – and only those" }
+            check: |
+              cd "$DATA/reports" 2>/dev/null || exit 1
+              [ -f SHA256SUMS ] && sha256sum -c --status SHA256SUMS 2>/dev/null \
+                && [ "$(awk '{print $2}' SHA256SUMS | sed 's|^\*||; s|.*/||' | sort)" = "$(ls -1 -- *.csv | sort)" ]
+        feedback:
+          - when: |
+              f="$DATA/reports/SHA256SUMS"
+              [ -f "$f" ] && awk '{print $2}' "$f" | grep -qv '\.csv$'
+            de: "In `SHA256SUMS` stehen auch Dateien, die nicht auf `.csv` enden – vielleicht sogar die Liste selbst."
+            en: "`SHA256SUMS` also lists files that do not end in `.csv` – maybe even the list itself."
+          - when: |
+              d="$DATA/reports"
+              [ -f "$d/SHA256SUMS" ] || exit 1
+              for c in "$d"/*.csv; do grep -qF -- "$(basename "$c")" "$d/SHA256SUMS" || exit 0; done
+              exit 1
+            de: "In `SHA256SUMS` fehlt mindestens eine der CSV-Dateien."
+            en: "At least one of the CSV files is missing in `SHA256SUMS`."
+          - when: |
+              f="$DATA/reports/SHA256SUMS"
+              [ -f "$f" ] && awk '{print $2}' "$f" | grep -q '^[^/].*/'
+            de: "In `SHA256SUMS` stehen Pfade wie `data/reports/…`. `sha256sum -c` sucht die Dateien dann von dem Verzeichnis aus, in dem du es aufrufst – im Verzeichnis `reports` findet es sie nicht."
+            en: "`SHA256SUMS` contains paths like `data/reports/…`. `sha256sum -c` then looks for the files starting from the directory you call it in – inside `reports` it does not find them."
+          - when: m08_elsewhere SHA256SUMS "$DATA/reports"
+            de: "Du hast `SHA256SUMS` in einem anderen Verzeichnis angelegt, nicht in `~/data/reports`."
+            en: "You created `SHA256SUMS` in another directory, not in `~/data/reports`."
+        hints:
+          - de: "Wechsle mit `cd ~/data/reports` in das Verzeichnis (`~` ist [[AltGr++]]) und schau mit `ls`, was dort liegt."
+            en: "Change into the directory with `cd ~/data/reports` (on a German keyboard, `~` is [[AltGr++]]) and look with `ls` at what is there."
+          - de: "`sha256sum` nimmt mehrere Dateien auf einmal. Mit dem Platzhalter `*.csv` aus Modul 5 erfasst du genau die CSV-Dateien; die Ausgabe leitest du mit `>` in die Liste um."
+            en: "`sha256sum` takes several files at once. With the wildcard `*.csv` from module 5 you catch exactly the CSV files; you redirect the output into the list with `>`."
+          - de: "Die Form: `sha256sum <Platzhalter> > SHA256SUMS`."
+            en: "The form: `sha256sum <wildcard> > SHA256SUMS`."
+        solution:
+          commands: |
+            cd ~/data/reports
+            sha256sum *.csv > SHA256SUMS
+            cat SHA256SUMS
+          note:
+            de: "Jede Zeile enthält Prüfsumme, zwei Leerzeichen und Dateinamen. `sha256sum *` würde auch `notes.txt` erfassen – und bei einem zweiten Versuch sogar die Liste selbst, denn dann gibt es sie schon. Andere Wege zur selben Liste zählen genauso."
+            en: "Every line contains the checksum, two spaces and the file name. `sha256sum *` would also catch `notes.txt` – and on a second try even the list itself, because by then it exists. Other ways to the same list count just as well."
+        debrief:
+          de: "Mit so einer Liste prüfst du später jederzeit, ob die Dateien noch unverändert sind – etwa nach dem Kopieren auf einen USB-Stick. Wie das geht, zeigt die nächste Aufgabe."
+          en: "With such a list you can check at any time later whether the files are still unchanged – for example after copying them to a USB stick. The next task shows how."
+        tests:
+          pass:
+            - run: cd data/reports && sha256sum *.csv > SHA256SUMS
+            - run: cd data/reports && for f in *.csv; do sha256sum "$f"; done > SHA256SUMS
+            - run: sha256sum ~/data/reports/*.csv > ~/data/reports/SHA256SUMS
+            - run: cd ~/data/reports/ && sha256sum sales-*.csv | tee SHA256SUMS
+              # reports is a link to /etc: the setup must move the link aside
+              # and must not empty /etc
+              before: mkdir -p {home}/data && rm -rf {home}/data/reports && ln -s /etc {home}/data/reports
+          fail:
+            - run: cd data/reports && sha256sum * > SHA256SUMS
+              feedback: 0
+            - run: cd data/reports && sha256sum "$(ls *.csv | head -n 1)" > SHA256SUMS
+              feedback: 1
+            - run: sha256sum data/reports/*.csv > data/reports/SHA256SUMS
+              feedback: 2
+            - run: cd data && sha256sum reports/*.csv > SHA256SUMS
+              feedback: 3
+
+      - id: damaged-download
+        goal:
+          de: |
+            In `~/data/downloads` liegen fünf heruntergeladene Dateien und die Prüfsummen-Liste des Anbieters, `SHA256SUMS`. Eine der Dateien wurde beim Herunterladen beschädigt. Welche?
+          en: |
+            `~/data/downloads` contains five downloaded files and the provider's checksum list, `SHA256SUMS`. One of the files was damaged during the download. Which one?
+        setup: |
+          # an empty downloads directory, emptied in place (a file of this
+          # name, e.g. from "sort downloads.txt > downloads", is moved aside)
+          d="$DATA/downloads"
+          empty_dir "$d"
+          for f in manual.pdf logo.png photos.zip music.mp3 backup.tar.gz; do head -c "$(rand_num 2000 9000)" /dev/urandom | put_file "$d/$f"; done
+          (cd "$d" && sha256sum backup.tar.gz logo.png manual.pdf music.mp3 photos.zip) | put_file "$d/SHA256SUMS"
+          # damage one file: one byte more than the provider's version
+          bad=$(rand_pick manual.pdf logo.png photos.zip music.mp3 backup.tar.gz)
+          printf 'x' >> "$d/$bad"
+          state_set m08-damaged "$bad"
+          state_set m08-intact "$(printf '%s\n' manual.pdf logo.png photos.zip music.mp3 backup.tar.gz | grep -vxF "$bad" | shuf -n 1)"
+        objectives:
+          - text: { de: "Name der beschädigten Datei", en: "Name of the damaged file" }
+            answer: true
+            check: |
+              b=$(state_get m08-damaged)
+              answer_is "$b" "${b%%.*}" "./$b" "downloads/$b" "$b: FAILED" || answer_leads_to "$DATA/downloads/$b"
+        feedback:
+          - when: answer_is SHA256SUMS
+            de: "`SHA256SUMS` ist die Liste selbst. Gesucht ist die beschädigte Datei."
+            en: "`SHA256SUMS` is the list itself. The damaged file is wanted."
+        hints:
+          - de: "Wechsle in das Verzeichnis. Die Liste enthält für jede Datei die Prüfsumme, die sie haben **sollte**."
+            en: "Change into the directory. The list contains the checksum that each file **should** have."
+          - de: "`sha256sum -c SHA256SUMS` berechnet die Prüfsummen neu und vergleicht sie mit der Liste."
+            en: "`sha256sum -c SHA256SUMS` calculates the checksums again and compares them with the list."
+        solution:
+          commands: |
+            cd ~/data/downloads
+            sha256sum -c SHA256SUMS
+          note:
+            de: "Die beschädigte Datei ist mit `FAILED` markiert. Darunter warnt `sha256sum: WARNING: 1 computed checksum did NOT match`. Wer die Prüfsummen einzeln berechnet und mit der Liste vergleicht, findet sie auch."
+            en: "The damaged file is marked with `FAILED`. Below, `sha256sum: WARNING: 1 computed checksum did NOT match` warns you. Calculating the checksums one by one and comparing them with the list finds it, too."
+        debrief:
+          de: "Lade eine beschädigte Datei neu herunter, bevor du sie benutzt – besonders Installationsdateien. Der Exit-Status von `sha256sum -c` ist `1`, sobald eine Datei nicht passt; Skripte können darauf reagieren."
+          en: "Download a damaged file again before you use it – especially installation files. The exit status of `sha256sum -c` is `1` as soon as one file does not match; scripts can react to that."
+        tests:
+          pass:
+            - { run: "cd data/downloads && sha256sum -c SHA256SUMS", answer_cmd: "state_get m08-damaged" }
+            - { answer_cmd: "cd {home}/data/downloads && sha256sum -c SHA256SUMS 2>/dev/null | grep FAILED | cut -d: -f1" }
+            - { run: "cd data", answer_cmd: "echo downloads/$(state_get m08-damaged)" }
+            - answer_cmd: echo "~/data/downloads/$(state_get m08-damaged)"
+              # a file named downloads (from "sort downloads.txt > downloads")
+              before: mkdir -p {home}/data && rm -rf {home}/data/downloads && echo 42 > {home}/data/downloads
+          fail:
+            - { answer: SHA256SUMS, feedback: 0 }
+            - { answer_cmd: "state_get m08-intact", feedback: none }
+
+  # ---------------------------------------------------------------- 8.6 --
+  - id: sed-awk
+    title:
+      de: Text ersetzen und Spalten wählen mit sed und awk
+      en: Replacing text and picking columns with sed and awk
+    explain:
+      de: |
+        `sed` (*stream editor*) ersetzt Text: `s/ALT/NEU/` ersetzt in jeder Zeile den ersten Treffer, mit `g` (*global*) dahinter alle.
+
+        ```
+        {user}@rootcamp:~/data$ echo "red car, red door" | sed 's/red/blue/'
+        blue car, red door
+        {user}@rootcamp:~/data$ echo "red car, red door" | sed 's/red/blue/g'
+        blue car, blue door
+        {user}@rootcamp:~/data$ echo "web01    up   12 days" | awk '{print $3}'
+        12
+        ```
+
+        `awk` zerlegt jede Zeile an Leerzeichen in Felder `$1`, `$2`, … – egal, wie viele Leerzeichen dazwischen stehen. Mit `-F,` trennt es stattdessen an Kommas: `awk -F, '{print $2}'`.
+
+        Setz den Befehl für `sed` oder `awk` – also `s/red/blue/` oder `{print $3}` – immer in einfache Anführungszeichen `'…'`. Sonst verändert die Shell Zeichen wie `$` und Leerzeichen, bevor das Programm sie sieht (mehr dazu in Modul 9). Die geschweiften Klammern tippst du mit [[AltGr+7]] und [[AltGr+0]].
+      en: |
+        `sed` (*stream editor*) replaces text: `s/OLD/NEW/` replaces the first match in each line, with `g` (*global*) at the end all of them.
+
+        ```
+        {user}@rootcamp:~/data$ echo "red car, red door" | sed 's/red/blue/'
+        blue car, red door
+        {user}@rootcamp:~/data$ echo "red car, red door" | sed 's/red/blue/g'
+        blue car, blue door
+        {user}@rootcamp:~/data$ echo "web01    up   12 days" | awk '{print $3}'
+        12
+        ```
+
+        `awk` splits each line at spaces into fields `$1`, `$2`, … – no matter how many spaces there are in between. With `-F,` it splits at commas instead: `awk -F, '{print $2}'`.
+
+        Always put the instruction for `sed` or `awk` – such as `s/red/blue/` or `{print $3}` – in single quotes `'…'`. Otherwise the shell changes characters like `$` and spaces before the program sees them (more on this in module 9). On a German keyboard you type the braces with [[AltGr+7]] and [[AltGr+0]].
+    more:
+      de: |
+        `sed` und `awk` sind kleine Programmiersprachen; hier lernst du nur je einen Befehl. Zwei häufige Erweiterungen: `sed -i` ändert die Datei selbst, statt das Ergebnis auszugeben, und `awk '{s += $3} END {print s}'` addiert alle Werte der dritten Spalte. Mit `$NF` meint `awk` das letzte Feld einer Zeile.
+
+        Kommt im Suchtext oder im Ersatz ein `/` vor, hält `sed` es für das Ende des Befehls. Dann nimmst du ein anderes Trennzeichen: `sed 's|/home|/srv|'`.
+
+        Debian nutzt als `awk` das schlanke `mawk`, andere Systeme oft GNU `gawk`. Für einfache Befehle wie hier macht das keinen Unterschied.
+      en: |
+        `sed` and `awk` are small programming languages; here you learn just one command of each. Two common extensions: `sed -i` changes the file itself instead of printing the result, and `awk '{s += $3} END {print s}'` adds up all values of the third column. With `$NF`, `awk` means the last field of a line.
+
+        If the search text or the replacement contains a `/`, `sed` takes it for the end of the command. Then use a different separator: `sed 's|/home|/srv|'`.
+
+        Debian uses the lean `mawk` as `awk`, other systems often GNU `gawk`. For simple commands like these it makes no difference.
+    glossary:
+      - term: sed
+        de: "*Stream editor* – bearbeitet Text, der durchfließt, z. B. `sed 's/alt/neu/g'` (ersetzen). Die Eingabedatei bleibt unverändert, außer mit `-i`."
+        en: "*Stream editor* – edits text that flows through it, e.g. `sed 's/old/new/g'` (replace). The input file stays unchanged, except with `-i`."
+      - term: awk
+        de: Werkzeug, das Zeilen in Felder zerlegt (`$1`, `$2`, …). Standard-Trenner sind beliebig viele Leerzeichen, mit `-F` ein anderes Zeichen.
+        en: A tool that splits lines into fields (`$1`, `$2`, …). The default separator is any number of spaces, with `-F` another character.
+    reference:
+      - { cmd: "sed 's/OLD/NEW/' FILE", de: "ersetzt den ersten Treffer in jeder Zeile", en: "replaces the first match in each line" }
+      - { cmd: "sed 's/OLD/NEW/g' FILE", de: "ersetzt alle Treffer (global)", en: "replaces all matches (global)" }
+      - { cmd: "awk '{print $2}' FILE", de: "gibt das zweite Feld aus (Trenner: Leerzeichen, beliebig viele)", en: "prints the second field (separator: any number of spaces)" }
+      - { cmd: "awk -F, '{print $3, $1}' FILE", de: "trennt an Kommas, gibt Feld 3 und Feld 1 aus", en: "splits at commas, prints field 3 and field 1" }
+    setup: |
+      ensure_dir "$DATA"
+      remove "$DATA/sizes.txt"
+      # listing.txt: saved output of "ls -l", sorted by name like ls. The
+      # biggest file is unique; exactly one size starts with 9 (it sorts last
+      # as text); neither of the two is in the last line.
+      names=$(printf '%s\n' budget.csv notes.txt invoice.pdf contract.pdf report.pdf todo.txt minutes.txt slides.odp letter.odt plan.odt | shuf -n 8 | sort)
+      n=8
+      big=$(rand_num 1 $((n - 1)))
+      nine=$(rand_num 1 $((n - 1))); while [ "$nine" = "$big" ]; do nine=$(rand_num 1 $((n - 1))); done
+      sizes=$(for i in $(seq 1 $n); do
+        if [ "$i" = "$big" ]; then rand_num 100000 899999
+        elif [ "$i" = "$nine" ]; then rand_pick "$(rand_num 900 999)" "$(rand_num 9000 9999)"
+        else s=9; while [ "${s:0:1}" = 9 ]; do s=$(rand_pick "$(rand_num 100 999)" "$(rand_num 1000 89999)"); done; echo "$s"; fi
+      done)
+      w=$(printf '%s\n' "$sizes" | awk '{ if (length($0) > m) m = length($0) } END { print m }')
+      paste -d' ' <(printf '%s\n' "$sizes") <(printf '%s\n' "$names") | while read -r s name; do
+        printf -- '-rw-r--r-- 1 %s %s %*s %s %2d %02d:%02d %s\n' "$LL_USER" "$LL_USER" "$w" "$s" "$(rand_pick Nov Dec)" "$(rand_num 1 14)" "$(rand_num 7 22)" "$(rand_num 0 59)" "$name"
+      done | m08_put m08-listing "$DATA/listing.txt"
+      f="$DATA/listing.txt"
+      state_set m08-biggest "$(sed -n "${big}p" "$f" | awk '{print $9}')"
+      state_set m08-text-biggest "$(sed -n "${nine}p" "$f" | awk '{print $9}')"
+      state_set m08-listing-last "$(tail -n 1 "$f" | awk '{print $9}')"
+    tasks:
+      - id: fill-template
+        goal:
+          de: |
+            `~/data/welcome.txt` ist eine Vorlage für neue Kollegen; überall steht `NAME`. Ersetze mit `sed 's/NAME/{user}/'` jedes `NAME` durch deinen Benutzernamen und speichere das Ergebnis in `~/data/welcome-{user}.txt`.
+          en: |
+            `~/data/welcome.txt` is a template for new colleagues; it says `NAME` everywhere. Use `sed 's/NAME/{user}/'` to replace each `NAME` by your user name and save the result in `~/data/welcome-{user}.txt`.
+        setup: |
+          remove "$DATA/welcome.txt" "$DATA/welcome-$LL_USER.txt"
+          # the first day: a weekday in two to six weeks
+          day=$(date -d "+$(rand_num 14 40) days" +%F)
+          while [ "$(date -d "$day" +%u)" -gt 5 ]; do day=$(date -d "$day +1 day" +%F); done
+          {
+            echo "Hello NAME,"
+            echo ""
+            echo "welcome to the $(rand_pick support web data network) team!"
+            echo "Your user name is NAME."
+            echo "Your home directory is /home/NAME."
+            echo "Your first day is $(date -d "$day" +%A), $day."
+            echo "Please change your password after the first login."
+          } | m08_put m08-welcome "$DATA/welcome.txt"
+        objectives:
+          - text: { de: "`~/data/welcome-{user}.txt` enthält die Vorlage mit deinem Benutzernamen statt `NAME`", en: "`~/data/welcome-{user}.txt` contains the template with your user name instead of `NAME`" }
+            check: file_is "$DATA/welcome-$LL_USER.txt" "$(state_get m08-welcome | sed "s/NAME/$LL_USER/g")"
+        feedback:
+          - when: grep -q NAME "$DATA/welcome-$LL_USER.txt" 2>/dev/null
+            de: "In `welcome-{user}.txt` steht noch `NAME`."
+            en: "`welcome-{user}.txt` still contains `NAME`."
+          - when: |
+              f="$DATA/welcome.txt"
+              [ -f "$f" ] && [ ! -s "$f" ]
+            de: "`welcome.txt` ist leer – die Vorlage ist verloren."
+            en: "`welcome.txt` is empty – the template is lost."
+          - when: m08_elsewhere "welcome-$LL_USER.txt" "$DATA"
+            de: "Du hast `welcome-{user}.txt` in einem anderen Verzeichnis angelegt, nicht in `~/data`."
+            en: "You created `welcome-{user}.txt` in another directory, not in `~/data`."
+        hints:
+          - de: "Bist du in `~/data`? `pwd` zeigt es. `sed` gibt das Ergebnis auf dem Bildschirm aus – probiere den Befehl zuerst ohne Umleitung."
+            en: "Are you in `~/data`? `pwd` tells you. `sed` prints the result to the screen – try the command without redirection first."
+          - de: "Mit `>` speicherst du die Ausgabe in der neuen Datei – nicht in `welcome.txt` selbst, sonst ist die Vorlage leer. Ist das passiert, stellt *Aufgabe → Aufgabe neu vorbereiten* sie wieder her."
+            en: "With `>` you save the output in the new file – not in `welcome.txt` itself, otherwise the template is empty. If that happened, *Task → Re-prepare task* brings it back."
+          - de: "Die Form: `sed 's/NAME/{user}/' welcome.txt > <neue Datei>`."
+            en: "The form: `sed 's/NAME/{user}/' welcome.txt > <new file>`."
+        solution:
+          commands: |
+            cd ~/data
+            sed 's/NAME/{user}/' welcome.txt > welcome-{user}.txt
+            cat welcome-{user}.txt
+          note:
+            de: "`s` heißt ersetzen; zwischen den Schrägstrichen stehen Suchtext und Ersatz. In jeder Zeile steht `NAME` höchstens einmal, darum reicht es ohne `g` – mit `g` geht es genauso. Die Vorlage bleibt unverändert."
+            en: "`s` means replace; the search text and the replacement are between the slashes. `NAME` appears at most once per line, so it works without `g` – with `g` it works just as well. The template stays unchanged."
+        debrief:
+          de: "So füllen Skripte Vorlagen aus – Konfigurationsdateien, E-Mails, Webseiten. Achtung: `sed` unterscheidet Groß- und Kleinschreibung; `s/name/…/` hätte nur das kleine `name` in „user name“ ersetzt."
+          en: "This is how scripts fill in templates – configuration files, e-mails, web pages. Careful: `sed` is case-sensitive; `s/name/…/` would only have replaced the lower-case `name` in \"user name\"."
+        tests:
+          pass:
+            - run: cd data && sed 's/NAME/{user}/' welcome.txt > welcome-{user}.txt
+            - run: sed "s/NAME/$(whoami)/g" ~/data/welcome.txt > ~/data/welcome-$(whoami).txt
+            - run: cd ~/data && sed 's/NAME/{user}/' < welcome.txt | tee welcome-{user}.txt
+              # welcome.txt is a link to a system file: the setup must not write into it
+              before: mkdir -p {home}/data && ln -sfn /etc/hostname {home}/data/welcome.txt
+          fail:
+            - run: cd data && sed 's/name/{user}/' welcome.txt > welcome-{user}.txt
+              feedback: 0
+            - run: cd data && sed 's/NAME/{user}/' welcome.txt > welcome.txt
+              feedback: 1
+            - run: sed 's/NAME/{user}/' ~/data/welcome.txt > welcome-{user}.txt
+              feedback: 2
+
+      - id: replace-all
+        goal:
+          de: |
+            `~/data/notes.txt` ist in britischem Englisch geschrieben. Erstelle `~/data/notes-us.txt`, in dem jedes `colour` durch die amerikanische Schreibweise `color` ersetzt ist – auch wenn es zweimal in einer Zeile steht.
+          en: |
+            `~/data/notes.txt` is written in British English. Create `~/data/notes-us.txt`, in which every `colour` is replaced by the American spelling `color` – even where it appears twice in one line.
+        setup: |
+          remove "$DATA/notes.txt" "$DATA/notes-us.txt"
+          # six lines; two of them contain "colour" twice
+          { printf '%s\n' "Pick one colour for the menu and one colour for the footer." "Links use the same colour as buttons, not the colour of the text." "Print the colour chart and the colour codes for the designer." | shuf -n 2
+            printf '%s\n' "The colour of the logo is dark blue." "Every colour needs a name in the style guide." "The default colour is grey." "We changed the main colour twice this year." "Nobody likes the new colour." "Test each colour on a dark and a light screen." | shuf -n 4
+          } | shuf | m08_put m08-notes "$DATA/notes.txt"
+        objectives:
+          - text: { de: "`~/data/notes-us.txt` enthält den Text mit `color` statt `colour`", en: "`~/data/notes-us.txt` contains the text with `color` instead of `colour`" }
+            check: file_lines_are "$DATA/notes-us.txt" "$(state_get m08-notes | sed 's/colour/color/g')"
+        feedback:
+          - when: |
+              f="$DATA/notes-us.txt"
+              grep -q colour "$f" 2>/dev/null && grep -q 'color[^u]' "$f"
+            de: "In `notes-us.txt` steht noch `colour` – in den Zeilen, in denen es zweimal vorkommt."
+            en: "`notes-us.txt` still contains `colour` – in the lines where it appears twice."
+        hints:
+          - de: "Der Befehl ist derselbe wie in der letzten Aufgabe. Sieh dir aber die Zeilen genau an, in denen `colour` zweimal steht."
+            en: "The command is the same as in the last task. But look closely at the lines in which `colour` appears twice."
+          - de: "Ohne Zusatz ersetzt `s/…/…/` nur den ersten Treffer jeder Zeile. Das `g` am Ende ersetzt alle."
+            en: "Without an addition, `s/…/…/` only replaces the first match in each line. The `g` at the end replaces all of them."
+          - de: "Die Form: `sed 's/ALT/NEU/g' notes.txt > <neue Datei>`."
+            en: "The form: `sed 's/OLD/NEW/g' notes.txt > <new file>`."
+        solution:
+          commands: sed 's/colour/color/g' notes.txt > notes-us.txt
+          note:
+            de: "Das `g` (*global*) sorgt dafür, dass auch der zweite Treffer einer Zeile ersetzt wird. Andere Wege zum selben Text zählen genauso."
+            en: "The `g` (*global*) makes sure that the second match in a line is replaced, too. Other ways to the same text count just as well."
+        debrief:
+          de: "`tr` hätte hier nicht geholfen: Es ersetzt einzelne Zeichen, `sed` dagegen ganze Wörter – genauer: Textmuster. Mehr über solche Muster lernst du in Modul 10."
+          en: "`tr` would not have helped here: it replaces single characters, whereas `sed` replaces whole words – more precisely: text patterns. You will learn more about such patterns in module 10."
+        tests:
+          pass:
+            - run: cd data && sed 's/colour/color/g' notes.txt > notes-us.txt
+            - run: sed -e 's/colour/color/' -e 's/colour/color/' ~/data/notes.txt > ~/data/notes-us.txt
+          fail:
+            - run: cd data && sed 's/colour/color/' notes.txt > notes-us.txt
+              feedback: 0
+            - run: cd data && cp notes.txt notes-us.txt
+              feedback: none
+            - run: cd data && sed 's/colour/color/g' notes.txt | head -n 5 > notes-us.txt
+              feedback: none
+
+      - id: size-column
+        goal:
+          de: |
+            `~/data/listing.txt` ist eine gespeicherte Ausgabe von `ls -l`. Probiere `cut -d' ' -f5 listing.txt`: Bei manchen Zeilen fehlt die Größe. Schreib die Größen (Spalte 5) mit `awk` in die neue Datei `~/data/sizes.txt`, eine pro Zeile.
+          en: |
+            `~/data/listing.txt` is a saved output of `ls -l`. Try `cut -d' ' -f5 listing.txt`: for some lines, the size is missing. Write the sizes (column 5) into the new file `~/data/sizes.txt` with `awk`, one per line.
+        setup: |
+          # listing.txt as it was; no result file yet
+          m08_restore m08-listing "$DATA/listing.txt"
+          remove "$DATA/sizes.txt"
+        objectives:
+          - text: { de: "`~/data/sizes.txt` enthält die Größen aus Spalte 5, eine pro Zeile", en: "`~/data/sizes.txt` contains the sizes from column 5, one per line" }
+            check: file_lines_are "$DATA/sizes.txt" "$(state_get m08-listing | awk '{print $5}')"
+        feedback:
+          - when: |
+              f="$DATA/sizes.txt"
+              [ -s "$f" ] && grep -q '^$' "$f"
+            de: "In `sizes.txt` stehen leere Zeilen: `cut -d' '` zählt jedes einzelne Leerzeichen als Trenner."
+            en: "`sizes.txt` contains empty lines: `cut -d' '` counts every single space as a delimiter."
+          - when: file_lines_are "$DATA/sizes.txt" "$(state_get m08-listing)"
+            de: "In `sizes.txt` stehen die ganzen Zeilen. In doppelten Anführungszeichen ersetzt die Shell `$5` durch einen leeren Text, bevor `awk` es sieht."
+            en: "`sizes.txt` contains the whole lines. In double quotes, the shell replaces `$5` by an empty text before `awk` sees it."
+        hints:
+          - de: "Vergleiche die Zeilen von `listing.txt`: Vor kleinen Zahlen stehen mehr Leerzeichen, damit die Spalten bündig sind."
+            en: "Compare the lines of `listing.txt`: there are more spaces in front of small numbers, so that the columns line up."
+          - de: "`awk` trennt an beliebig vielen Leerzeichen. `awk '{print $5}' listing.txt` zeigt die fünfte Spalte – in einfachen Anführungszeichen."
+            en: "`awk` splits at any number of spaces. `awk '{print $5}' listing.txt` shows the fifth column – in single quotes."
+          - de: "Die Form: `awk '{print $5}' listing.txt > <neue Datei>`."
+            en: "The form: `awk '{print $5}' listing.txt > <new file>`."
+        solution:
+          commands: |
+            cd ~/data
+            awk '{print $5}' listing.txt > sizes.txt
+          note:
+            de: "Die einfachen Anführungszeichen schützen `$5` vor der Shell. Auch `tr -s ' ' < listing.txt | cut -d' ' -f5` funktioniert: Erst werden die Leerzeichen zusammengefasst."
+            en: "The single quotes protect `$5` from the shell. `tr -s ' ' < listing.txt | cut -d' ' -f5` works, too: first the spaces are squeezed."
+        debrief:
+          de: "Die Ausgaben vieler Befehle (`ls -l`, `ps`, `df`) sind mit Leerzeichen ausgerichtet. Dafür ist `awk '{print $N}'` das passende Werkzeug. `cut -d` passt dagegen zu Dateien mit genau einem Trennzeichen zwischen den Feldern, etwa CSV."
+          en: "The output of many commands (`ls -l`, `ps`, `df`) is lined up with spaces. For that, `awk '{print $N}'` is the right tool. `cut -d`, on the other hand, suits files with exactly one delimiter between the fields, such as CSV."
+        tests:
+          pass:
+            - run: cd data && awk '{print $5}' listing.txt > sizes.txt
+            - run: tr -s ' ' < ~/data/listing.txt | cut -d' ' -f5 > ~/data/sizes.txt
+          fail:
+            - run: cd data && cut -d' ' -f5 listing.txt > sizes.txt
+              feedback: 0
+            - run: cd data && awk "{print $5}" listing.txt > sizes.txt
+              feedback: 1
+            - run: cd data && awk '{print $9}' listing.txt > sizes.txt
+              feedback: none
+
+      - id: phonebook
+        goal:
+          de: |
+            `~/data/contacts.csv` hat die Spalten Nummer, Durchwahl, Name, Team. Erstelle `~/data/phonebook.txt` mit Name und Durchwahl pro Zeile – **der Name zuerst**, dazwischen ein Leerzeichen.
+
+            Werkzeugkasten: `cut`, `awk`, `-F`, `sort`, `>`.
+          en: |
+            `~/data/contacts.csv` has the columns number, extension, name, team. Create `~/data/phonebook.txt` with the name and the extension on each line – **the name first**, with a space in between.
+
+            Toolbox: `cut`, `awk`, `-F`, `sort`, `>`.
+        setup: |
+          remove "$DATA/contacts.csv" "$DATA/phonebook.txt"
+          id=$(rand_num 100 900)
+          printf '%s\n' "Lena Wolf" "Tom Becker" "Sara Klein" "Jan Vogel" "Mira Hahn" "Paul Lange" "Nina Roth" "Omar Fischer" | shuf -n 6 | while read -r name; do
+            id=$((id + $(rand_num 1 9)))
+            printf '%s,%s,%s,%s\n' "$id" "$(rand_num 2000 4999)" "$name" "$(rand_pick support web data sales)"
+          done | m08_put m08-contacts "$DATA/contacts.csv"
+        objectives:
+          - text: { de: "`~/data/phonebook.txt` enthält pro Zeile Name und Durchwahl, der Name zuerst", en: "`~/data/phonebook.txt` contains the name and the extension on each line, the name first" }
+            # any order of the lines counts (sorted by name is fine, too)
+            check: file_lines_any_order "$DATA/phonebook.txt" "$(state_get m08-contacts | awk -F, '{print $3, $2}')"
+        feedback:
+          - when: grep -q ',' "$DATA/phonebook.txt" 2>/dev/null
+            de: "In `phonebook.txt` stehen noch Kommas."
+            en: "`phonebook.txt` still contains commas."
+          - when: file_lines_any_order "$DATA/phonebook.txt" "$(state_get m08-contacts | awk -F, '{print $2, $3}')"
+            de: "In `phonebook.txt` steht die Durchwahl vor dem Namen."
+            en: "In `phonebook.txt`, the extension comes before the name."
+          - when: file_lines_any_order "$DATA/phonebook.txt" "$(state_get m08-contacts | awk -F, '{print $3 $2}')"
+            de: "Zwischen Name und Durchwahl fehlt das Leerzeichen: Ohne Komma zwischen `$3` und `$2` hängt `awk` die Felder direkt aneinander."
+            en: "The space between the name and the extension is missing: without a comma between `$3` and `$2`, `awk` joins the fields directly."
+        hints:
+          - de: "`cut -d, -f3,2` hilft hier nicht: `cut` gibt die Spalten immer in der Reihenfolge der Datei aus, also 2 vor 3."
+            en: "`cut -d, -f3,2` does not help here: `cut` always prints the columns in the order of the file, so 2 before 3."
+          - de: "`awk -F,` trennt an Kommas. In `{print $3, $2}` bestimmst du selbst die Reihenfolge; das Komma zwischen `$3` und `$2` setzt ein Leerzeichen in die Ausgabe."
+            en: "`awk -F,` splits at commas. In `{print $3, $2}` you decide the order yourself; the comma between `$3` and `$2` puts a space into the output."
+          - de: "Die Form: `awk -F, '{print …}' contacts.csv > phonebook.txt`."
+            en: "The form: `awk -F, '{print …}' contacts.csv > phonebook.txt`."
+        solution:
+          commands: awk -F, '{print $3, $2}' contacts.csv > phonebook.txt
+          note:
+            de: "`-F,` macht das Komma zum Trennzeichen. Weil im `print` ein Komma zwischen den Feldern steht, setzt `awk` dort ein Leerzeichen. `{print $3 \" \" $2}` ergibt dasselbe; nach Namen sortiert zählt es genauso."
+            en: "`-F,` makes the comma the separator. Because there is a comma between the fields in `print`, `awk` puts a space there. `{print $3 \" \" $2}` gives the same result; sorted by name counts just as well."
+        debrief:
+          de: "`awk` kann noch viel mehr: rechnen, Bedingungen prüfen, Felder mit eigenem Text verbinden. `awk -F, '{print $3 \": \" $2}'` würde zum Beispiel `Name: Durchwahl` ausgeben."
+          en: "`awk` can do much more: calculate, check conditions, join fields with your own text. `awk -F, '{print $3 \": \" $2}'`, for example, would print `name: extension`."
+        tests:
+          pass:
+            - run: cd data && awk -F, '{print $3, $2}' contacts.csv > phonebook.txt
+            - run: awk -F, '{print $3 " " $2}' ~/data/contacts.csv > ~/data/phonebook.txt
+            - run: cd ~/data && awk -F',' '{print $3, $2}' contacts.csv | sort > phonebook.txt
+          fail:
+            - run: cd data && cut -d, -f3,2 contacts.csv > phonebook.txt
+              feedback: 0
+            - run: cd data && awk -F, '{print $2, $3}' contacts.csv > phonebook.txt
+              feedback: 1
+            - run: cd data && awk -F, '{print $3 $2}' contacts.csv > phonebook.txt
+              feedback: 2
+            - run: cd data && awk -F, '{print $3}' contacts.csv > phonebook.txt
+              feedback: none
+
+      - id: biggest-file
+        goal:
+          de: |
+            Welche Datei in `~/data/listing.txt` ist die größte? Gib ihren Namen ein.
+          en: |
+            Which file in `~/data/listing.txt` is the biggest? Enter its name.
+        setup: m08_restore m08-listing "$DATA/listing.txt"
+        objectives:
+          - text: { de: "Name der größten Datei", en: "Name of the biggest file" }
+            answer: true
+            check: answer_is "$(state_get m08-biggest)"
+        feedback:
+          - when: answer_is "$(state_get m08-text-biggest)"
+            de: "Diese Datei steht unten, wenn die Größen als Text sortiert werden statt als Zahlen."
+            en: "This file is at the bottom when the sizes are sorted as text instead of as numbers."
+          - when: answer_is "$(state_get m08-listing-last)"
+            de: "Das ist die letzte Zeile von `listing.txt`. Die Liste ist nach Namen sortiert, nicht nach Größe."
+            en: "That is the last line of `listing.txt`. The list is sorted by name, not by size."
+          - when: answer_contains_i "$(state_get m08-biggest)"
+            de: "Gesucht ist nur der Dateiname, ohne Größe und andere Angaben."
+            en: "Only the file name is wanted, without the size or other details."
+        hints:
+          - de: "Zwei bekannte Werkzeuge reichen: eines holt Größe und Namen heraus, eines sortiert nach Zahlen."
+            en: "Two tools you know are enough: one gets the size and the name out, one sorts by numbers."
+          - de: "`awk '{print $5, $9}' listing.txt` gibt Größe und Name aus. Danach `sort -n` – die größte Datei steht unten. Das `|` tippst du mit [[AltGr+<]]."
+            en: "`awk '{print $5, $9}' listing.txt` prints the size and the name. Then `sort -n` – the biggest file is at the bottom. On a German keyboard, `|` is [[AltGr+<]]."
+          - de: "Die Form: `awk '{print $5, $9}' listing.txt | sort <Option> | tail -n 1`."
+            en: "The form: `awk '{print $5, $9}' listing.txt | sort <option> | tail -n 1`."
+        solution:
+          commands: awk '{print $5, $9}' listing.txt | sort -n | tail -n 1
+          note:
+            de: "Auch `sort -k5 -n listing.txt | tail -n 1` funktioniert: Ohne `-t` trennt `sort` an Leerzeichen."
+            en: "`sort -k5 -n listing.txt | tail -n 1` works, too: without `-t`, `sort` splits at spaces."
+        debrief:
+          de: "Bei einem echten Verzeichnis nimmst du dafür `ls -lS` (nach Größe sortiert). Oft hast du aber nur eine gespeicherte Ausgabe – ein Protokoll, eine Liste von einem anderen Rechner. Dann helfen `awk` und `sort`."
+          en: "For a real directory you would use `ls -lS` (sorted by size). But often you only have a saved output – a log, a list from another computer. Then `awk` and `sort` help."
+        tests:
+          pass:
+            - { run: "cd data && awk '{print $5, $9}' listing.txt | sort -n | tail -n 1", answer_cmd: "state_get m08-biggest" }
+            - { answer_cmd: "sort -k5 -n {home}/data/listing.txt | tail -n 1 | awk '{print $9}'" }
+          fail:
+            - { answer_cmd: "awk '{print $5, $9}' {home}/data/listing.txt | sort | tail -n 1 | awk '{print $2}'", feedback: 0 }
+            - { answer_cmd: "tail -n 1 {home}/data/listing.txt | awk '{print $9}'", feedback: 1 }
+            - { answer_cmd: "awk '{print $5, $9}' {home}/data/listing.txt | sort -n | tail -n 1", feedback: 2 }
+            - { answer_cmd: "sort -k5 -n {home}/data/listing.txt | tail -n 1", feedback: 2 }
+
+  # ---------------------------------------------------------------- 8.7 --
+  - id: review
+    title:
+      de: "Wiederholung: ein Protokoll auswerten"
+      en: "Review: analysing a log"
+    explain:
+      de: |
+        Ein Webserver schreibt für jede Anfrage eine Zeile in sein Protokoll (*access log*). `~/data/access.log` sieht so aus:
+
+        ```
+        203.0.113.7 - - [15/Dec/2026:09:12:44 +0100] "GET /index.html HTTP/1.1" 200 5120
+        ```
+
+        Durch Leerzeichen getrennt stehen darin: die IP-Adresse des Besuchers (Feld 1), Datum, Uhrzeit und Zeitzone (Felder 4 und 5), die angefragte Seite (Feld 7), der Statuscode (Feld 9, z. B. `200` = OK, `404` = nicht gefunden) und die Größe in Byte (Feld 10).
+
+        Werte das Protokoll mit allem aus, was du kennst: `sort`, `uniq`, `cut`, `tr`, `sed`, `awk`, `diff`, `sha256sum`, `head`, `tail`, `wc`, `|`, `>`, `>>`, `--help`. Bleibst du hängen, baue die Pipeline Stück für Stück auf und sieh dir jedes Zwischenergebnis an.
+      en: |
+        A web server writes one line into its log (*access log*) for every request. `~/data/access.log` looks like this:
+
+        ```
+        203.0.113.7 - - [15/Dec/2026:09:12:44 +0100] "GET /index.html HTTP/1.1" 200 5120
+        ```
+
+        Separated by spaces, it contains: the visitor's IP address (field 1), date, time and time zone (fields 4 and 5), the requested page (field 7), the status code (field 9, e.g. `200` = OK, `404` = not found) and the size in bytes (field 10).
+
+        Analyse the log with everything you know: `sort`, `uniq`, `cut`, `tr`, `sed`, `awk`, `diff`, `sha256sum`, `head`, `tail`, `wc`, `|`, `>`, `>>`, `--help`. If you get stuck, build the pipeline piece by piece and look at each intermediate result.
+    more:
+      de: |
+        Echte Webserver schreiben ihr Protokoll unter Debian nach `/var/log/apache2/access.log` oder `/var/log/nginx/access.log`; hier ist noch keiner installiert. Die wichtigsten Statuscodes: `200` OK, `301` dauerhaft umgezogen, `304` nicht geändert, `403` verboten, `404` nicht gefunden, `500` Fehler im Server.
+
+        Die IP-Adressen in diesem Protokoll stammen aus Bereichen, die für Beispiele reserviert sind (`192.0.2.x`, `198.51.100.x`, `203.0.113.x`).
+      en: |
+        On Debian, real web servers write their log to `/var/log/apache2/access.log` or `/var/log/nginx/access.log`; none is installed here yet. The most important status codes: `200` OK, `301` moved permanently, `304` not modified, `403` forbidden, `404` not found, `500` error in the server.
+
+        The IP addresses in this log come from ranges reserved for examples (`192.0.2.x`, `198.51.100.x`, `203.0.113.x`).
+    glossary:
+      - term: access log
+        de: Protokoll eines Webservers mit einer Zeile pro Anfrage (IP-Adresse, Zeit, Seite, Statuscode, Größe).
+        en: A web server's log with one line per request (IP address, time, page, status code, size).
+      - term: status code
+        de: "Dreistellige Zahl, mit der ein Webserver auf eine Anfrage antwortet, z. B. `200` (OK) oder `404` (nicht gefunden)."
+        en: "A three-digit number a web server answers a request with, e.g. `200` (OK) or `404` (not found)."
+    reference:
+      - { cmd: "sed -i 's/OLD/NEW/' FILE", de: "ändert die Datei selbst, statt das Ergebnis auszugeben (in place)", en: "changes the file itself instead of printing the result (in place)" }
+    setup: |
+      ensure_dir "$DATA"
+      remove "$DATA/top-pages.txt"
+      # access.log: the busiest IP address is unique, and the four most
+      # requested pages have four different counts (so the top 3 and their
+      # order are unique). Each page always has the same size. The time zone
+      # is the one of this computer.
+      for try in $(seq 1 40); do
+        n=$(rand_num 50 64)
+        heavy=$(rand_pick 192.0.2.10 198.51.100.23 203.0.113.99)
+        ips=$(shuf -r -n "$n" -e "$heavy" "$heavy" "$heavy" "$heavy" 192.0.2.77 192.0.2.77 192.0.2.77 198.51.100.140 198.51.100.140 203.0.113.5 203.0.113.5 198.51.100.23 203.0.113.99 192.0.2.10)
+        pages=$(shuf -r -n "$n" -e /index.html /index.html /index.html /index.html /index.html /index.html /products.html /products.html /products.html /products.html /about.html /about.html /about.html /contact.html /contact.html /blog/linux-tips.html /blog/linux-tips.html /images/logo.png /old-page.html /admin)
+        set -- $(printf '%s\n' "$ips" | sort | uniq -c | sort -rn | awk '{print $1}')
+        [ "$1" -gt "${2:-0}" ] || continue
+        set -- $(printf '%s\n' "$pages" | sort | uniq -c | sort -rn | awk '{print $1}')
+        [ "$1" -gt "$2" ] && [ "$2" -gt "$3" ] && [ "$3" -gt "${4:-0}" ] && break
+      done
+      declare -A size
+      for p in /index.html /products.html /about.html /contact.html /blog/linux-tips.html; do size[$p]=$(rand_num 1500 30000); done
+      size[/images/logo.png]=$(rand_num 8000 9000)
+      size[/old-page.html]=$(rand_num 150 390)
+      size[/admin]=${size[/old-page.html]}
+      day=$(date +%d/%b/%Y)
+      tz=$(date +%z)
+      t=$(( 8 * 3600 + $(rand_num 0 1800) ))
+      paste -d' ' <(printf '%s\n' "$ips") <(printf '%s\n' "$pages") | while read -r ip page; do
+        t=$((t + $(rand_num 5 400)))
+        case $page in /old-page.html|/admin) st=404 ;; *) st=200 ;; esac
+        printf '%s - - [%s:%02d:%02d:%02d %s] "GET %s HTTP/1.1" %s %s\n' "$ip" "$day" $((t / 3600)) $((t % 3600 / 60)) $((t % 60)) "$tz" "$page" "$st" "${size[$page]}"
+      done | m08_put m08-log "$DATA/access.log"
+      f="$DATA/access.log"
+      state_set m08-log-lines "$(wc -l < "$f")"
+      state_set m08-top-ip "$(awk '{print $1}' "$f" | sort | uniq -c | sort -n | tail -n 1 | awk '{print $2}')"
+      state_set m08-top-pages "$(awk '{print $7}' "$f" | sort | uniq -c | sort -nr | head -n 3 | awk '{print $2}')"
+    tasks:
+      - id: busiest-ip
+        goal:
+          de: |
+            Von welcher IP-Adresse kamen die meisten Anfragen in `~/data/access.log`?
+          en: |
+            Which IP address sent the most requests in `~/data/access.log`?
+        setup: m08_restore m08-log "$DATA/access.log"
+        objectives:
+          - text: { de: "IP-Adresse mit den meisten Anfragen", en: "IP address with the most requests" }
+            answer: true
+            check: answer_is "$(state_get m08-top-ip)"
+        feedback:
+          - when: answer_matches '^[0-9]+( |$)'
+            de: "Gesucht ist nur die IP-Adresse, ohne die Anzahl."
+            en: "Only the IP address is wanted, without the number."
+        hints:
+          - de: "Erst brauchst du nur Feld 1 jeder Zeile. Danach zählst du, wie in Lektion 2."
+            en: "First you only need field 1 of each line. After that you count, as in lesson 2."
+          - de: "Feld 1 holt `awk '{print $1}'` oder `cut -d' ' -f1` heraus. Gezählt wird mit `sort | uniq -c`, geordnet mit `sort -n`. `{ }` tippst du mit [[AltGr+7]] und [[AltGr+0]], `|` mit [[AltGr+<]]."
+            en: "`awk '{print $1}'` or `cut -d' ' -f1` gets field 1 out. You count with `sort | uniq -c` and order with `sort -n`. On a German keyboard, `{ }` is [[AltGr+7]] and [[AltGr+0]], `|` is [[AltGr+<]]."
+          - de: "Die Form: `awk '{print $1}' access.log | sort | uniq -c | sort -n`."
+            en: "The form: `awk '{print $1}' access.log | sort | uniq -c | sort -n`."
+        solution:
+          commands: |
+            cd ~/data
+            awk '{print $1}' access.log | sort | uniq -c | sort -n | tail -n 1
+          note:
+            de: "Die bekannte Zähl-Pipeline, diesmal mit `awk` am Anfang. `cut -d' ' -f1` statt `awk` geht hier genauso, weil zwischen den Feldern immer genau ein Leerzeichen steht."
+            en: "The well-known counting pipeline, this time with `awk` at the start. `cut -d' ' -f1` instead of `awk` works just as well here, because there is always exactly one space between the fields."
+        debrief:
+          de: "So findest du in echten Protokollen zum Beispiel Rechner, die einen Server mit Anfragen überschwemmen."
+          en: "In real logs, this is how you find, for example, computers that flood a server with requests."
+        tests:
+          pass:
+            - { run: "cd data && awk '{print $1}' access.log | sort | uniq -c | sort -n | tail -n 1", answer_cmd: "state_get m08-top-ip" }
+            - { answer_cmd: "cut -d' ' -f1 {home}/data/access.log | sort | uniq -c | sort -rn | head -n 1 | awk '{print $2}'" }
+            - answer_cmd: awk '{print $1}' {home}/data/access.log | sort | uniq -c | sort -n | tail -n 1 | awk '{print $2}'
+              # access.log is a link to a system log: the setups must not write into it
+              before: mkdir -p {home}/data && ln -sfn /var/log/dpkg.log {home}/data/access.log
+          fail:
+            - { answer_cmd: "cut -d' ' -f1 {home}/data/access.log | sort | uniq -c | sort -rn | head -n 1 | awk '{print $1}'", feedback: 0 }
+            - { answer_cmd: "cut -d' ' -f1 {home}/data/access.log | sort | uniq -c | sort -rn | head -n 1", feedback: 0 }
+            - { answer_cmd: "cut -d' ' -f1 {home}/data/access.log | sort | uniq -c | sort -n | head -n 1 | awk '{print $2}'", feedback: none }
+
+      - id: top-pages
+        goal:
+          de: |
+            Schreib die drei am häufigsten angefragten Seiten in die neue Datei `~/data/top-pages.txt` – nur die Seiten (z. B. `/index.html`), eine pro Zeile, die häufigste zuerst.
+          en: |
+            Write the three most requested pages into the new file `~/data/top-pages.txt` – only the pages (e.g. `/index.html`), one per line, the most frequent first.
+        setup: |
+          # access.log as it was; no result file yet
+          m08_restore m08-log "$DATA/access.log"
+          remove "$DATA/top-pages.txt"
+        objectives:
+          - text: { de: "`~/data/top-pages.txt` enthält die drei häufigsten Seiten, die häufigste zuerst", en: "`~/data/top-pages.txt` contains the three most frequent pages, the most frequent first" }
+            check: |
+              f="$DATA/top-pages.txt"
+              [ -f "$f" ] && [ "$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' "$f" | grep .)" = "$(state_get m08-top-pages)" ]
+        feedback:
+          - when: grep -qE '^[[:space:]]*[0-9]+[[:space:]]+/' "$DATA/top-pages.txt" 2>/dev/null
+            de: "In `top-pages.txt` stehen noch die Anzahlen vor den Seiten."
+            en: "`top-pages.txt` still has the counts in front of the pages."
+          - when: |
+              f="$DATA/top-pages.txt"
+              [ -f "$f" ] && [ "$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' "$f" | grep .)" = "$(printf '%s\n' "$(state_get m08-top-pages)" | tac)" ]
+            de: "Die Reihenfolge ist umgekehrt: Die häufigste Seite gehört nach oben."
+            en: "The order is reversed: the most frequent page belongs at the top."
+          - when: |
+              f="$DATA/top-pages.txt"
+              [ -f "$f" ] && [ "$(grep -c . "$f")" -gt 3 ]
+            de: "`top-pages.txt` hat mehr als drei Zeilen."
+            en: "`top-pages.txt` has more than three lines."
+        hints:
+          - de: "Das ist die Zähl-Pipeline aus der letzten Aufgabe, nur mit Feld 7. Dazu kommen zwei Schritte am Ende: die ersten drei nehmen und die Anzahlen wieder entfernen."
+            en: "This is the counting pipeline from the last task, just with field 7. Two steps come at the end: take the first three and remove the counts again."
+          - de: "Häufigste zuerst: `sort -nr`, dann `head -n 3`. Nach `uniq -c` ist die Seite Feld 2 – ein zweites `awk` holt sie heraus."
+            en: "Most frequent first: `sort -nr`, then `head -n 3`. After `uniq -c`, the page is field 2 – a second `awk` gets it out."
+          - de: "Die Reihenfolge: `awk` (Feld 7) → `sort` → `uniq -c` → `sort -nr` → `head -n 3` → `awk` (Feld 2) → `>`."
+            en: "The order: `awk` (field 7) → `sort` → `uniq -c` → `sort -nr` → `head -n 3` → `awk` (field 2) → `>`."
+        solution:
+          commands: awk '{print $7}' access.log | sort | uniq -c | sort -nr | head -n 3 | awk '{print $2}' > top-pages.txt
+          note:
+            de: "Sechs Befehle, jeder mit einer kleinen Aufgabe. Statt des letzten `awk` geht auch `sed 's/^ *[0-9]* //'`."
+            en: "Six commands, each with a small job. Instead of the last `awk`, `sed 's/^ *[0-9]* //'` works, too."
+        debrief:
+          de: "Lange Pipelines schreibt niemand in einem Zug. Baue sie Glied für Glied auf und drücke nach jedem Schritt [[↑]], um das nächste Glied anzuhängen."
+          en: "Nobody writes long pipelines in one go. Build them link by link and press [[↑]] after each step to add the next link."
+        tests:
+          pass:
+            - run: cd data && awk '{print $7}' access.log | sort | uniq -c | sort -nr | head -n 3 | awk '{print $2}' > top-pages.txt
+            - run: cut -d' ' -f7 ~/data/access.log | sort | uniq -c | sort -n | tail -n 3 | tac | sed 's/^ *[0-9]* //' > ~/data/top-pages.txt
+            - run: cd ~/data && awk '{print $7}' access.log | sort | uniq -c | sort -rn | head -3 | sed 's/^ *[0-9]*//' > top-pages.txt
+          fail:
+            - run: cd data && awk '{print $7}' access.log | sort | uniq -c | sort -nr | head -n 3 > top-pages.txt
+              feedback: 0
+            - run: cd data && awk '{print $7}' access.log | sort | uniq -c | sort -n | tail -n 3 | awk '{print $2}' > top-pages.txt
+              feedback: 1
+            - run: cd data && awk '{print $7}' access.log | sort -u > top-pages.txt
+              feedback: 2
+            - run: cd data && awk '{print $7}' access.log | sort | uniq | head -n 3 > top-pages.txt
+              feedback: none
+
+      - id: append-count
+        goal:
+          de: |
+            In `~/data/report.txt` stehen schon zwei Zeilen. Häng die Zahl der Anfragen in `access.log` als neue letzte Zeile an. Die beiden alten Zeilen müssen erhalten bleiben.
+          en: |
+            `~/data/report.txt` already contains two lines. Append the number of requests in `access.log` as a new last line. The two old lines must stay.
+        setup: |
+          # access.log as it was; a fresh report.txt
+          m08_restore m08-log "$DATA/access.log"
+          remove "$DATA/report.txt"
+          printf '%s\n' "Daily report for www.example.com" "Requests on $(date +%Y-%m-%d):" | m08_put m08-report "$DATA/report.txt"
+        objectives:
+          - text: { de: "Die zwei alten Zeilen stehen noch am Anfang von `report.txt`", en: "The two old lines are still at the start of `report.txt`" }
+            check: |
+              f="$DATA/report.txt"
+              [ -f "$f" ] && [ "$(head -n 2 "$f")" = "$(state_get m08-report)" ]
+          - text: { de: "Die neue letzte Zeile enthält die Zahl der Anfragen", en: "The new last line contains the number of requests" }
+            check: |
+              f="$DATA/report.txt"
+              [ -f "$f" ] && [ "$(grep -c . "$f")" -ge 3 ] && grep . "$f" | tail -n 1 | grep -qw -- "$(state_get m08-log-lines)"
+        feedback:
+          - when: |
+              f="$DATA/report.txt"
+              [ -f "$f" ] && [ "$(head -n 2 "$f")" != "$(state_get m08-report)" ]
+            de: "Die ursprünglichen Zeilen von `report.txt` fehlen: `>` überschreibt eine Datei, statt etwas anzuhängen."
+            en: "The original lines of `report.txt` are missing: `>` overwrites a file instead of appending to it."
+        hints:
+          - de: "Eine Anfrage ist eine Zeile im Protokoll. Welcher Befehl zählt Zeilen?"
+            en: "One request is one line in the log. Which command counts lines?"
+          - de: "`wc -l < access.log` gibt nur die Zahl aus. Zum Anhängen brauchst du die Umleitung, die eine Datei **nicht** überschreibt. Sind die alten Zeilen schon weg, stellt *Aufgabe → Aufgabe neu vorbereiten* sie wieder her."
+            en: "`wc -l < access.log` prints just the number. To append, you need the redirection that does **not** overwrite a file. If the old lines are already gone, *Task → Re-prepare task* brings them back."
+          - de: "Die Form: `wc -l < access.log >> <Datei>`."
+            en: "The form: `wc -l < access.log >> <file>`."
+        solution:
+          commands: |
+            wc -l < access.log >> report.txt
+            cat report.txt
+          note:
+            de: "`>>` hängt an, `>` hätte die beiden Zeilen gelöscht. Mit `<` gibt `wc` nur die Zahl aus, ohne den Dateinamen dahinter. Steht der Dateiname mit in der Zeile, zählt das auch."
+            en: "`>>` appends; `>` would have deleted the two lines. With `<`, `wc` prints just the number, without the file name after it. If the file name is in the line as well, that counts, too."
+        debrief:
+          de: "`>` und `>>` sind schnell verwechselt. Bei wichtigen Dateien hilft vorher eine Kopie: `cp report.txt report.txt.bak`."
+          en: "`>` and `>>` are easily mixed up. For important files, a copy beforehand helps: `cp report.txt report.txt.bak`."
+        tests:
+          pass:
+            - run: cd data && wc -l < access.log >> report.txt
+            - run: wc -l ~/data/access.log >> ~/data/report.txt
+            - run: |
+                cd data && echo "Requests: $(wc -l < access.log)" >> report.txt
+            - run: cd ~/data && cat access.log | wc -l | tee -a report.txt
+          fail:
+            - run: cd data && wc -l < access.log > report.txt
+              feedback: 0
+            - run: cd data && wc -c < access.log >> report.txt
+              feedback: none
+            - run: cd data && wc -l < access.log > count.txt
+              feedback: none
+
+      - id: fix-in-place
+        goal:
+          de: |
+            `~/data/export.csv` kommt von einem Windows-Rechner und hat Zeilenenden mit `\r`. Repariere die Datei **selbst**: Am Ende soll `export.csv` keine `\r` mehr enthalten, der Inhalt sonst unverändert.
+          en: |
+            `~/data/export.csv` comes from a Windows computer and has line endings with `\r`. Repair the file **itself**: in the end, `export.csv` should contain no `\r` any more, and the content should otherwise be unchanged.
+        setup: |
+          remove "$DATA/export.csv"
+          # every line contains a lower-case r ("product", keyboard, monitor, ...)
+          text=$( { echo "date,product,qty"; for d in $(shuf -i 1-28 -n 6 | sort -n); do printf '2026-11-%02d,%s,%s\n' "$d" "$(rand_pick keyboard monitor router printer)" "$(rand_num 1 30)"; done; } )
+          state_set m08-export "$text"
+          printf '%s\n' "$text" | sed 's/$/\r/' | put_file "$DATA/export.csv"
+        objectives:
+          - text:
+              de: "`~/data/export.csv` enthält keine `\\r`-Zeichen mehr"
+              en: "`~/data/export.csv` contains no `\\r` characters any more"
+            check: |
+              f="$DATA/export.csv"
+              [ -s "$f" ] && ! grep -q $'\r' "$f"
+          - text: { de: "Der Inhalt ist sonst unverändert", en: "Apart from that, the content is unchanged" }
+            check: file_is "$DATA/export.csv" "$(state_get m08-export)"
+        feedback:
+          - when: |
+              f="$DATA/export.csv"
+              [ -f "$f" ] && [ ! -s "$f" ]
+            de: "`export.csv` ist leer: Eine Umleitung mit `>` leert ihre Zieldatei, bevor der Befehl davor sie lesen kann."
+            en: "`export.csv` is empty: a redirection with `>` empties its target file before the command in front of it can read it."
+          - when: |
+              f="$DATA/export.csv"
+              [ -s "$f" ] && ! grep -q r "$f"
+            de: |
+              In `export.csv` fehlen alle kleinen `r`. Ohne Anführungszeichen macht die Shell aus `\r` ein einfaches `r`.
+            en: |
+              All lower-case `r` are missing in `export.csv`. Without quotes, the shell turns `\r` into a plain `r`.
+          - when: |
+              f="$DATA/export.csv"
+              grep -q $'\r' "$f" 2>/dev/null || exit 1
+              exp=$(state_get m08-export)
+              # another file in ~/data, written during this task, holds the repaired text
+              for g in "$DATA"/*; do
+                [ "$g" != "$f" ] && [ -f "$g" ] && changed_since_task "$g" \
+                  && [ "$(stat -c %s "$g")" -lt 100000 ] && [ "$(cat "$g")" = "$exp" ] && exit 0
+              done
+              exit 1
+            de: |
+              Die reparierte Fassung liegt in einer anderen Datei. `export.csv` selbst enthält noch `\r`.
+            en: |
+              The repaired version is in another file. `export.csv` itself still contains `\r`.
+        hints:
+          - de: |
+              Mit `file export.csv` siehst du das Problem. Wie du `\r` entfernst, weißt du aus Lektion 4 – das Ergebnis muss aber am Ende wieder in `export.csv` stehen. Ist `export.csv` leer geworden, stellt *Aufgabe → Aufgabe neu vorbereiten* sie wieder her.
+            en: |
+              `file export.csv` shows you the problem. You know from lesson 4 how to remove `\r` – but in the end the result must be in `export.csv` again. If `export.csv` has become empty, *Task → Re-prepare task* brings it back.
+          - de: "Leite nie in die Datei um, die du gerade liest. Zwei sichere Wege: erst in eine neue Datei schreiben und sie dann mit `mv` umbenennen – oder `sed` mit einer Option, die die Datei selbst ändert. Suche in `sed --help` nach *in place*."
+            en: "Never redirect into the file you are reading. Two safe ways: first write into a new file and then rename it with `mv` – or `sed` with an option that changes the file itself. Search `sed --help` for *in place*."
+          - de: |
+              Die Form: `tr -d '\r' < export.csv > <neue Datei>`, danach `mv <neue Datei> export.csv`. Oder: `sed -i 's/\r$//' export.csv`.
+            en: |
+              The form: `tr -d '\r' < export.csv > <new file>`, then `mv <new file> export.csv`. Or: `sed -i 's/\r$//' export.csv`.
+        solution:
+          commands: |
+            tr -d '\r' < export.csv > export.tmp
+            mv export.tmp export.csv
+            file export.csv
+          note:
+            de: |
+              Erst entsteht eine saubere Kopie, dann ersetzt `mv` das Original. `sed -i 's/\r$//' export.csv` erledigt beides in einem Schritt: `-i` (*in place*) ändert die Datei selbst.
+            en: |
+              First a clean copy is made, then `mv` replaces the original. `sed -i 's/\r$//' export.csv` does both in one step: `-i` (*in place*) changes the file itself.
+        debrief:
+          de: "`tr -d '\\r' < export.csv > export.csv` sieht richtig aus, hinterlässt aber eine leere Datei – die Falle aus Modul 7. `sed -i` ist bequem; mit `sed -i.bak` behält es zusätzlich eine Sicherung des Originals."
+          en: "`tr -d '\\r' < export.csv > export.csv` looks right but leaves an empty file – the trap from module 7. `sed -i` is convenient; with `sed -i.bak` it also keeps a backup of the original."
+        tests:
+          pass:
+            - run: |
+                cd data && tr -d '\r' < export.csv > export.tmp && mv export.tmp export.csv
+            - run: |
+                sed -i 's/\r$//' ~/data/export.csv
+            - run: |
+                cd ~/data && cp export.csv export.bak && tr -d '\r' < export.bak > export.csv
+            - run: |
+                cd data && sed -i.bak 's/\r//' export.csv
+              # a directory where the practice file belongs
+              before: rm -rf {home}/data/export.csv && mkdir -p {home}/data/export.csv/old
+          fail:
+            - run: |
+                cd data && tr -d '\r' < export.csv > export.csv
+              feedback: 0
+            - run: |
+                cd data && tr -d \r < export.csv > fixed.csv && mv fixed.csv export.csv
+              feedback: 1
+            - run: |
+                cd data && tr -d '\r' < export.csv > fixed.csv
+              feedback: 2
+            - run: |
+                cd data && tr '\r' ' ' < export.csv > fixed.csv && mv fixed.csv export.csv
+              feedback: none
+
+      - id: changed-copy
+        goal:
+          de: |
+            In `~/data/copies` liegen fünf Kopien von `access.log`. Eine davon wurde nachträglich verändert. Welche?
+          en: |
+            `~/data/copies` contains five copies of `access.log`. One of them was changed afterwards. Which one?
+        setup: |
+          # access.log as it was; five copies in an emptied copies directory,
+          # one changed in a single digit (so its size stays the same)
+          m08_restore m08-log "$DATA/access.log"
+          d="$DATA/copies"
+          empty_dir "$d"
+          for i in 1 2 3 4 5; do printf '%s\n' "$(state_get m08-log)" | put_file "$d/access-$i.log"; done
+          bad=$(rand_num 1 5)
+          line=$(rand_num 5 40)
+          printf '%s\n' "$(state_get m08-log)" | awk -v n="$line" 'NR == n { d = substr($0, length($0), 1); $0 = substr($0, 1, length($0) - 1) ((d + 1) % 10) } { print }' | put_file "$d/access-$bad.log"
+          state_set m08-changed-copy "access-$bad.log"
+        objectives:
+          - text: { de: "Name der veränderten Kopie", en: "Name of the changed copy" }
+            answer: true
+            check: |
+              c=$(state_get m08-changed-copy)
+              answer_is "$c" "${c%.log}" "./$c" "copies/$c" || answer_leads_to "$DATA/copies/$c"
+        feedback:
+          - when: answer_is access.log
+            de: "`access.log` ist das Original. Gesucht ist eine der Kopien in `~/data/copies`."
+            en: "`access.log` is the original. One of the copies in `~/data/copies` is wanted."
+        hints:
+          - de: "Alle Kopien sind gleich groß – `ls -l` hilft hier nicht. Du brauchst ein Werkzeug, das den Inhalt vergleicht."
+            en: "All copies have the same size – `ls -l` does not help here. You need a tool that compares the content."
+          - de: "Zwei Wege aus Lektion 5: `sha256sum` für alle Kopien auf einmal – eine Prüfsumme fällt aus der Reihe. Oder `diff` mit dem Original, Kopie für Kopie."
+            en: "Two ways from lesson 5: `sha256sum` for all copies at once – one checksum stands out. Or `diff` with the original, copy by copy."
+          - de: "Die Form: `sha256sum ~/data/copies/*`."
+            en: "The form: `sha256sum ~/data/copies/*`."
+        solution:
+          commands: |
+            cd ~/data/copies
+            sha256sum *
+          note:
+            de: "Vier Zeilen haben dieselbe Prüfsumme, eine weicht ab. `diff ../access.log <Kopie>` zeigt dann die geänderte Zeile."
+            en: "Four lines have the same checksum, one is different. `diff ../access.log <copy>` then shows the changed line."
+        debrief:
+          de: "Genau so prüfen Administratoren, ob Dateien unbemerkt verändert wurden: Prüfsummen vergleichen, dann mit `diff` nachsehen, was sich geändert hat."
+          en: "This is exactly how administrators check whether files were changed unnoticed: compare checksums, then look with `diff` at what changed."
+        tests:
+          pass:
+            - { run: "cd data/copies && sha256sum *", answer_cmd: "state_get m08-changed-copy" }
+            - { answer_cmd: "cd {home}/data/copies && for f in *; do cmp -s \"$f\" ../access.log || echo \"$f\"; done" }
+            - { answer_cmd: "echo {home}/data/copies/$(state_get m08-changed-copy)" }
+            - answer_cmd: echo "~/data/copies/$(state_get m08-changed-copy)"
+              # copies is a link to a system directory: the setup must move the
+              # link aside and must not empty that directory
+              before: mkdir -p {home}/data && rm -rf {home}/data/copies && ln -s /usr/share/doc {home}/data/copies
+          fail:
+            - { answer: access.log, feedback: 0 }
+            - { answer_cmd: "cd {home}/data/copies && for f in *; do cmp -s \"$f\" ../access.log && echo \"$f\"; done | head -n 1", feedback: none }

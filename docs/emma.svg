@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="226" height="18" viewBox="0 0 226 18" role="img" aria-label="Rest in peace, Emma · 18.12.2026">
+  <g fill="#848d97">
+    <g transform="translate(1 2.4)">
+      <ellipse cx="6" cy="8.5" rx="3.4" ry="2.8"/>
+      <ellipse cx="1.9" cy="5" rx="1.2" ry="1.5" transform="rotate(-22 1.9 5)"/>
+      <ellipse cx="4.5" cy="2.5" rx="1.25" ry="1.6" transform="rotate(-7 4.5 2.5)"/>
+      <ellipse cx="7.5" cy="2.5" rx="1.25" ry="1.6" transform="rotate(7 7.5 2.5)"/>
+      <ellipse cx="10.1" cy="5" rx="1.2" ry="1.5" transform="rotate(22 10.1 5)"/>
+    </g>
+    <text x="20" y="13.2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12">Rest in peace, Emma · 18.12.2026</text>
+  </g>
+</svg>

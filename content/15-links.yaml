@@ -1,0 +1,2515 @@
+id: links
+title:
+  de: Links und Inodes
+  en: Links and inodes
+description:
+  de: Verstehen, wie Linux Namen und Dateien trennt, harte und symbolische Links anlegen, Links folgen und reparieren und Links im System erkennen.
+  en: Understand how Linux keeps names and files apart, create hard and symbolic links, follow and repair links and recognise links in the system.
+
+# All practice files live in ~/links, the area of this module (see
+# docs/CURRICULUM.md). Each lesson has its own directory in it. Lesson setups
+# rebuild that directory with m15_reset: the known subdirectories stay in
+# place (a shell inside them stays valid), everything else goes to the trash,
+# so every practice file gets a new inode. Links are created by m15_link and
+# m15_hard, never with plain ln on a path that the learner may have changed.
+# Every task setup creates what its task needs, because after a completed
+# task the app runs only the next task's setup.
+functions: |
+  # the practice area of this module
+  L=$LL_HOME/links
+
+  # ---- practice trees -----------------------------------------------------
+  # m15_reset DIR SUB...: DIR becomes a practice directory whose only
+  # subdirectories are the SUBs (relative to DIR; their parents count, too).
+  # Directories that stay are kept in place, so a shell standing in one stays
+  # valid. Files, links and all other directories go to the trash (remove).
+  m15_reset() {
+    local root=$1 s p
+    shift
+    local -A m15_keep=()
+    for s in "$@"; do
+      p=$s
+      while :; do m15_keep[$p]=1; [[ "$p" == */* ]] || break; p=${p%/*}; done
+    done
+    put_dir "$root" || return 1
+    m15_prune "$root" "" || return 1
+    for s in "${!m15_keep[@]}"; do put_dir "$root/$s" || return 1; done
+  }
+  # m15_prune DIR REL (for m15_reset): keep the directories listed in
+  # m15_keep, move everything else to the trash
+  m15_prune() {
+    local f rel
+    for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      rel=${2:+$2/}${f##*/}
+      if [ -d "$f" ] && [ ! -L "$f" ] && [ -n "${m15_keep[$rel]:-}" ]; then
+        m15_prune "$f" "$rel" || return 1
+      else
+        remove "$f" || return 1
+      fi
+    done
+  }
+  # m15_bytes FILE MIN MAX: a file of the learner with MIN to MAX random bytes
+  m15_bytes() { head -c "$(rand_num "$2" "$3")" /dev/urandom | put_file "$1"; }
+  # m15_link TARGET NAME: NAME becomes a symbolic link to TARGET (whatever
+  # was there goes to the trash), owned by the learner
+  m15_link() {
+    remove "$2" && put_dir "$(dirname -- "$2")" || return 1
+    ln -sT -- "$1" "$2" && chown -h -- "$LL_USER:$LL_USER" "$2"
+  }
+  # m15_hard FILE NAME: NAME becomes another name (hard link) of FILE
+  m15_hard() {
+    remove "$2" && put_dir "$(dirname -- "$2")" || return 1
+    ln -T -- "$1" "$2"
+  }
+
+  # ---- checks ---------------------------------------------------------------
+  # m15_ino F: the inode number of F itself (a symbolic link is not followed)
+  m15_ino() { stat -c %i -- "$1" 2>/dev/null; }
+  # m15_same_file A B: A and B are two names of one inode (no symbolic links)
+  m15_same_file() { [ -f "$1" ] && [ ! -L "$1" ] && [ ! -L "$2" ] && same_inode "$1" "$2"; }
+  # m15_broken_link F: F is a symbolic link whose target does not exist
+  m15_broken_link() { [ -L "$1" ] && [ ! -e "$1" ]; }
+  # m15_keep_sum DIR [NAME...]: a fingerprint of everything in DIR except
+  # its broken links and the entries NAME... directly in DIR (like tree_sum:
+  # names, types, link targets and contents)
+  m15_keep_sum() {
+    local d=$1 n
+    shift
+    [ -d "$d" ] && [ ! -L "$d" ] || { echo none; return 0; }
+    local -a ex=()
+    for n in "$@"; do ex+=(! -path "./$n" ! -path "./$n/*"); done
+    ( cd -- "$d" && { find . -mindepth 1 ! -xtype l "${ex[@]}" -printf '%y %p %l\n'
+                      find . -type f "${ex[@]}" -exec sha256sum -- {} +; } ) |
+      LC_ALL=C sort | sha256sum | cut -c1-64
+  }
+
+  # ---- answers --------------------------------------------------------------
+  # m15_words: the names in the answer, one per line (separated by spaces,
+  # commas or "and"; directories in front and quotes are dropped)
+  m15_words() {
+    answer | tr -d "\"'" | tr ',;' '  ' | tr -s ' ' '\n' | sed 's#/*$##; s#.*/##' |
+      grep -vixE 'and|und|&' | grep -v '^$'
+  }
+  # m15_answer_name NAME: the answer is NAME, one single name (a path that
+  # ends in /NAME counts)
+  m15_answer_name() {
+    local a; a=$(answer | tr -d "\"'"); a=${a%/}
+    [ -n "$a" ] && [[ "$a" != *" "* ]] && { [ "$a" = "$1" ] || [[ "$a" == */"$1" ]]; }
+  }
+  # m15_answer_names NAME...: the answer holds exactly these names, in any order
+  m15_answer_names() {
+    local got want
+    got=$(m15_words | LC_ALL=C sort -u | tr '\n' ' ')
+    want=$(printf '%s\n' "$@" | LC_ALL=C sort -u | tr '\n' ' ')
+    [ -n "$got" ] && [ "$got" = "$want" ]
+  }
+  # m15_answer_has NAME...: one of the names in the answer is one of these
+  m15_answer_has() {
+    local w n
+    w=$(m15_words)
+    for n in "$@"; do printf '%s\n' "$w" | grep -qxF -- "$n" && return 0; done
+    return 1
+  }
+  # m15_answer_ino_in DIR [EXCEPT]: the answer is the inode number of an
+  # entry in DIR (other than EXCEPT)
+  m15_answer_ino_in() {
+    local a f; a=$(answer)
+    [[ "$a" =~ ^[0-9]{1,15}$ ]] || return 1
+    for f in "$1"/* "$1"/.[!.]*; do
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      [ "$f" = "${2:-}" ] && continue
+      [ "$((10#$a))" = "$(m15_ino "$f")" ] && return 0
+    done
+    return 1
+  }
+  # m15_answer_file FILE: the answer is an absolute path (or ~/...) that is
+  # not a link itself and leads to the same real file as FILE (/bin/nano
+  # counts for /usr/bin/nano: /bin is a link, but /bin/nano is not)
+  m15_answer_file() {
+    local a; a=$(answer); a=${a/#\~/$LL_HOME}
+    [[ "$a" == /* ]] && [ -e "$a" ] && [ ! -L "$a" ] &&
+      [ "$(readlink -f -- "$a")" = "$(readlink -f -- "$1")" ]
+  }
+  # m15_answer_link: the answer is an absolute path to a symbolic link
+  m15_answer_link() { local a; a=$(answer); a=${a/#\~/$LL_HOME}; a=${a%/}; [[ "$a" == /* ]] && [ -L "$a" ]; }
+  # m15_answer_relative: the answer is a path that does not start with / or ~
+  m15_answer_relative() { local a; a=$(answer); [ -n "$a" ] && [[ "$a" != /* && "$a" != '~'* ]]; }
+
+  # ---- lesson 1: recipes in ~/links/inodes ------------------------------------
+  m15_menu() { printf 'Menu of the week\nMonday: soup\nTuesday: pizza\nWednesday: lasagna\nThursday: pancakes\n'; }
+  m15_draft() { printf 'Recipe book (draft)\n1. Soup\n2. Pizza\n3. Lasagna\n4. Pancakes\n'; }
+  m15_week44() { printf 'Menu of week 44\nMonday: pizza\nTuesday: soup\n'; }
+  m15_inodes() {
+    local d=$L/inodes
+    put_dir "$L" && m15_reset "$d" archive || return 1
+    printf 'Lasagna\n- 12 sheets of pasta\n- 500 g minced meat\n- 700 g tomatoes\n- 250 g cheese\n' | put_file "$d/lasagna.txt"
+    printf 'Pancakes\n- 200 g flour\n- 300 ml milk\n- 2 eggs\n' | put_file "$d/pancakes.txt"
+    printf 'Pizza\n- 300 g flour\n- 200 ml water\n- 1 tsp salt\n- 1 tsp yeast\n' | put_file "$d/pizza.txt"
+    printf 'Soup\n- 1 l water\n- 3 carrots\n- 1 onion\n' | put_file "$d/soup.txt"
+    m15_menu | put_file "$d/menu.txt"
+    m15_draft | put_file "$d/draft.txt"
+    m15_week44 | put_file "$d/archive/menu-week-44.txt"
+    printf 'Menu of week 45\nMonday: lasagna\nTuesday: pancakes\n' | put_file "$d/archive/menu-week-45.txt"
+  }
+
+  # ---- lesson 2: the office in ~/links/hard -----------------------------------
+  m15_phones() { printf 'Alex Weber     555-0142\nKim Novak      555-0178\nSam Fischer    555-0113\nRobin Kaya     555-0165\n'; }
+  m15_prices() { printf 'Coffee     2.20\nTea        1.80\nCake       3.50\n'; }
+  m15_office() {
+    local d=$L/hard
+    put_dir "$L" && m15_reset "$d" reception archive || return 1
+    m15_phones | put_file "$d/phone-list.txt"
+    m15_prices | put_file "$d/prices.txt"
+  }
+  # m15_contracts: contract.txt and eight contracts in archive; one of them
+  # is another name of contract.txt (m15-twin), one only a copy (m15-copy)
+  m15_contracts() {
+    local d=$L/hard y twin copy i=0
+    local -a years=(2019 2020 2021 2022 2023 2024 2025 2026)
+    local -a names=('Alex Weber' 'Kim Novak' 'Sam Fischer' 'Robin Kaya' 'Lee Brandt' 'Mia Schulz' 'Noah Klein' 'Eli Wagner')
+    local -a streets=('Garden Street' 'Mill Road' 'Station Road' 'Lake View' 'Church Lane' 'Park Avenue' 'River Walk' 'Hill Street')
+    put_dir "$d/archive" || return 1
+    for y in "${years[@]}"; do
+      remove "$d/archive/contract-$y.txt"
+      printf 'Rental contract\nFlat: %s %s\nTenant: %s\nStart: %s-%02d-01\nRent: %s EUR per month\n' \
+        "${streets[$i]}" "$(rand_num 1 40)" "${names[$i]}" "$y" "$(rand_num 1 12)" "$(rand_num 500 990)" | put_file "$d/archive/contract-$y.txt"
+      i=$((i + 1))
+    done
+    remove "$d/contract.txt"
+    printf 'Rental contract\nFlat: Market Square %s\nTenant: Jo Berger\nStart: 2024-%02d-01\nRent: %s EUR per month\n' \
+      "$(rand_num 1 40)" "$(rand_num 1 12)" "$(rand_num 500 990)" | put_file "$d/contract.txt"
+    twin=$(rand_pick "${years[@]}")
+    copy=$(rand_pick "${years[@]}")
+    while [ "$copy" = "$twin" ]; do copy=$(rand_pick "${years[@]}"); done
+    m15_hard "$d/contract.txt" "$d/archive/contract-$twin.txt" || return 1
+    put_file "$d/archive/contract-$copy.txt" < "$d/contract.txt" || return 1
+    state_set m15-twin "contract-$twin.txt"
+    state_set m15-copy "contract-$copy.txt"
+  }
+
+  # ---- lesson 3: rosters and photos in ~/links/soft ---------------------------
+  m15_schedule26() { printf 'Duty roster 2026\nJan: Robin\nFeb: Alex\nMar: Kim\nApr: Sam\n'; }
+  m15_soft() {
+    local d=$L/soft v
+    put_dir "$L" && m15_reset "$d" photos || return 1
+    printf 'Duty roster 2025\nJan: Alex\nFeb: Kim\nMar: Sam\nApr: Robin\n' | put_file "$d/schedule-2025.txt"
+    m15_schedule26 | put_file "$d/schedule-2026.txt"
+    for v in 1 2 3; do printf 'Report, version %s\n' "$v" | put_file "$d/report-v$v.txt"; done
+  }
+  # m15_photos: photos with three to six pictures, photos-link -> photos
+  m15_photos() {
+    local d=$L/soft n
+    empty_dir "$d/photos" || return 1
+    for n in $(shuf -i 1000-9999 -n "$(rand_num 3 6)"); do m15_bytes "$d/photos/IMG_$n.jpg" 2000 6000 || return 1; done
+    m15_link photos "$d/photos-link" || return 1
+    state_set m15-photos "$(tree_sum "$d/photos")"
+  }
+
+  # ---- lesson 4: a small website project in ~/links/paths ---------------------
+  m15_css() { printf 'body { font-family: sans-serif; color: #333; }\nh1 { color: #2a6; }\n'; }
+  # manual -> docs/manual-current -> versions/manual-X.txt (m15-manual)
+  m15_manual() {
+    local d=$L/paths v
+    for v in 1.0 2.0 2.1 2.2 3.0 3.1; do printf 'User manual, version %s\n' "$v" | put_file "$d/docs/versions/manual-$v.txt" || return 1; done
+    v=$(rand_pick 2.0 2.1 2.2 3.0 3.1)
+    m15_link "versions/manual-$v.txt" "$d/docs/manual-current" || return 1
+    m15_link docs/manual-current "$d/manual" || return 1
+    state_set m15-manual "versions/manual-$v.txt"
+  }
+  # current-site -> releases/X (m15-release)
+  m15_current_site() {
+    local d=$L/paths r
+    for r in 2026-09 2026-10 2026-11 2026-12; do printf '<h1>Release %s</h1>\n' "$r" | put_file "$d/releases/$r/index.html" || return 1; done
+    r=$(rand_pick 2026-09 2026-10 2026-11 2026-12)
+    m15_link "releases/$r" "$d/current-site" || return 1
+    state_set m15-release "$r"
+  }
+  # today.txt -> notes/day-N.txt (m15-today), archive without today.txt
+  m15_today() {
+    local d=$L/paths n
+    put_dir "$d/archive" || return 1
+    remove "$d/archive/today.txt"
+    for n in 1 2 3 4 5; do printf 'Day %s: notes of the team meeting\n' "$n" | put_file "$d/notes/day-$n.txt" || return 1; done
+    n=$(rand_num 1 5)
+    m15_link "notes/day-$n.txt" "$d/today.txt" || return 1
+    state_set m15-today "$n"
+  }
+  m15_paths() {
+    local d=$L/paths
+    put_dir "$L" && m15_reset "$d" docs/versions site shared notes archive \
+      releases/2026-09 releases/2026-10 releases/2026-11 releases/2026-12 || return 1
+    printf '<html>\n<head><link rel="stylesheet" href="style.css"></head>\n<body><img src="logo.png"><h1>Welcome</h1></body>\n</html>\n' | put_file "$d/site/index.html"
+    m15_css | put_file "$d/shared/style.css"
+    m15_bytes "$d/shared/logo.png" 800 2000
+    m15_manual && m15_current_site && m15_today
+  }
+
+  # ---- lesson 5: the files of a band in ~/links/broken ------------------------
+  # Broken links: lyrics.txt (m15-lyrics: its target), setlist.txt and
+  # band-photo.jpg directly in broken, and at least one in playlists. Working
+  # links: stage.jpg and at least one in playlists. m15-keep: everything
+  # except the broken links (m15_keep_sum).
+  m15_broken() {
+    local d=$L/broken s p list
+    local -a songs=(night-train river-song city-lights paper-moon last-call)
+    put_dir "$L" && m15_reset "$d" lyrics setlists photos music playlists/rock playlists/quiet || return 1
+    s=$(rand_pick "${songs[@]}")
+    for p in "${songs[@]}"; do
+      [ "$p" = "$s" ] || printf 'Lyrics: %s\n(verse 1)\n(chorus)\n' "$p" | put_file "$d/lyrics/$p.txt"
+    done
+    m15_link "lyrics/$s.txt" "$d/lyrics.txt" || return 1
+    state_set m15-lyrics "lyrics/$s.txt"
+    printf 'Set list April 2026\n1. night-train\n2. river-song\n3. last-call\n' | put_file "$d/setlists/april-2026.txt"
+    m15_link setlists/may-2026.txt "$d/setlist.txt" || return 1
+    for p in band-2026 stage crowd; do m15_bytes "$d/photos/$p.jpg" 2000 6000 || return 1; done
+    m15_link old/band.jpg "$d/band-photo.jpg" || return 1
+    m15_link photos/stage.jpg "$d/stage.jpg" || return 1
+    # some songs are missing in music, so some playlist entries are broken
+    while :; do
+      for p in "${songs[@]}"; do remove "$d/music/$p.mp3"; done
+      for p in $(shuf -n "$(rand_num 2 4)" -e "${songs[@]}"); do m15_bytes "$d/music/$p.mp3" 3000 8000 || return 1; done
+      for list in rock quiet; do
+        for p in "$d/playlists/$list"/*; do { [ -e "$p" ] || [ -L "$p" ]; } && remove "$p"; done
+        for p in $(shuf -n "$(rand_num 2 3)" -e "${songs[@]}"); do
+          m15_link "../../music/$p.mp3" "$d/playlists/$list/$p.mp3" || return 1
+        done
+      done
+      [ -n "$(find "$d/playlists" -xtype l)" ] && [ -n "$(find "$d/playlists" -type l ! -xtype l)" ] && break
+    done
+    state_set m15-keep "$(m15_keep_sum "$d")"
+  }
+
+  # ---- lesson 7: review in ~/links/review -------------------------------------
+  m15_review_data() {
+    local d=$L/review/data i
+    put_dir "$L/review" && m15_reset "$d" || return 1
+    {
+      echo 'date,temperature,humidity'
+      for i in 1 2 3 4 5; do printf '2026-12-%02d,%s.%s,%s\n' "$i" "$(rand_num 0 9)" "$(rand_num 0 9)" "$(rand_num 60 95)"; done
+    } | put_file "$d/measurements.csv"
+  }
+  m15_review_app() {
+    local a=$L/review/app v
+    put_dir "$L/review" && m15_reset "$a" releases/1.4 releases/1.5 || return 1
+    for v in 1.4 1.5; do
+      printf '<h1>Shop %s</h1>\n' "$v" | put_file "$a/releases/$v/index.html"
+      printf 'version=%s\nport=8080\n' "$v" | put_file "$a/releases/$v/app.conf"
+    done
+    m15_link releases/1.4 "$a/current" || return 1
+    state_set m15-r14 "$(tree_sum "$a/releases/1.4")"
+  }
+  m15_review_www() {
+    local r=$L/review
+    put_dir "$r" && m15_reset "$r/www" && m15_reset "$r/assets" || return 1
+    printf 'body { margin: 0; font-family: sans-serif; }\n' | put_file "$r/assets/style.css"
+    printf '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">\n<circle cx="32" cy="32" r="30" fill="#2a6"/>\n</svg>\n' | put_file "$r/assets/logo.svg"
+    printf '<html>\n<head><link rel="stylesheet" href="style.css"></head>\n<body><img src="logo.svg"><h1>Team page</h1></body>\n</html>\n' | put_file "$r/www/index.html"
+    m15_link ../assets/style.css "$r/www/style.css" || return 1
+    m15_link assets/logo.svg "$r/www/logo.svg" || return 1
+  }
+  # m15_review_photos: eight photos; two of them are one inode (m15-twins),
+  # two others have a second name in backup (m15-decoys)
+  m15_review_photos() {
+    local r=$L/review n
+    local -a nums
+    put_dir "$r" && m15_reset "$r/photos" && m15_reset "$r/backup" || return 1
+    nums=($(shuf -i 1000-9999 -n 8))
+    for n in "${nums[@]}"; do m15_bytes "$r/photos/img-$n.jpg" 3000 9000 || return 1; done
+    m15_hard "$r/photos/img-${nums[0]}.jpg" "$r/photos/img-${nums[1]}.jpg" || return 1
+    m15_hard "$r/photos/img-${nums[2]}.jpg" "$r/backup/img-${nums[2]}.jpg" || return 1
+    m15_hard "$r/photos/img-${nums[3]}.jpg" "$r/backup/img-${nums[3]}.jpg" || return 1
+    state_set m15-twins "img-${nums[0]}.jpg img-${nums[1]}.jpg"
+    state_set m15-decoys "img-${nums[2]}.jpg img-${nums[3]}.jpg"
+  }
+  # m15_review_old: old with an empty directory, a link docs -> ../manuals,
+  # two or three broken links, two files and a working link
+  m15_review_old() {
+    local r=$L/review o=$L/review/old p
+    put_dir "$r" && m15_reset "$o" empty && m15_reset "$r/manuals" || return 1
+    remove "$r/archive"
+    m15_bytes "$r/manuals/router.pdf" 3000 6000
+    m15_bytes "$r/manuals/printer.pdf" 3000 6000
+    printf 'Call the plumber on Monday.\n' | put_file "$o/notes.txt"
+    printf 'Old todo list\n- clean the cellar\n- sell the bike\n' | put_file "$o/todo.txt"
+    m15_link notes.txt "$o/latest-notes.txt" || return 1
+    m15_link ../manuals "$o/docs" || return 1
+    for p in $(shuf -n "$(rand_num 2 3)" -e report-2023.pdf report-2024.pdf invoice-2024.pdf party.jpg); do
+      m15_link "../archive/$p" "$o/$p" || return 1
+    done
+    state_set m15-manuals "$(tree_sum "$r/manuals")"
+    state_set m15-old-keep "$(m15_keep_sum "$o" empty docs)"
+  }
+
+lessons:
+  # --------------------------------------------------------------- 15.1 --
+  - id: inodes
+    title:
+      de: Die Inode einer Datei anzeigen
+      en: Showing the inode of a file
+    explain:
+      de: |
+        Unter Linux sind der Name einer Datei und die Datei selbst getrennt. Alles über die Datei – Größe, Besitzer, Rechte, Zeiten und wo ihre Daten liegen – steht in ihrer **Inode** (*index node*). Jede Inode hat eine Nummer. Der Name steht im Verzeichnis: Ein Verzeichnis ist eine Liste, und jeder **Verzeichniseintrag** (englisch *directory entry*) verbindet einen Namen mit einer Inode-Nummer. Jedes **Dateisystem** (englisch *file system*), also jeder Speicherbereich wie eine Festplatte, nummeriert seine Inodes selbst.
+
+        `ls -i` zeigt die Inode-Nummer vor jedem Namen:
+
+        ```
+        {user}@rootcamp:~/links/inodes$ ls -i soup.txt pizza.txt
+        131592 pizza.txt  131593 soup.txt
+        ```
+
+        `stat` zeigt sie hinter `Inode:`. Dahinter steht bei `Links:` die **Linkzahl** (englisch *link count*): wie viele Namen auf diese Inode verweisen:
+
+        ```
+        {user}@rootcamp:~/links/inodes$ stat soup.txt
+          File: soup.txt
+          Size: 39              Blocks: 8          IO Block: 4096   regular file
+        Device: 254,1   Inode: 131593      Links: 1
+        Access: (0644/-rw-r--r--)  Uid: ( 1000/ {user})   Gid: ( 1000/ {user})
+        Access: 2026-12-19 14:21:53.697519921 +0100
+        Modify: 2026-12-19 14:21:53.697519921 +0100
+        Change: 2026-12-19 14:21:53.697519921 +0100
+         Birth: 2026-12-19 14:21:53.697519921 +0100
+        ```
+
+        Bei dir stehen andere Nummern.
+      en: |
+        On Linux, the name of a file and the file itself are kept apart. Everything about the file – size, owner, permissions, times and where its data is – is stored in its **inode** (*index node*). Every inode has a number. The name is stored in the directory: a directory is a list, and each **directory entry** connects a name with an inode number. Each **file system**, that is each storage area such as a disk, numbers its inodes itself.
+
+        `ls -i` shows the inode number in front of each name:
+
+        ```
+        {user}@rootcamp:~/links/inodes$ ls -i soup.txt pizza.txt
+        131592 pizza.txt  131593 soup.txt
+        ```
+
+        `stat` shows it after `Inode:`. Next to it, `Links:` shows the **link count**: how many names point to this inode:
+
+        ```
+        {user}@rootcamp:~/links/inodes$ stat soup.txt
+          File: soup.txt
+          Size: 39              Blocks: 8          IO Block: 4096   regular file
+        Device: 254,1   Inode: 131593      Links: 1
+        Access: (0644/-rw-r--r--)  Uid: ( 1000/ {user})   Gid: ( 1000/ {user})
+        Access: 2026-12-19 14:21:53.697519921 +0100
+        Modify: 2026-12-19 14:21:53.697519921 +0100
+        Change: 2026-12-19 14:21:53.697519921 +0100
+         Birth: 2026-12-19 14:21:53.697519921 +0100
+        ```
+
+        Your numbers are different.
+    more:
+      de: |
+        **Warum `mv` so schnell ist:** Innerhalb eines Dateisystems ändert `mv` nur den Verzeichniseintrag. Die Daten bleiben, wo sie sind. Darum ist `mv` auch bei einer 10 GB großen Datei sofort fertig. Zwischen zwei Dateisystemen muss `mv` dagegen kopieren und danach löschen.
+
+        **Inodes können ausgehen:** Beim Anlegen eines Dateisystems wird festgelegt, wie viele Inodes es hat. `df -i` zeigt, wie viele belegt sind:
+
+        ```
+        {user}@rootcamp:~$ df -i /
+        Filesystem      Inodes IUsed   IFree IUse% Mounted on
+        /dev/vda1      1040384 26130 1014254    3% /
+        ```
+
+        Sind alle belegt, meldet Linux `No space left on device`, obwohl `df -h` noch freien Platz zeigt. Das passiert bei Millionen winziger Dateien.
+
+        **Die zweite Spalte von `ls -l`** ist dieselbe Zahl wie `Links:` bei `stat`.
+      en: |
+        **Why `mv` is so fast:** inside one file system, `mv` only changes the directory entry. The data stays where it is. That is why `mv` is done at once, even with a 10 GB file. Between two file systems, however, `mv` has to copy and then delete.
+
+        **Inodes can run out:** when a file system is created, the number of its inodes is fixed. `df -i` shows how many are used:
+
+        ```
+        {user}@rootcamp:~$ df -i /
+        Filesystem      Inodes IUsed   IFree IUse% Mounted on
+        /dev/vda1      1040384 26130 1014254    3% /
+        ```
+
+        When all of them are used, Linux reports `No space left on device`, although `df -h` still shows free space. This happens with millions of tiny files.
+
+        **The second column of `ls -l`** is the same number as `Links:` in `stat`.
+    glossary:
+      - term: inode
+        de: "Datensatz im Dateisystem, der alles über eine Datei speichert: Größe, Besitzer, Rechte, Zeiten und wo die Daten liegen. Nur der Name steht nicht darin. Jede Inode hat eine Nummer (`ls -i`)."
+        en: "A record in the file system that stores everything about a file: size, owner, permissions, times and where the data is. Only the name is not in it. Every inode has a number (`ls -i`)."
+      - term: file system
+        de: "Dateisystem – ein Speicherbereich, der seine Dateien und Inode-Nummern selbst verwaltet, z. B. die virtuelle Festplatte (`/`) oder `/tmp` im Arbeitsspeicher."
+        en: "A storage area that manages its own files and inode numbers, e.g. the virtual disk (`/`) or `/tmp` in memory."
+      - term: directory entry
+        de: "Verzeichniseintrag – ein Name in einem Verzeichnis, der auf eine Inode-Nummer verweist."
+        en: "A name in a directory that points to an inode number."
+      - term: link count
+        de: "Linkzahl – wie viele Namen auf eine Inode verweisen. `stat` zeigt sie hinter `Links:`, `ls -l` in der zweiten Spalte."
+        en: "How many names point to an inode. `stat` shows it after `Links:`, `ls -l` in the second column."
+    reference:
+      - { cmd: "ls -i", de: "zeigt vor jedem Namen die Inode-Nummer", en: "shows the inode number in front of each name" }
+      - { cmd: "ls -li", de: "lange Liste mit der Inode-Nummer vorne", en: "long listing with the inode number in front" }
+      - { cmd: "ls -id DIR", de: "Inode-Nummer des Verzeichnisses selbst, nicht seines Inhalts", en: "inode number of the directory itself, not of its contents" }
+      - { cmd: "stat FILE", de: "zeigt `Inode:` (die Nummer) und `Links:` (die Anzahl der Namen)", en: "shows `Inode:` (the number) and `Links:` (the number of names)" }
+      - { cmd: "df -i", de: "wie viele Inodes jedes Dateisystem hat und wie viele belegt sind", en: "how many inodes each file system has and how many are used" }
+    setup: m15_inodes
+    tasks:
+      - id: number
+        goal:
+          de: |
+            Zeige mit `ls -i` die Inode-Nummern der Dateien in `~/links/inodes`. Welche Inode-Nummer hat `lasagna.txt`?
+          en: |
+            Show the inode numbers of the files in `~/links/inodes` with `ls -i`. Which inode number does `lasagna.txt` have?
+        objectives:
+          - text: { de: "Inode-Nummer von `lasagna.txt`", en: "Inode number of `lasagna.txt`" }
+            answer: true
+            check: answer_is_number "$(m15_ino "$L/inodes/lasagna.txt")"
+        feedback:
+          - when: m15_answer_ino_in "$L/inodes" "$L/inodes/lasagna.txt"
+            de: "Diese Nummer gehört zu einem anderen Eintrag in `inodes`. Bei `ls -i` steht die Nummer vor dem Namen, nicht dahinter."
+            en: "This number belongs to another entry in `inodes`. With `ls -i`, the number comes before the name, not after it."
+          - when: |
+              i=$(m15_ino "$L/inodes/lasagna.txt")
+              [ -n "$i" ] && ! answer_is_number "$i" && answer_matches "(^|[^0-9])$i([^0-9]|$)"
+            de: "Die richtige Nummer steht in deiner Antwort, aber noch etwas anderes dazu. Gefragt ist nur die Nummer."
+            en: "The right number is in your answer, but together with something else. Only the number is wanted."
+        hints:
+          - de: "Wechsle mit `cd ~/links/inodes` in das Verzeichnis und tippe `ls -i`."
+            en: "Change into the directory with `cd ~/links/inodes` and type `ls -i`."
+          - de: "Jeder Name hat links neben sich seine Nummer. Nur für eine Datei: `ls -i lasagna.txt`."
+            en: "Each name has its number to the left of it. For one file only: `ls -i lasagna.txt`."
+        solution:
+          commands: |
+            cd ~/links/inodes
+            ls -i
+          note:
+            de: "`-i` steht für *inode*. `stat lasagna.txt` zeigt dieselbe Nummer hinter `Inode:`."
+            en: "`-i` stands for *inode*. `stat lasagna.txt` shows the same number after `Inode:`."
+        debrief:
+          de: "Eine Inode-Nummer ist nur innerhalb eines Dateisystems eindeutig. `/tmp` ist hier ein eigenes Dateisystem im Arbeitsspeicher – dort kann dieselbe Nummer noch einmal vorkommen."
+          en: "An inode number is only unique inside one file system. Here, `/tmp` is a file system of its own, in memory – the same number can appear there again."
+        tests:
+          pass:
+            - run: ls -i ~/links/inodes
+              answer_cmd: stat -c %i {home}/links/inodes/lasagna.txt
+            - answer_cmd: ls -i {home}/links/inodes/lasagna.txt | awk '{print $1}'
+            - before: rm -rf {home}/links && ln -s /etc {home}/links
+              answer_cmd: stat -c %i {home}/links/inodes/lasagna.txt
+            - answer_cmd: printf '00%s' "$(stat -c %i {home}/links/inodes/lasagna.txt)"
+          fail:
+            - answer_cmd: stat -c %i {home}/links/inodes/pizza.txt
+              feedback: 0
+            - answer_cmd: ls -i {home}/links/inodes/lasagna.txt | sed 's#{home}/links/inodes/##'
+              feedback: 1
+            - answer: lasagna.txt
+              feedback: none
+
+      - id: count
+        goal:
+          de: |
+            `stat` zeigt hinter `Links:`, wie viele Namen eine Inode hat. Wie viele Namen hat `menu.txt` in `~/links/inodes`?
+          en: |
+            `stat` shows after `Links:` how many names an inode has. How many names does `menu.txt` in `~/links/inodes` have?
+        setup: |
+          d=$L/inodes
+          put_dir "$d/archive"
+          remove "$d/menu.txt" "$d/archive/menu-latest.txt" "$d/archive/menu-week-51.txt" "$d/archive/kitchen.txt" \
+            "$d/archive/printout.txt" "$d/archive/fridge.txt" "$d/archive/menu-board.txt"
+          m15_menu | put_file "$d/menu.txt"
+          for n in $(shuf -n "$(rand_num 1 5)" -e menu-latest.txt menu-week-51.txt kitchen.txt printout.txt fridge.txt menu-board.txt); do
+            m15_hard "$d/menu.txt" "$d/archive/$n" || exit 1
+          done
+        objectives:
+          - text: { de: "Anzahl der Namen von `menu.txt`", en: "Number of names of `menu.txt`" }
+            answer: true
+            check: answer_is_number "$(stat -c %h "$L/inodes/menu.txt" 2>/dev/null)"
+        feedback:
+          - when: answer_is_number "$(m15_ino "$L/inodes/menu.txt")"
+            de: "Das ist die Inode-Nummer. Gefragt ist die Zahl hinter `Links:`."
+            en: "That is the inode number. The question is about the number after `Links:`."
+          - when: answer_is_number 1 && [ "$(stat -c %h "$L/inodes/menu.txt" 2>/dev/null)" -gt 1 ]
+            de: "Im Verzeichnis `inodes` steht `menu.txt` nur einmal. `stat` zählt aber alle Namen dieser Inode, auch die in anderen Verzeichnissen."
+            en: "In the directory `inodes`, `menu.txt` appears only once. But `stat` counts all names of this inode, also those in other directories."
+        hints:
+          - de: "Tippe `stat ~/links/inodes/menu.txt` und lies die dritte Zeile."
+            en: "Type `stat ~/links/inodes/menu.txt` and read the third line."
+          - de: "Die dritte Zeile sieht so aus: `Device: … Inode: … Links: …`. Gefragt ist die Zahl ganz rechts. `ls -l` zeigt sie in der zweiten Spalte."
+            en: "The third line looks like this: `Device: … Inode: … Links: …`. The number on the far right is what you need. `ls -l` shows it in the second column."
+        solution:
+          commands: |
+            stat ~/links/inodes/menu.txt
+          note:
+            de: "Die Zahl hinter `Links:` zählt alle Namen, die auf diese Inode verweisen. Die anderen Namen liegen in `archive`."
+            en: "The number after `Links:` counts all names that point to this inode. The other names are in `archive`."
+        debrief:
+          de: "Eine Datei kann mehrere Namen haben, auch in verschiedenen Verzeichnissen. `ls -i archive` zeigt, welche Namen dieselbe Nummer haben. Wie du selbst einen Namen hinzufügst, zeigt die nächste Lektion."
+          en: "A file can have several names, also in different directories. `ls -i archive` shows which names have the same number. The next lesson shows how to add a name yourself."
+        tests:
+          pass:
+            - answer_cmd: stat -c %h {home}/links/inodes/menu.txt
+            - run: ls -l ~/links/inodes/menu.txt
+              answer_cmd: ls -l {home}/links/inodes/menu.txt | awk '{print $2}'
+            - answer_cmd: find {home}/links/inodes -samefile {home}/links/inodes/menu.txt | wc -l
+          fail:
+            - answer: "1"
+              feedback: 1
+            - answer_cmd: stat -c %i {home}/links/inodes/menu.txt
+              feedback: 0
+
+      - id: directory
+        goal:
+          de: |
+            Auch ein Verzeichnis hat eine Inode. Welche Inode-Nummer hat das Verzeichnis `~/links/inodes/archive` selbst?
+          en: |
+            A directory has an inode, too. Which inode number does the directory `~/links/inodes/archive` itself have?
+        setup: |
+          put_dir "$L/inodes/archive"
+          m15_week44 | ensure_file "$L/inodes/archive/menu-week-44.txt"
+        objectives:
+          - text: { de: "Inode-Nummer des Verzeichnisses `archive`", en: "Inode number of the directory `archive`" }
+            answer: true
+            check: answer_is_number "$(m15_ino "$L/inodes/archive")"
+        feedback:
+          - when: m15_answer_ino_in "$L/inodes/archive"
+            de: "Das ist die Nummer einer Datei in `archive`. Gefragt ist die Nummer des Verzeichnisses selbst."
+            en: "That is the number of a file in `archive`. The question is about the directory itself."
+          - when: answer_is_number "$(m15_ino "$L/inodes")"
+            de: "Das ist die Nummer von `inodes`, dem Verzeichnis, in dem `archive` liegt. Gefragt ist `archive` selbst."
+            en: "That is the number of `inodes`, the directory that holds `archive`. The question is about `archive` itself."
+        hints:
+          - de: "`ls -i archive` zeigt den Inhalt von `archive`, also die Nummern der Dateien darin."
+            en: "`ls -i archive` shows the contents of `archive`, so the numbers of the files in it."
+          - de: "Bei `ls -l` sorgt `-d` dafür, dass das Verzeichnis selbst gezeigt wird (Modul 2). Mit `-i` klappt das genauso. `stat` zeigt ein Verzeichnis auch ohne Option."
+            en: "With `ls -l`, `-d` shows the directory itself (module 2). This works with `-i` in the same way. `stat` shows a directory without any option, too."
+        solution:
+          commands: |
+            cd ~/links/inodes
+            ls -id archive
+          note:
+            de: "`-d` zeigt das Verzeichnis selbst statt seines Inhalts. `stat archive` geht auch."
+            en: "`-d` shows the directory itself instead of its contents. `stat archive` works, too."
+        debrief:
+          de: "Ein Verzeichnis ist eine Inode, deren Inhalt eine Liste aus Namen und Inode-Nummern ist. Die Daten der Dateien liegen nicht darin."
+          en: "A directory is an inode whose content is a list of names and inode numbers. The data of the files is not in it."
+        tests:
+          pass:
+            - answer_cmd: stat -c %i {home}/links/inodes/archive
+            - run: cd ~/links/inodes && ls -id archive
+              answer_cmd: ls -id {home}/links/inodes/archive | awk '{print $1}'
+            - run: cd ~/links/inodes/archive && ls -ia
+              answer_cmd: ls -ia {home}/links/inodes/archive/ | awk '$2 == "." {print $1}'
+          fail:
+            - answer_cmd: ls -i {home}/links/inodes/archive | head -n 1 | awk '{print $1}'
+              feedback: 0
+            - answer_cmd: stat -c %i {home}/links/inodes
+              feedback: 1
+            - run: cd ~/links/inodes && ls -id
+              answer_cmd: cd {home}/links/inodes && ls -id | awk '{print $1}'
+              feedback: 1
+            - answer_cmd: stat -c %i {home}/links
+              feedback: none
+
+      - id: rename
+        goal:
+          de: |
+            Benenne in `~/links/inodes` die Datei `draft.txt` in `recipe-book.txt` um. Vergleiche vorher und nachher mit `ls -i`: Die Inode-Nummer soll dieselbe bleiben.
+          en: |
+            In `~/links/inodes`, rename `draft.txt` to `recipe-book.txt`. Compare before and after with `ls -i`: the inode number must stay the same.
+        setup: |
+          d=$L/inodes
+          remove "$d/recipe-book.txt"
+          if [ ! -f "$d/draft.txt" ] || [ -L "$d/draft.txt" ]; then m15_draft | put_file "$d/draft.txt"; fi
+          state_set m15-draft "$(m15_ino "$d/draft.txt")"
+        objectives:
+          - text: { de: "`recipe-book.txt` hat die Inode, die `draft.txt` hatte", en: "`recipe-book.txt` has the inode that `draft.txt` had" }
+            check: |
+              f=$L/inodes/recipe-book.txt
+              [ -f "$f" ] && [ ! -L "$f" ] && [ "$(m15_ino "$f")" = "$(state_get m15-draft)" ]
+          - text: { de: "`draft.txt` gibt es nicht mehr", en: "`draft.txt` no longer exists" }
+            check: '[ ! -e "$L/inodes/draft.txt" ] && [ ! -L "$L/inodes/draft.txt" ]'
+        feedback:
+          - when: |
+              f=$L/inodes/recipe-book.txt
+              { [ -e "$f" ] || [ -L "$f" ]; } && [ "$(m15_ino "$f")" != "$(state_get m15-draft)" ]
+            de: "`recipe-book.txt` hat eine neue Inode-Nummer. Das ist eine Kopie, nicht die umbenannte Datei."
+            en: "`recipe-book.txt` has a new inode number. That is a copy, not the renamed file."
+          - when: |
+              d=$L/inodes
+              [ ! -e "$d/draft.txt" ] && [ ! -L "$d/draft.txt" ] && [ ! -e "$d/recipe-book.txt" ] && [ ! -L "$d/recipe-book.txt" ]
+            de: "`draft.txt` ist weg, aber in `inodes` gibt es keine `recipe-book.txt`. Vielleicht ist der neue Name anders geschrieben, oder die Datei liegt in einem anderen Verzeichnis."
+            en: "`draft.txt` is gone, but there is no `recipe-book.txt` in `inodes`. Maybe the new name is spelt differently, or the file is in another directory."
+        hints:
+          - de: "Merke dir mit `ls -i` die Nummer von `draft.txt`. Welcher Befehl aus Modul 5 benennt Dateien um?"
+            en: "Note the number of `draft.txt` with `ls -i`. Which command from module 5 renames files?"
+          - de: "Umbenennen heißt unter Linux verschieben: `mv ALT NEU`. `cp` legt dagegen eine neue Datei mit neuer Inode an."
+            en: "On Linux, renaming means moving: `mv OLD NEW`. `cp`, however, creates a new file with a new inode."
+        solution:
+          commands: |
+            cd ~/links/inodes
+            ls -i draft.txt
+            mv draft.txt recipe-book.txt
+            ls -i recipe-book.txt
+          note:
+            de: "`mv` ändert nur den Verzeichniseintrag: Der neue Name zeigt auf dieselbe Inode. Jeder andere Weg, der die Inode behält, zählt auch."
+            en: "`mv` only changes the directory entry: the new name points to the same inode. Any other way that keeps the inode counts, too."
+        debrief:
+          de: "Darum ist `mv` innerhalb eines Dateisystems sofort fertig, egal wie groß die Datei ist. `cp` muss dagegen alle Daten in eine neue Inode schreiben."
+          en: "That is why `mv` is done at once inside one file system, no matter how big the file is. `cp`, however, has to write all the data into a new inode."
+        tests:
+          pass:
+            - run: cd ~/links/inodes && mv draft.txt recipe-book.txt
+            - run: mv -v ~/links/inodes/draft.txt ~/links/inodes/recipe-book.txt
+            - run: cd ~/links/inodes && ln draft.txt recipe-book.txt && rm draft.txt
+          fail:
+            - run: cd ~/links/inodes && cp draft.txt recipe-book.txt && rm draft.txt
+              feedback: 0
+            - run: cp ~/links/inodes/draft.txt ~/links/inodes/recipe-book.txt
+              feedback: 0
+            - run: cd ~/links/inodes && mv draft.txt recipe_book.txt
+              feedback: 1
+
+  # --------------------------------------------------------------- 15.2 --
+  - id: hard
+    title:
+      de: Einer Datei einen zweiten Namen geben
+      en: Giving a file a second name
+    explain:
+      de: |
+        `ln` (*link*) gibt einer Datei einen weiteren Namen. Dieser zweite Name heißt **harter Link** (englisch *hard link*):
+
+        ```
+        {user}@rootcamp:~/links/hard$ ln prices.txt prices-shop.txt
+        {user}@rootcamp:~/links/hard$ ls -li prices.txt prices-shop.txt
+        131600 -rw-r--r-- 2 {user} {user} 48 Dec 19 14:21 prices-shop.txt
+        131600 -rw-r--r-- 2 {user} {user} 48 Dec 19 14:21 prices.txt
+        ```
+
+        Erst kommt die vorhandene Datei, dann der neue Name – wie bei `cp`. Beide Namen zeigen auf dieselbe Inode, und die `2` zählt die Namen. Es gibt kein Original und keine Kopie: Änderst du den Inhalt unter einem Namen, siehst du die Änderung auch unter dem anderen. `rm` löscht nur einen Namen. Die Daten verschwinden erst mit dem letzten Namen.
+
+        Harte Links gehen nur innerhalb eines Dateisystems: Ein Verzeichniseintrag speichert nur die Inode-Nummer, und die gilt nur dort. `/tmp` ist hier ein eigenes Dateisystem. Für Verzeichnisse gibt es keine harten Links.
+      en: |
+        `ln` (*link*) gives a file another name. This second name is called a **hard link**:
+
+        ```
+        {user}@rootcamp:~/links/hard$ ln prices.txt prices-shop.txt
+        {user}@rootcamp:~/links/hard$ ls -li prices.txt prices-shop.txt
+        131600 -rw-r--r-- 2 {user} {user} 48 Dec 19 14:21 prices-shop.txt
+        131600 -rw-r--r-- 2 {user} {user} 48 Dec 19 14:21 prices.txt
+        ```
+
+        First the existing file, then the new name – as with `cp`. Both names point to the same inode, and the `2` counts the names. There is no original and no copy: if you change the content under one name, you see the change under the other one, too. `rm` only deletes a name. The data disappears with the last name.
+
+        Hard links only work inside one file system: a directory entry only stores the inode number, and it only applies there. Here, `/tmp` is a file system of its own. Directories cannot have hard links.
+    more:
+      de: |
+        **Warum keine harten Links auf Verzeichnisse?** Sonst könnte ein Verzeichnis in sich selbst liegen, und Programme wie `find` würden endlos suchen. Für Verzeichnisse gibt es symbolische Links (nächste Lektion).
+
+        **Die Linkzahl von Verzeichnissen:** `ls -ld` zeigt bei einem Verzeichnis mindestens 2: seinen Namen im übergeordneten Verzeichnis und den Eintrag `.` in ihm selbst. Jedes Unterverzeichnis zählt mit seinem `..` eins dazu.
+
+        **Weitere Wege:** `cp -l` legt harte Links statt Kopien an. `unlink NAME` löscht genau einen Namen, wie `rm`.
+
+        **Gelöscht, aber noch offen:** Hat ein Programm die Datei geöffnet, bleiben ihre Daten auch nach dem letzten `rm`, bis das Programm sie schließt. Darum wird manchmal kein Platz frei, obwohl eine große Datei gelöscht ist.
+      en: |
+        **Why no hard links to directories?** Otherwise a directory could be inside itself, and programs like `find` would search forever. For directories there are symbolic links (next lesson).
+
+        **The link count of directories:** for a directory, `ls -ld` shows at least 2: its name in the parent directory and the entry `.` inside it. Each subdirectory adds one with its `..`.
+
+        **Other ways:** `cp -l` creates hard links instead of copies. `unlink NAME` deletes exactly one name, like `rm`.
+
+        **Deleted, but still open:** if a program has opened the file, its data stays after the last `rm` until the program closes it. That is why sometimes no space is freed although a big file was deleted.
+    glossary:
+      - term: hard link
+        de: "Harter Link – ein weiterer Name für dieselbe Inode. Alle Namen sind gleichwertig; die Daten bleiben, bis der letzte Name gelöscht ist. Geht nur innerhalb eines Dateisystems und nicht für Verzeichnisse."
+        en: "Another name for the same inode. All names are equal; the data stays until the last name is deleted. Only works inside one file system and not for directories."
+    reference:
+      - { cmd: "ln FILE NAME", de: "legt einen harten Link an: NAME wird ein weiterer Name von FILE", en: "creates a hard link: NAME becomes another name of FILE" }
+      - { cmd: "ln FILE DIR/NAME", de: "der neue Name liegt in einem anderen Verzeichnis", en: "the new name is in another directory" }
+      - { cmd: "find DIR -samefile FILE", de: "findet alle Namen, die zur Inode von FILE gehören", en: "finds all names that belong to the inode of FILE" }
+      - { cmd: "rm NAME", de: "löscht einen Namen; die Daten erst mit dem letzten Namen", en: "deletes a name; the data only goes with the last name" }
+    setup: m15_office
+    tasks:
+      - id: first
+        goal:
+          de: |
+            Gib `phone-list.txt` in `~/links/hard` mit `ln` den zweiten Namen `contacts.txt`. Prüfe mit `ls -li`: Beide Namen haben dieselbe Inode-Nummer, und die Linkzahl ist 2.
+          en: |
+            In `~/links/hard`, give `phone-list.txt` the second name `contacts.txt` with `ln`. Check with `ls -li`: both names have the same inode number, and the link count is 2.
+        setup: |
+          remove "$L/hard/contacts.txt"
+          [ -f "$L/hard/phone-list.txt" ] && [ ! -L "$L/hard/phone-list.txt" ] || m15_phones | put_file "$L/hard/phone-list.txt"
+        objectives:
+          - text: { de: "`contacts.txt` ist ein zweiter Name von `phone-list.txt`", en: "`contacts.txt` is a second name of `phone-list.txt`" }
+            check: m15_same_file "$L/hard/contacts.txt" "$L/hard/phone-list.txt"
+        feedback:
+          - when: '[ -L "$L/hard/contacts.txt" ]'
+            de: "`contacts.txt` ist ein symbolischer Link (`ln -s`), kein zweiter Name derselben Inode."
+            en: "`contacts.txt` is a symbolic link (`ln -s`), not a second name of the same inode."
+          - when: |
+              f=$L/hard/contacts.txt
+              [ -f "$f" ] && [ ! -L "$f" ] && ! same_inode "$f" "$L/hard/phone-list.txt"
+            de: "`contacts.txt` hat eine eigene Inode-Nummer – das ist eine Kopie, kein zweiter Name."
+            en: "`contacts.txt` has an inode number of its own – that is a copy, not a second name."
+          - when: |
+              last_exit_is 1 && [ ! -e "$L/hard/contacts.txt" ] &&
+                last_cmd_matches '(^|[;&|[:space:]])ln[[:space:]]+(-[^[:space:]]+[[:space:]]+)*[^[:space:]]*contacts\.txt[[:space:]]+[^[:space:]]*phone-list\.txt'
+            de: "Die Reihenfolge ist vertauscht: `ln` sucht `contacts.txt` als vorhandene Datei und findet sie nicht."
+            en: "The order is the wrong way round: `ln` looks for `contacts.txt` as the existing file and does not find it."
+        hints:
+          - de: "Wechsle mit `cd ~/links/hard` in das Verzeichnis. Die Reihenfolge ist wie bei `cp`: erst das Vorhandene, dann das Neue."
+            en: "Change into the directory with `cd ~/links/hard`. The order is as with `cp`: first what exists, then the new name."
+          - de: "Vorlage: `ln VORHANDENE-DATEI NEUER-NAME`. Danach zeigt `ls -li` zwei Zeilen mit derselben Nummer."
+            en: "Template: `ln EXISTING-FILE NEW-NAME`. Afterwards `ls -li` shows two lines with the same number."
+        solution:
+          commands: |
+            cd ~/links/hard
+            ln phone-list.txt contacts.txt
+            ls -li
+          note:
+            de: "`ln` ohne Option legt einen harten Link an. `cp -l phone-list.txt contacts.txt` tut dasselbe."
+            en: "`ln` without an option creates a hard link. `cp -l phone-list.txt contacts.txt` does the same."
+        debrief:
+          de: "Jetzt hat die Telefonliste zwei gleichwertige Namen. Ergänzt du eine Nummer in `contacts.txt`, steht sie auch in `phone-list.txt` – es ist ja dieselbe Datei."
+          en: "Now the phone list has two equal names. If you add a number to `contacts.txt`, it is also in `phone-list.txt` – it is the same file, after all."
+        tests:
+          pass:
+            - run: cd ~/links/hard && ln phone-list.txt contacts.txt
+            - run: ln ~/links/hard/phone-list.txt ~/links/hard/contacts.txt
+            - run: cd ~/links/hard && cp -l phone-list.txt contacts.txt
+            - run: cd ~/links/hard && link phone-list.txt contacts.txt && ls -li
+            - before: rm -rf {home}/links/hard/contacts.txt && mkdir -p {home}/links/hard/contacts.txt
+              run: cd ~/links/hard && ln phone-list.txt contacts.txt
+          fail:
+            - run: cd ~/links/hard && ln -s phone-list.txt contacts.txt
+              feedback: 0
+            - run: cd ~/links/hard && cp phone-list.txt contacts.txt
+              feedback: 1
+            - run: |
+                cd ~/links/hard
+                ln contacts.txt phone-list.txt
+              feedback: 2
+
+      - id: other-dir
+        goal:
+          de: |
+            Der Empfang braucht die Telefonliste auch. Lege in `~/links/hard/reception` einen harten Link `phones.txt` an, der zur selben Inode gehört wie `~/links/hard/phone-list.txt`.
+          en: |
+            The reception desk needs the phone list, too. In `~/links/hard/reception`, create a hard link `phones.txt` that belongs to the same inode as `~/links/hard/phone-list.txt`.
+        setup: |
+          d=$L/hard
+          put_dir "$d/reception"
+          [ -f "$d/phone-list.txt" ] && [ ! -L "$d/phone-list.txt" ] || m15_phones | put_file "$d/phone-list.txt"
+          remove "$d/reception/phones.txt" "$d/reception/phone-list.txt" "$d/phones.txt"
+        objectives:
+          - text: { de: "`reception/phones.txt` ist ein Name von `phone-list.txt`", en: "`reception/phones.txt` is a name of `phone-list.txt`" }
+            check: m15_same_file "$L/hard/reception/phones.txt" "$L/hard/phone-list.txt"
+        feedback:
+          - when: m15_same_file "$L/hard/phones.txt" "$L/hard/phone-list.txt"
+            de: "`phones.txt` liegt in `~/links/hard`, nicht in `reception`."
+            en: "`phones.txt` is in `~/links/hard`, not in `reception`."
+          - when: m15_same_file "$L/hard/reception/phone-list.txt" "$L/hard/phone-list.txt"
+            de: "In `reception` liegt jetzt ein zweiter Name, aber er heißt `phone-list.txt` statt `phones.txt`."
+            en: "There is a second name in `reception` now, but it is called `phone-list.txt` instead of `phones.txt`."
+          - when: '[ -L "$L/hard/reception/phones.txt" ]'
+            de: "`reception/phones.txt` ist ein symbolischer Link (`ln -s`). Gesucht ist ein harter Link: ein zweiter Name derselben Inode."
+            en: "`reception/phones.txt` is a symbolic link (`ln -s`). A hard link is what you need: a second name of the same inode."
+          - when: |
+              f=$L/hard/reception/phones.txt
+              { [ -e "$f" ] || [ -L "$f" ]; } && ! m15_same_file "$f" "$L/hard/phone-list.txt"
+            de: "`reception/phones.txt` hat eine andere Inode-Nummer als `phone-list.txt` – es ist kein Name derselben Datei."
+            en: "`reception/phones.txt` has a different inode number than `phone-list.txt` – it is not a name of the same file."
+        hints:
+          - de: "Der neue Name darf einen Pfad enthalten. `ln` legt ihn dort an, wohin der Pfad führt."
+            en: "The new name may contain a path. `ln` creates it where the path leads."
+          - de: "Vorlage aus `~/links/hard` heraus: `ln DATEI VERZEICHNIS/NEUER-NAME`. Prüfe mit `ls -li phone-list.txt reception`."
+            en: "Template from inside `~/links/hard`: `ln FILE DIRECTORY/NEW-NAME`. Check with `ls -li phone-list.txt reception`."
+        solution:
+          commands: |
+            cd ~/links/hard
+            ln phone-list.txt reception/phones.txt
+            ls -li phone-list.txt reception
+          note:
+            de: "Der zweite Name liegt in einem anderen Verzeichnis, gehört aber zur selben Inode. Jeder andere Weg zu diesem Ergebnis zählt auch."
+            en: "The second name is in another directory, but belongs to the same inode. Any other way to this result counts, too."
+        debrief:
+          de: "Gibst du statt eines neuen Namens nur ein Verzeichnis an (`ln phone-list.txt reception`), heißt der neue Eintrag dort wie die Datei – wie bei `cp`."
+          en: "If you give only a directory instead of a new name (`ln phone-list.txt reception`), the new entry there gets the same name as the file – as with `cp`."
+        tests:
+          pass:
+            - run: cd ~/links/hard && ln phone-list.txt reception/phones.txt
+            - run: cd ~/links/hard/reception && ln ../phone-list.txt phones.txt
+            - run: cd ~/links/hard && ln phone-list.txt reception/ && mv reception/phone-list.txt reception/phones.txt
+          fail:
+            - run: cd ~/links/hard && ln phone-list.txt phones.txt
+              feedback: 0
+            - run: cd ~/links/hard && ln phone-list.txt reception
+              feedback: 1
+            - run: cd ~/links/hard && ln -s ../phone-list.txt reception/phones.txt
+              feedback: 2
+            - run: cd ~/links/hard && cp phone-list.txt reception/phones.txt
+              feedback: 3
+
+      - id: delete-name
+        goal:
+          de: |
+            In `~/links/hard` sind `phone-list.txt` und `contacts.txt` zwei Namen derselben Telefonliste. Lösche den Namen `phone-list.txt`. Die Liste soll unter `contacts.txt` erhalten bleiben. Wie viele Namen hat sie danach noch?
+          en: |
+            In `~/links/hard`, `phone-list.txt` and `contacts.txt` are two names of the same phone list. Delete the name `phone-list.txt`. The list must stay available as `contacts.txt`. How many names does it have afterwards?
+        setup: |
+          d=$L/hard
+          put_dir "$d/reception"
+          remove "$d/phone-list.txt" "$d/contacts.txt" "$d/phones.txt" "$d/reception/phone-list.txt" \
+            "$d/reception/phones.txt" "$d/reception/numbers.txt" "$d/reception/desk-list.txt" \
+            "$d/reception/visitors.txt" "$d/reception/emergency.txt"
+          m15_phones | put_file "$d/phone-list.txt"
+          m15_hard "$d/phone-list.txt" "$d/contacts.txt" || exit 1
+          for n in $(shuf -n "$(rand_num 1 4)" -e phones.txt numbers.txt desk-list.txt visitors.txt emergency.txt); do
+            m15_hard "$d/phone-list.txt" "$d/reception/$n" || exit 1
+          done
+          state_set m15-phones "$(m15_ino "$d/contacts.txt")"
+        objectives:
+          - text: { de: "`phone-list.txt` ist gelöscht", en: "`phone-list.txt` is deleted" }
+            check: '[ ! -e "$L/hard/phone-list.txt" ] && [ ! -L "$L/hard/phone-list.txt" ]'
+          - text: { de: "`contacts.txt` ist noch dieselbe Datei", en: "`contacts.txt` is still the same file" }
+            check: |
+              f=$L/hard/contacts.txt
+              [ -f "$f" ] && [ ! -L "$f" ] && [ "$(m15_ino "$f")" = "$(state_get m15-phones)" ]
+          - text: { de: "Anzahl der Namen nach dem Löschen", en: "Number of names after deleting" }
+            answer: true
+            check: '[ ! -e "$L/hard/phone-list.txt" ] && answer_is_number "$(stat -c %h "$L/hard/contacts.txt" 2>/dev/null)"'
+        feedback:
+          - when: |
+              n=$(stat -c %h "$L/hard/contacts.txt" 2>/dev/null) && [ ! -e "$L/hard/phone-list.txt" ] && answer_is_number "$((n + 1))"
+            de: "Das ist die Zahl vor dem Löschen. Jetzt hat die Datei einen Namen weniger."
+            en: "That is the number before deleting. Now the file has one name fewer."
+          - when: '[ ! -e "$L/hard/contacts.txt" ] && [ -e "$L/hard/phone-list.txt" ]'
+            de: "Du hast `contacts.txt` gelöscht. Gefragt war, den Namen `phone-list.txt` zu löschen."
+            en: "You deleted `contacts.txt`. The task was to delete the name `phone-list.txt`."
+          - when: |
+              d=$L/hard
+              [ -f "$d/phone-list.txt" ] && same_inode "$d/phone-list.txt" "$d/contacts.txt" &&
+                answer_is_number "$(stat -c %h "$d/contacts.txt")"
+            de: "So viele Namen hat die Liste jetzt, mit `phone-list.txt`. Gefragt ist die Zahl, nachdem du `phone-list.txt` gelöscht hast."
+            en: "That is how many names the list has now, with `phone-list.txt`. The question is about the number after you have deleted `phone-list.txt`."
+        hints:
+          - de: "Einen Namen löschst du mit `rm`. Prüfe danach mit `ls -li contacts.txt`, ob die Inode-Nummer gleich geblieben ist."
+            en: "You delete a name with `rm`. Afterwards check with `ls -li contacts.txt` that the inode number stayed the same."
+          - de: "Die Linkzahl steht bei `stat` hinter `Links:`, bei `ls -l` in der zweiten Spalte. Auch in `reception` gibt es Namen dieser Datei."
+            en: "The link count is after `Links:` in `stat`, and in the second column of `ls -l`. There are names of this file in `reception`, too."
+        solution:
+          commands: |
+            cd ~/links/hard
+            rm phone-list.txt
+            stat contacts.txt
+          note:
+            de: "`rm` entfernt nur den Verzeichniseintrag `phone-list.txt`. Die Inode und ihre Daten bleiben, weil noch andere Namen auf sie verweisen."
+            en: "`rm` only removes the directory entry `phone-list.txt`. The inode and its data stay, because other names still point to it."
+        debrief:
+          de: "Darum heißt die Funktion, mit der `rm` löscht, *unlink*: Sie löst einen Namen von der Inode. Erst wenn kein Name mehr übrig ist, gibt Linux den Speicherplatz frei."
+          en: "That is why the function that `rm` uses to delete is called *unlink*: it detaches a name from the inode. Only when no name is left does Linux free the space."
+        tests:
+          pass:
+            - run: rm ~/links/hard/phone-list.txt
+              answer_cmd: stat -c %h {home}/links/hard/contacts.txt
+            - run: cd ~/links/hard && rm -v phone-list.txt
+              answer_cmd: ls -l {home}/links/hard/contacts.txt | awk '{print $2}'
+            - run: unlink ~/links/hard/phone-list.txt
+              answer_cmd: find {home}/links/hard -samefile {home}/links/hard/contacts.txt | wc -l
+          fail:
+            - run: rm ~/links/hard/phone-list.txt
+              answer_cmd: echo $(( $(stat -c %h {home}/links/hard/contacts.txt) + 1 ))
+              feedback: 0
+            - run: rm ~/links/hard/contacts.txt
+              answer_cmd: stat -c %h {home}/links/hard/phone-list.txt
+              feedback: 1
+            - run: stat ~/links/hard/contacts.txt
+              answer_cmd: stat -c %h {home}/links/hard/contacts.txt
+              feedback: 2
+
+      - id: twin
+        goal:
+          de: |
+            In `~/links/hard/archive` liegen acht Mietverträge. Einer davon ist ein zweiter Name von `~/links/hard/contract.txt`, ein anderer nur eine Kopie mit gleichem Inhalt. Welche Datei ist der zweite Name? In `man find` steht, wie `find` alle Namen einer Inode findet.
+          en: |
+            `~/links/hard/archive` holds eight rental contracts. One of them is a second name of `~/links/hard/contract.txt`, another one only a copy with the same content. Which file is the second name? `man find` explains how `find` finds all names of an inode.
+        setup: m15_contracts
+        objectives:
+          - text: { de: "Der zweite Name von `contract.txt`", en: "The second name of `contract.txt`" }
+            answer: true
+            check: m15_answer_name "$(state_get m15-twin)"
+        feedback:
+          - when: m15_answer_name "$(state_get m15-copy)"
+            de: "Diese Datei hat denselben Inhalt, aber eine eigene Inode-Nummer – sie ist eine Kopie."
+            en: "This file has the same content, but an inode number of its own – it is a copy."
+          - when: '[ "$(m15_words | wc -l)" -gt 1 ] && m15_answer_has "$(state_get m15-twin)"'
+            de: "Deine Antwort enthält mehrere Namen. Gefragt ist nur einer: die Datei in `archive`, die zur Inode von `contract.txt` gehört."
+            en: "Your answer contains several names. Only one is wanted: the file in `archive` that belongs to the inode of `contract.txt`."
+        hints:
+          - de: "Vergleiche die Inode-Nummern: `ls -i ~/links/hard/contract.txt ~/links/hard/archive` zeigt sie alle."
+            en: "Compare the inode numbers: `ls -i ~/links/hard/contract.txt ~/links/hard/archive` shows all of them."
+          - de: "Öffne `man find` und suche mit `/samefile`. Dieser Test findet Dateien mit derselben Inode wie eine andere Datei."
+            en: "Open `man find` and search with `/samefile`. This test finds files with the same inode as another file."
+          - de: "Vorlage: `find VERZEICHNIS -samefile DATEI`."
+            en: "Template: `find DIRECTORY -samefile FILE`."
+        solution:
+          commands: |
+            find ~/links/hard/archive -samefile ~/links/hard/contract.txt
+          note:
+            de: "`-samefile DATEI` findet alle Namen derselben Inode. Mit `ls -i` und einem Vergleich der Nummern geht es auch."
+            en: "`-samefile FILE` finds all names of the same inode. Comparing the numbers from `ls -i` works, too."
+        debrief:
+          de: "Gleicher Inhalt heißt nicht gleiche Datei: Eine Kopie hat eine eigene Inode. Änderst du `contract.txt`, ändert sich der zweite Name mit, die Kopie nicht."
+          en: "The same content does not mean the same file: a copy has an inode of its own. If you change `contract.txt`, the second name changes with it, the copy does not."
+        tests:
+          pass:
+            - answer_cmd: find {home}/links/hard/archive -samefile {home}/links/hard/contract.txt
+            - answer_cmd: |
+                i=$(stat -c %i {home}/links/hard/contract.txt)
+                ls -i {home}/links/hard/archive | awk -v i="$i" '$1 == i {print $2}'
+            - answer_cmd: echo "~/links/hard/archive/$(state_get m15-twin)"
+          fail:
+            - answer_cmd: state_get m15-copy
+              feedback: 0
+            - answer_cmd: find {home}/links/hard -samefile {home}/links/hard/contract.txt
+              feedback: 1
+            - answer_cmd: echo "$(state_get m15-copy) $(state_get m15-twin)"
+              feedback: 1
+            - answer: contract.txt
+              feedback: none
+
+      - id: cross
+        goal:
+          de: |
+            Versuche, in `/tmp` einen harten Link `prices.txt` auf `~/links/hard/prices.txt` anzulegen. Das klappt nicht. Welchen Grund nennt `ln` am Ende seiner Fehlermeldung?
+          en: |
+            In `/tmp`, try to create a hard link `prices.txt` to `~/links/hard/prices.txt`. It does not work. Which reason does `ln` give at the end of its error message?
+        setup: |
+          m15_prices | ensure_file "$L/hard/prices.txt"
+        objectives:
+          - text: { de: "Der Grund aus der Fehlermeldung", en: "The reason from the error message" }
+            answer: true
+            check: answer_is_i "Invalid cross-device link" "Invalid cross-device link."
+        feedback:
+          - when: answer_contains_i "failed to create"
+            de: "Gefragt ist nur der Grund: der Teil am Ende, nach dem letzten Doppelpunkt."
+            en: "Only the reason is needed: the part at the end, after the last colon."
+          - when: answer_is_i "File exists" "File exists."
+            de: "`File exists` kommt nur, weil es `/tmp/prices.txt` schon gibt, etwa von einem früheren Versuch. Gesucht ist der Grund, den `ln` meldet, solange der Name in `/tmp` noch frei ist."
+            en: "`File exists` only appears because `/tmp/prices.txt` already exists, perhaps from an earlier try. What you need is the reason `ln` gives while the name in `/tmp` is still free."
+        hints:
+          - de: "Vorlage: `ln VORHANDENE-DATEI NEUER-NAME`. Der neue Name ist hier `/tmp/prices.txt`."
+            en: "Template: `ln EXISTING-FILE NEW-NAME`. Here the new name is `/tmp/prices.txt`."
+          - de: "Die Meldung hat die Form *Programm: Objekt: Grund*. Gesucht ist der Teil nach dem letzten Doppelpunkt."
+            en: "The message has the form *program: object: reason*. You need the part after the last colon."
+        solution:
+          commands: |
+            ln ~/links/hard/prices.txt /tmp/prices.txt
+          note:
+            de: "Die ganze Meldung lautet `ln: failed to create hard link '/tmp/prices.txt' => '{home}/links/hard/prices.txt': Invalid cross-device link`."
+            en: "The whole message reads `ln: failed to create hard link '/tmp/prices.txt' => '{home}/links/hard/prices.txt': Invalid cross-device link`."
+        debrief:
+          de: "`/tmp` ist ein eigenes Dateisystem mit eigenen Inode-Nummern (*device* heißt hier Dateisystem). Ein harter Link kann nur auf eine Inode im selben Dateisystem verweisen. Symbolische Links aus der nächsten Lektion haben diese Grenze nicht."
+          en: "`/tmp` is a file system of its own with its own inode numbers (*device* means file system here). A hard link can only point to an inode in the same file system. Symbolic links from the next lesson do not have this limit."
+        review: false
+        tests:
+          pass:
+            - run: ln ~/links/hard/prices.txt /tmp/prices.txt
+              answer: Invalid cross-device link
+            - run: cd /tmp && ln ~/links/hard/prices.txt .
+              answer: invalid cross-device link
+          fail:
+            - answer: "ln: failed to create hard link"
+              feedback: 0
+            - answer: File exists
+              feedback: 1
+            - answer: No such file or directory
+              feedback: none
+
+  # --------------------------------------------------------------- 15.3 --
+  - id: symbolic
+    title:
+      de: Mit symbolischen Links auf Dateien verweisen
+      en: Pointing to files with symbolic links
+    explain:
+      de: |
+        Ein **symbolischer Link** (englisch *symbolic link*, kurz *symlink*) ist eine kleine Datei, die nur einen Pfad speichert. Wer den Link öffnet, landet bei der Datei hinter diesem Pfad, dem **Ziel** (englisch *target*). `ln -s` legt ihn an – erst das Ziel, dann der Name des Links:
+
+        ```
+        {user}@rootcamp:~/links/soft$ ln -s report-v3.txt report.txt
+        {user}@rootcamp:~/links/soft$ ls -l report.txt
+        lrwxrwxrwx 1 {user} {user} 13 Dec 19 14:22 report.txt -> report-v3.txt
+        {user}@rootcamp:~/links/soft$ readlink report.txt
+        report-v3.txt
+        ```
+
+        Das `l` am Zeilenanfang und der Pfeil `->` zeigen den Link. `readlink` gibt den gespeicherten Pfad aus.
+
+        Anders als ein harter Link hat ein symbolischer Link eine eigene Inode. Er darf auf Verzeichnisse zeigen und in andere Dateisysteme. Löschst du das Ziel, bleibt der Link zurück und zeigt ins Leere.
+      en: |
+        A **symbolic link** (*symlink* for short) is a small file that only stores a path. Whoever opens the link ends up at the file behind this path, the **target**. `ln -s` creates it – first the target, then the name of the link:
+
+        ```
+        {user}@rootcamp:~/links/soft$ ln -s report-v3.txt report.txt
+        {user}@rootcamp:~/links/soft$ ls -l report.txt
+        lrwxrwxrwx 1 {user} {user} 13 Dec 19 14:22 report.txt -> report-v3.txt
+        {user}@rootcamp:~/links/soft$ readlink report.txt
+        report-v3.txt
+        ```
+
+        The `l` at the start of the line and the arrow `->` show the link. `readlink` prints the stored path.
+
+        Unlike a hard link, a symbolic link has an inode of its own. It may point to directories and into other file systems. If you delete the target, the link stays behind and points to nothing.
+    more:
+      de: |
+        **Größe und Rechte eines Links:** Die Größe eines Links ist die Länge des gespeicherten Pfads – `report-v3.txt` hat 13 Zeichen. Die Rechte `rwxrwxrwx` gelten nicht; es zählen die Rechte des Ziels.
+
+        **Kopieren:** `cp LINK KOPIE` kopiert den Inhalt des Ziels in eine normale Datei. `cp -P` (oder `cp -a`) kopiert den Link selbst.
+
+        **Vorsicht mit `sed -i`:** `sed -i` schreibt eine neue Datei und ersetzt so einen Link durch eine normale Datei. `>>` und `nano` schreiben dagegen durch den Link in das Ziel.
+
+        **Und Windows?** Eine Verknüpfung (`.lnk`) ist ähnlich, aber nur der Explorer und wenige andere Programme folgen ihr. Einem symbolischen Link folgen fast alle Programme.
+      en: |
+        **Size and permissions of a link:** the size of a link is the length of the stored path – `report-v3.txt` has 13 characters. The permissions `rwxrwxrwx` do not apply; the permissions of the target count.
+
+        **Copying:** `cp LINK COPY` copies the content of the target into a regular file. `cp -P` (or `cp -a`) copies the link itself.
+
+        **Careful with `sed -i`:** `sed -i` writes a new file and so replaces a link with a regular file. `>>` and `nano`, however, write through the link into the target.
+
+        **And Windows?** A shortcut (`.lnk`) is similar, but only Explorer and a few other programs follow it. Almost all programs follow a symbolic link.
+    glossary:
+      - term: symbolic link
+        de: "Symbolischer Link (kurz *Symlink*) – eine kleine Datei, die nur einen Pfad speichert; wer sie öffnet, landet beim Ziel. Hat eine eigene Inode und darf auf Verzeichnisse und in andere Dateisysteme zeigen."
+        en: "A small file (*symlink* for short) that only stores a path; whoever opens it ends up at the target. Has an inode of its own and may point to directories and into other file systems."
+    reference:
+      - { cmd: "ln -s TARGET LINK", de: "legt den symbolischen Link LINK an, der auf TARGET zeigt", en: "creates the symbolic link LINK that points to TARGET" }
+      - { cmd: "readlink LINK", de: "zeigt den Pfad, den der Link gespeichert hat", en: "shows the path that the link stores" }
+      - { cmd: "rm LINK", de: "löscht nur den Link, nie das Ziel – ohne `/` am Ende schreiben", en: "deletes only the link, never the target – write it without a `/` at the end" }
+      - { cmd: "cp -P LINK COPY", de: "kopiert den Link selbst statt des Inhalts", en: "copies the link itself instead of the content" }
+    setup: m15_soft
+    tasks:
+      - id: create
+        goal:
+          de: |
+            Lege in `~/links/soft` mit `ln -s` den Link `schedule.txt` an, der auf `schedule-2026.txt` zeigt. Prüfe mit `ls -l` und `cat schedule.txt`.
+          en: |
+            In `~/links/soft`, create the link `schedule.txt` with `ln -s`. It points to `schedule-2026.txt`. Check with `ls -l` and `cat schedule.txt`.
+        setup: |
+          remove "$L/soft/schedule.txt"
+          [ -f "$L/soft/schedule-2026.txt" ] && [ ! -L "$L/soft/schedule-2026.txt" ] || m15_schedule26 | put_file "$L/soft/schedule-2026.txt"
+        objectives:
+          - text: { de: "`schedule.txt` ist ein symbolischer Link auf `schedule-2026.txt`", en: "`schedule.txt` is a symbolic link to `schedule-2026.txt`" }
+            check: points_to "$L/soft/schedule.txt" "$L/soft/schedule-2026.txt"
+        feedback:
+          - when: |
+              f=$L/soft/schedule.txt
+              [ -f "$f" ] && [ ! -L "$f" ] && same_inode "$f" "$L/soft/schedule-2026.txt"
+            de: "`schedule.txt` ist ein harter Link: dieselbe Inode wie `schedule-2026.txt`. Gesucht ist ein symbolischer Link."
+            en: "`schedule.txt` is a hard link: the same inode as `schedule-2026.txt`. A symbolic link is what you need."
+          - when: |
+              f=$L/soft/schedule.txt
+              [ -f "$f" ] && [ ! -L "$f" ]
+            de: "`schedule.txt` ist eine normale Datei, also eine Kopie – kein Link."
+            en: "`schedule.txt` is a regular file, so a copy – not a link."
+          - when: m15_broken_link "$L/soft/schedule.txt"
+            de: "`schedule.txt` zeigt ins Leere: Der gespeicherte Pfad führt zu keiner Datei."
+            en: "`schedule.txt` points to nothing: the stored path does not lead to a file."
+          - when: points_to "$L/soft/schedule.txt" "$L/soft/schedule-2025.txt"
+            de: "`schedule.txt` zeigt auf `schedule-2025.txt`, nicht auf `schedule-2026.txt`."
+            en: "`schedule.txt` points to `schedule-2025.txt`, not to `schedule-2026.txt`."
+          - when: |
+              ! last_exit_is 0 && [ ! -L "$L/soft/schedule.txt" ] &&
+                last_cmd_matches '(^|[;&|[:space:]])ln[[:space:]].*schedule\.txt[[:space:]]+[^[:space:]]*schedule-2026\.txt'
+            de: "Die Reihenfolge ist vertauscht. Erst kommt das Ziel `schedule-2026.txt`, dann der Name des neuen Links `schedule.txt`."
+            en: "The order is reversed. First comes the target `schedule-2026.txt`, then the name of the new link `schedule.txt`."
+        hints:
+          - de: "Wechsle mit `cd ~/links/soft` in das Verzeichnis. Wie im Beispiel: erst das Ziel, dann der Name des Links."
+            en: "Change into the directory with `cd ~/links/soft`. As in the example: first the target, then the name of the link."
+          - de: "Vorlage: `ln -s ZIEL LINKNAME`. Danach zeigt `ls -l` die Zeile `schedule.txt -> schedule-2026.txt`."
+            en: "Template: `ln -s TARGET LINK-NAME`. Afterwards `ls -l` shows the line `schedule.txt -> schedule-2026.txt`."
+        solution:
+          commands: |
+            cd ~/links/soft
+            ln -s schedule-2026.txt schedule.txt
+            ls -l
+            cat schedule.txt
+          note:
+            de: "`-s` steht für *symbolic*. Ein absoluter Pfad als Ziel (`~/links/soft/schedule-2026.txt`) zählt auch."
+            en: "`-s` stands for *symbolic*. An absolute path as the target (`~/links/soft/schedule-2026.txt`) counts, too."
+        debrief:
+          de: "Im nächsten Jahr lässt du `schedule.txt` einfach auf `schedule-2027.txt` zeigen. Wer `schedule.txt` öffnet, bekommt dann automatisch den neuen Plan."
+          en: "Next year you just let `schedule.txt` point to `schedule-2027.txt`. Anyone who opens `schedule.txt` then gets the new plan automatically."
+        tests:
+          pass:
+            - run: cd ~/links/soft && ln -s schedule-2026.txt schedule.txt
+            - run: ln -s ~/links/soft/schedule-2026.txt ~/links/soft/schedule.txt
+            - run: cd ~/links/soft && ln -sv schedule-2026.txt schedule.txt
+            - run: cd ~/links && ln -s schedule-2026.txt soft/schedule.txt
+            - run: cd ~/links/soft && ln -s ./schedule-2026.txt schedule.txt && ls -l && cat schedule.txt
+          fail:
+            - run: cd ~/links/soft && ln schedule-2026.txt schedule.txt
+              feedback: 0
+            - run: cd ~/links/soft && cp schedule-2026.txt schedule.txt
+              feedback: 1
+            - run: cd ~/links && ln -s soft/schedule-2026.txt soft/schedule.txt
+              feedback: 2
+            - run: cd ~/links/soft && ln -s schedule-2025.txt schedule.txt
+              feedback: 3
+            - run: cd ~/links/soft && ln -s schedule.txt schedule-2026.txt
+              last_cmd: ln -s schedule.txt schedule-2026.txt
+              feedback: 4
+            - run: cd ~/links/soft && ln schedule.txt schedule-2026.txt
+              last_cmd: ln schedule.txt schedule-2026.txt
+              feedback: 4
+
+      - id: directory
+        goal:
+          de: |
+            Versuche in `~/links/soft` zuerst `ln /var/log logs` ohne `-s` und lies die Meldung. Lege dann den symbolischen Link `logs` an, der auf `/var/log` zeigt. Zeige danach mit `ls logs/` den Inhalt.
+          en: |
+            In `~/links/soft`, first try `ln /var/log logs` without `-s` and read the message. Then create the symbolic link `logs` that points to `/var/log`. Afterwards show its contents with `ls logs/`.
+        setup: |
+          remove "$L/soft/logs" "$L/soft/log"
+        objectives:
+          - text: { de: "`logs` ist ein symbolischer Link auf `/var/log`", en: "`logs` is a symbolic link to `/var/log`" }
+            check: points_to "$L/soft/logs" /var/log
+        feedback:
+          - when: '[ -L "$L/soft/logs/log" ]'
+            de: "Der neue Link heißt `log` und liegt im Verzeichnis `logs`: Ist der Name ein vorhandenes Verzeichnis, legt `ln` den Link darin an."
+            en: "The new link is called `log` and is inside the directory `logs`: if the name is an existing directory, `ln` creates the link inside it."
+          - when: |
+              last_exit_is 1 && [ ! -e "$L/soft/logs" ] &&
+                last_cmd_matches '(^|[;&|[:space:]])ln[[:space:]].*/var/log' && ! last_cmd_matches '[[:space:]]-[[:alpha:]]*s|--symbolic'
+            de: "`hard link not allowed for directory`: Ohne `-s` versucht `ln` einen harten Link, und für Verzeichnisse gibt es keine. Lege jetzt mit `-s` einen symbolischen Link an."
+            en: "`hard link not allowed for directory`: without `-s`, `ln` tries a hard link, and directories cannot have those. Now create a symbolic link with `-s`."
+          - when: '[ -d "$L/soft/logs" ] && [ ! -L "$L/soft/logs" ] && [ ! -L "$L/soft/logs/log" ]'
+            de: "`logs` ist ein echtes Verzeichnis, kein Link."
+            en: "`logs` is a real directory, not a link."
+          - when: '[ -L "$L/soft/log" ] && [ ! -e "$L/soft/logs" ] && [ ! -L "$L/soft/logs" ]'
+            de: "Der neue Link heißt `log`: Ohne Linknamen nimmt `ln` den letzten Teil des Ziels als Namen. Gib `logs` als zweites Argument an."
+            en: "The new link is called `log`: without a link name, `ln` takes the last part of the target as the name. Give `logs` as the second argument."
+          - when: m15_broken_link "$L/soft/logs"
+            de: "`logs` zeigt ins Leere. Prüfe mit `readlink logs`, ob der gespeicherte Pfad genau `/var/log` ist."
+            en: "`logs` points to nothing. Check with `readlink logs` whether the stored path is exactly `/var/log`."
+        hints:
+          - de: "Ein symbolischer Link auf ein Verzeichnis entsteht genauso wie einer auf eine Datei. Das Ziel ist hier der absolute Pfad `/var/log`."
+            en: "A symbolic link to a directory is created just like one to a file. Here the target is the absolute path `/var/log`."
+          - de: "Gibt es `logs` schon, lösche es zuerst: ein leeres Verzeichnis mit `rmdir logs`, einen falschen Link mit `rm logs`."
+            en: "If `logs` already exists, delete it first: an empty directory with `rmdir logs`, a wrong link with `rm logs`."
+          - de: "Vorlage: `ln -s /var/log LINKNAME`."
+            en: "Template: `ln -s /var/log LINK-NAME`."
+        solution:
+          commands: |
+            cd ~/links/soft
+            ln /var/log logs
+            ln -s /var/log logs
+            ls logs/
+          note:
+            de: "Der erste Befehl scheitert mit `hard link not allowed for directory`. `logs` ist jetzt eine Abkürzung nach `/var/log`; `cd logs` führt auch dorthin."
+            en: "The first command fails with `hard link not allowed for directory`. `logs` is now a shortcut to `/var/log`; `cd logs` leads there, too."
+        debrief:
+          de: "Ein absolutes Ziel wie `/var/log` funktioniert, egal wo der Link liegt. So kommst du aus deinem Projekt mit einem kurzen Namen an Verzeichnisse irgendwo im System."
+          en: "An absolute target like `/var/log` works no matter where the link is. This way you reach directories anywhere in the system from your project with a short name."
+        tests:
+          pass:
+            - run: cd ~/links/soft && ln -s /var/log logs && ls logs/
+            - run: ln -s /var/log ~/links/soft/logs
+            - run: cd ~/links/soft && ln -s /var/log/ logs
+            - run: |
+                cd ~/links/soft
+                ln /var/log logs
+                ln -s /var/log logs
+          fail:
+            - run: cd ~/links/soft && mkdir logs && ln -s /var/log logs
+              feedback: 0
+            - run: cd ~/links/soft && ln /var/log logs
+              feedback: 1
+            - run: mkdir ~/links/soft/logs
+              feedback: 2
+            - run: cd ~/links/soft && ln -s /var/log
+              feedback: 3
+            - run: cd ~/links/soft && ln -s /var/logs logs
+              feedback: 4
+            - run: cd ~/links/soft && ln -s var/log logs
+              feedback: 4
+
+      - id: through
+        goal:
+          de: |
+            Hänge über den Link `~/links/soft/schedule.txt` die Zeile `May: Alex` an den Dienstplan an. Danach soll `schedule.txt` noch ein Link sein, und `schedule-2026.txt` soll die neue Zeile enthalten.
+          en: |
+            Through the link `~/links/soft/schedule.txt`, append the line `May: Alex` to the duty roster. Afterwards `schedule.txt` must still be a link, and `schedule-2026.txt` must contain the new line.
+        setup: |
+          m15_schedule26 | put_file "$L/soft/schedule-2026.txt"
+          m15_link schedule-2026.txt "$L/soft/schedule.txt"
+        objectives:
+          - text: { de: "`schedule-2026.txt` hat am Ende die Zeile `May: Alex`", en: "`schedule-2026.txt` ends with the line `May: Alex`" }
+            check: |
+              file_lines_are "$L/soft/schedule-2026.txt" "$(m15_schedule26; echo 'May: Alex')"
+          - text: { de: "`schedule.txt` ist noch ein Link auf `schedule-2026.txt`", en: "`schedule.txt` is still a link to `schedule-2026.txt`" }
+            check: points_to "$L/soft/schedule.txt" "$L/soft/schedule-2026.txt"
+        feedback:
+          - when: |
+              f=$L/soft/schedule.txt
+              [ -f "$f" ] && [ ! -L "$f" ]
+            de: "`schedule.txt` ist kein Link mehr, sondern eine eigene Datei. Der Dienstplan in `schedule-2026.txt` hat die Zeile nicht bekommen. *Aufgabe → Aufgabe neu vorbereiten* stellt den Link wieder her."
+            en: "`schedule.txt` is no longer a link, but a file of its own. The duty roster in `schedule-2026.txt` did not get the line. *Task → Re-prepare task* brings the link back."
+          - when: |
+              file_is "$L/soft/schedule-2026.txt" "May: Alex"
+            de: "Im Dienstplan steht nur noch die neue Zeile: `>` hat den alten Inhalt überschrieben. *Aufgabe → Aufgabe neu vorbereiten* legt den Plan neu an."
+            en: "Only the new line is left in the duty roster: `>` overwrote the old content. *Task → Re-prepare task* creates the roster again."
+          - when: '[ "$(grep -cx "May: Alex" "$L/soft/schedule-2026.txt" 2>/dev/null)" -gt 1 ] 2>/dev/null'
+            de: "`May: Alex` steht jetzt mehrmals im Dienstplan. Lösche die überzähligen Zeilen mit `nano`, oder wähle *Aufgabe → Aufgabe neu vorbereiten*."
+            en: "`May: Alex` is now in the duty roster more than once. Delete the extra lines with `nano`, or choose *Task → Re-prepare task*."
+        hints:
+          - de: "Programme, die den Link öffnen, schreiben in das Ziel. Welche Umleitung aus Modul 7 hängt Text an eine Datei an?"
+            en: "Programs that open the link write into the target. Which redirection from module 7 appends text to a file?"
+          - de: "`>>` hängt an, `>` überschreibt. Vorlage: `echo 'TEXT' >> LINK`."
+            en: "`>>` appends, `>` overwrites. Template: `echo 'TEXT' >> LINK`."
+        solution:
+          commands: |
+            echo 'May: Alex' >> ~/links/soft/schedule.txt
+            cat ~/links/soft/schedule-2026.txt
+          note:
+            de: "Die Shell öffnet `schedule.txt` zum Anhängen und landet dabei in `schedule-2026.txt`. `nano schedule.txt` schreibt ebenfalls in das Ziel."
+            en: "The shell opens `schedule.txt` for appending and ends up in `schedule-2026.txt`. `nano schedule.txt` writes into the target, too."
+        debrief:
+          de: "Fast alle Programme folgen einem Link, wenn sie lesen oder schreiben. Ausnahmen sind Befehle, die den Link selbst bearbeiten, etwa `rm` – und `sed -i`, das eine neue Datei an seine Stelle setzt."
+          en: "Almost all programs follow a link when they read or write. Exceptions are commands that work on the link itself, such as `rm` – and `sed -i`, which puts a new file in its place."
+        tests:
+          pass:
+            - run: |
+                echo 'May: Alex' >> ~/links/soft/schedule.txt
+            - run: |
+                cd ~/links/soft && printf 'May: Alex\n' >> schedule.txt
+            - run: |
+                echo 'May: Alex' | tee -a ~/links/soft/schedule.txt
+            - run: |
+                cd ~/links/soft && echo "May: Alex" >> schedule.txt && cat schedule-2026.txt
+          fail:
+            - run: |
+                sed -i '$a May: Alex' ~/links/soft/schedule.txt
+              feedback: 0
+            - run: |
+                echo 'May: Alex' > ~/links/soft/schedule.txt
+              feedback: 1
+            - run: |
+                echo 'May: Alex' >> ~/links/soft/schedule.txt
+                echo 'May: Alex' >> ~/links/soft/schedule.txt
+              feedback: 2
+            - run: |
+                echo 'May: Alex' >> ~/links/soft/schedule-2026.txt
+                echo 'May: Alex' >> ~/links/soft/schedule.txt
+              feedback: 2
+            - run: |
+                echo 'May:Alex' >> ~/links/soft/schedule.txt
+              feedback: none
+
+      - id: remove
+        goal:
+          de: |
+            In `~/links/soft` zeigt der Link `photos-link` auf das Verzeichnis `photos`. Lösche nur den Link. Das Verzeichnis `photos` und alle Fotos darin müssen bleiben.
+          en: |
+            In `~/links/soft`, the link `photos-link` points to the directory `photos`. Delete only the link. The directory `photos` and all photos in it must stay.
+        setup: m15_photos
+        objectives:
+          - text: { de: "`photos-link` gibt es nicht mehr", en: "`photos-link` no longer exists" }
+            check: '[ ! -e "$L/soft/photos-link" ] && [ ! -L "$L/soft/photos-link" ]'
+          - text: { de: "`photos` und alle Fotos darin sind unverändert", en: "`photos` and all photos in it are unchanged" }
+            check: '[ -d "$L/soft/photos" ] && [ ! -L "$L/soft/photos" ] && [ "$(tree_sum "$L/soft/photos")" = "$(state_get m15-photos)" ]'
+        feedback:
+          - when: '[ "$(tree_sum "$L/soft/photos")" != "$(state_get m15-photos)" ]'
+            de: "In `photos` fehlt etwas oder ist verändert. Mit einem `/` am Ende meint ein Befehl nicht den Link, sondern das Verzeichnis dahinter. *Aufgabe → Aufgabe neu vorbereiten* legt die Fotos neu an."
+            en: "Something in `photos` is missing or changed. With a `/` at the end, a command does not mean the link, but the directory behind it. *Task → Re-prepare task* creates the photos again."
+          - when: |
+              last_exit_is 1 && [ -L "$L/soft/photos-link" ] && last_cmd_matches '(^|[;&|[:space:]])(rm|unlink)[[:space:]].*photos-link/'
+            de: "Mit dem `/` am Ende ist das Verzeichnis `photos` gemeint, nicht der Link. Darum die Fehlermeldung. Schreibe `photos-link` ohne `/`."
+            en: "With the `/` at the end, the command means the directory `photos`, not the link. That is why you got the error. Write `photos-link` without a `/`."
+          - when: |
+              last_exit_is 1 && [ -L "$L/soft/photos-link" ] && last_cmd_matches '(^|[;&|[:space:]])rmdir[[:space:]].*photos-link'
+            de: "`rmdir` löscht nur leere Verzeichnisse. `photos-link` ist kein Verzeichnis, sondern ein Link."
+            en: "`rmdir` only deletes empty directories. `photos-link` is not a directory, but a link."
+        hints:
+          - de: "`ls -l` zeigt, dass `photos-link` ein Link ist (`l` am Anfang, `->`). Ein Link ist eine Datei – welcher Befehl löscht Dateien?"
+            en: "`ls -l` shows that `photos-link` is a link (`l` at the start, `->`). A link is a file – which command deletes files?"
+          - de: "Schreibe den Namen ohne `/` am Ende. Die [[Tab]]-Taste hängt beim zweiten Drücken einen `/` an – den musst du wieder löschen."
+            en: "Write the name without a `/` at the end. When you press [[Tab]] a second time, it appends a `/` – you have to delete it again."
+        solution:
+          commands: |
+            cd ~/links/soft
+            rm photos-link
+            ls photos
+          note:
+            de: "`rm LINK` löscht nur den Link. `unlink photos-link` geht auch."
+            en: "`rm LINK` deletes only the link. `unlink photos-link` works, too."
+        debrief:
+          de: "Gefährlich ist `rm -r photos-link/`: Mit dem `/` folgt `rm` dem Link und löscht den Inhalt von `photos`. Bei Links auf Verzeichnisse also nie einen `/` anhängen."
+          en: "`rm -r photos-link/` is dangerous: with the `/`, `rm` follows the link and deletes the contents of `photos`. So never append a `/` to links to directories."
+        tests:
+          pass:
+            - run: rm ~/links/soft/photos-link
+            - run: cd ~/links/soft && unlink photos-link
+            - run: cd ~/links/soft && rm -v photos-link
+            - before: mkdir -p {home}/links/soft && rm -rf {home}/links/soft/photos && ln -s /etc {home}/links/soft/photos
+              run: rm ~/links/soft/photos-link
+            - run: cd ~/links/soft && rm -r photos-link
+            - run: cd ~/links/soft && rm -rf photos-link && ls photos
+            - run: find ~/links/soft -maxdepth 1 -name photos-link -delete
+          fail:
+            - run: cd ~/links/soft && rm -r photos-link/
+              feedback: 0
+            - run: cd ~/links/soft && rm photos-link/
+              feedback: 1
+            - run: cd ~/links/soft && unlink photos-link/
+              feedback: 1
+            - run: cd ~/links/soft && rmdir photos-link
+              feedback: 2
+            - run: cd ~/links/soft && rmdir photos-link/
+              feedback: 2
+
+  # --------------------------------------------------------------- 15.4 --
+  - id: relative
+    title:
+      de: Relative und absolute Linkziele wählen
+      en: Choosing relative and absolute link targets
+    explain:
+      de: |
+        Ein symbolischer Link speichert seinen Pfad genau so, wie du ihn bei `ln -s` angibst. Ein **relatives Ziel** gilt vom Verzeichnis des Links aus – nicht von dort, wo du gerade bist:
+
+        ```
+        {user}@rootcamp:~/links/paths$ ln -s shared/logo.png site/logo.png
+        {user}@rootcamp:~/links/paths$ cat site/logo.png
+        cat: site/logo.png: No such file or directory
+        ```
+
+        Der Link in `site` sucht `site/shared/logo.png`, und das gibt es nicht. Richtig wäre `../shared/logo.png`. Ein **absolutes Ziel** wie `/home/…` funktioniert von überall. Verschiebst du aber das Verzeichnis, in dem Link und Ziel liegen, zeigt der Link ins Leere.
+
+        `readlink` zeigt nur den gespeicherten Pfad. `readlink -f` und `realpath` folgen allen Links bis zum Ende und geben den echten absoluten Pfad aus – den **kanonischen Pfad** (englisch *canonical path*):
+
+        ```
+        {user}@rootcamp:~$ readlink -f /bin/ls
+        /usr/bin/ls
+        ```
+      en: |
+        A symbolic link stores its path exactly as you give it to `ln -s`. A **relative target** counts from the link's directory – not from where you are:
+
+        ```
+        {user}@rootcamp:~/links/paths$ ln -s shared/logo.png site/logo.png
+        {user}@rootcamp:~/links/paths$ cat site/logo.png
+        cat: site/logo.png: No such file or directory
+        ```
+
+        The link in `site` looks for `site/shared/logo.png`, which does not exist. `../shared/logo.png` would be right. An **absolute target** like `/home/…` works from anywhere. But if you move the directory that holds the link and its target, the link points to nothing.
+
+        `readlink` only shows the stored path. `readlink -f` and `realpath` follow all links to the end and print the real absolute path – the **canonical path**:
+
+        ```
+        {user}@rootcamp:~$ readlink -f /bin/ls
+        /usr/bin/ls
+        ```
+    more:
+      de: |
+        **`ln -sr`:** Mit `-r` (*relative*) rechnet `ln` den relativen Pfad selbst aus: `ln -sr shared/logo.png site/logo.png` speichert `../shared/logo.png`.
+
+        **Wann was?** Relative Ziele passen, wenn Link und Ziel zusammen umziehen – etwa in einem Projektverzeichnis oder einem Archiv. Absolute Ziele passen für feste Orte im System wie `/var/log`.
+
+        **Fehlt das Ziel?** Fehlt nur der letzte Teil des Pfads, geben `readlink -f` und `realpath` trotzdem einen Pfad aus. Mit `-e` verlangen beide, dass das Ziel existiert. `realpath --relative-to=DIR` gibt einen Pfad relativ zu DIR aus.
+      en: |
+        **`ln -sr`:** with `-r` (*relative*), `ln` works out the relative path itself: `ln -sr shared/logo.png site/logo.png` stores `../shared/logo.png`.
+
+        **When to use which?** Relative targets fit when the link and its target move together – for example in a project directory or an archive. Absolute targets fit fixed places in the system such as `/var/log`.
+
+        **Target missing?** If only the last part of the path is missing, `readlink -f` and `realpath` still print a path. With `-e`, both require the target to exist. `realpath --relative-to=DIR` prints a path relative to DIR.
+    glossary:
+      - term: canonical path
+        de: "Kanonischer Pfad – der absolute Pfad einer Datei ohne Links, `.` und `..`. `readlink -f` und `realpath` geben ihn aus."
+        en: "The absolute path of a file without links, `.` and `..`. `readlink -f` and `realpath` print it."
+    reference:
+      - { cmd: "ln -s ../DIR/FILE LINK", de: "relatives Ziel: gilt vom Verzeichnis des Links aus", en: "relative target: counts from the directory of the link" }
+      - { cmd: "ln -sr TARGET LINK", de: "rechnet das relative Ziel selbst aus", en: "works out the relative target itself" }
+      - { cmd: "readlink -f PATH", de: "folgt allen Links und gibt den echten absoluten Pfad aus", en: "follows all links and prints the real absolute path" }
+      - { cmd: "realpath PATH", de: "dasselbe wie `readlink -f`", en: "the same as `readlink -f`" }
+    setup: m15_paths
+    tasks:
+      - id: follow
+        goal:
+          de: |
+            `~/links/paths/manual` ist ein Link, der auf einen weiteren Link zeigt. Zeige mit `readlink -f ~/links/paths/manual`, welche Datei am Ende gemeint ist. Du siehst einen absoluten Pfad – trage ihn ein.
+          en: |
+            `~/links/paths/manual` is a link that points to another link. Use `readlink -f ~/links/paths/manual` to show which file is meant in the end. You see an absolute path – enter it.
+        objectives:
+          - text: { de: "Absoluter Pfad der Datei am Ende der Kette", en: "Absolute path of the file at the end of the chain" }
+            answer: true
+            check: answer_is_path "$L/paths/docs/$(state_get m15-manual)"
+        feedback:
+          - when: answer_matches 'manual-current/?$'
+            de: "`manual-current` ist selbst wieder ein Link. `readlink` ohne `-f` zeigt nur den ersten Schritt."
+            en: "`manual-current` is a link itself. `readlink` without `-f` only shows the first step."
+          - when: m15_answer_relative
+            de: "Das ist ein relativer Pfad. Gefragt ist der absolute Pfad, der mit `/` beginnt."
+            en: "That is a relative path. The question is about the absolute path that starts with `/`."
+        hints:
+          - de: "Tippe den Befehl aus der Aufgabe genau so ab. Die Ausgabe beginnt mit `/home/`."
+            en: "Type the command from the task exactly as it is. The output starts with `/home/`."
+          - de: "Zum Vergleich: `readlink ~/links/paths/manual` zeigt nur den ersten Schritt der Kette. `-f` folgt allen Schritten."
+            en: "For comparison: `readlink ~/links/paths/manual` only shows the first step of the chain. `-f` follows all steps."
+        solution:
+          commands: |
+            readlink -f ~/links/paths/manual
+          note:
+            de: "`-f` folgt jedem Link, bis eine echte Datei erreicht ist. `realpath ~/links/paths/manual` gibt dasselbe aus."
+            en: "`-f` follows every link until a real file is reached. `realpath ~/links/paths/manual` prints the same."
+        debrief:
+          de: "Ketten aus Links sind üblich: `manual` zeigt auf `manual-current`, und nur dieser zweite Link wird bei einer neuen Version geändert."
+          en: "Chains of links are common: `manual` points to `manual-current`, and only this second link is changed for a new version."
+        tests:
+          pass:
+            - answer_cmd: readlink -f {home}/links/paths/manual
+            - run: cd ~/links/paths && realpath manual
+              answer_cmd: realpath {home}/links/paths/manual
+            - answer_cmd: echo "~/links/paths/docs/$(state_get m15-manual)"
+          fail:
+            - answer_cmd: readlink {home}/links/paths/manual
+              feedback: 0
+            - answer_cmd: readlink {home}/links/paths/docs/manual-current
+              feedback: 1
+
+      - id: relative
+        goal:
+          de: |
+            Die Webseite in `~/links/paths/site` braucht das Stylesheet aus `~/links/paths/shared`. Lege `site/style.css` als symbolischen Link auf `shared/style.css` an – mit einem relativen Ziel, damit der Link auch nach dem Verschieben von `paths` funktioniert.
+          en: |
+            The website in `~/links/paths/site` needs the style sheet from `~/links/paths/shared`. Create `site/style.css` as a symbolic link to `shared/style.css` – with a relative target, so that the link still works after `paths` is moved.
+        setup: |
+          d=$L/paths
+          put_dir "$d/site"
+          remove "$d/site/style.css"
+          [ -f "$d/shared/style.css" ] && [ ! -L "$d/shared/style.css" ] || m15_css | put_file "$d/shared/style.css"
+        objectives:
+          - text: { de: "`site/style.css` führt zu `shared/style.css`", en: "`site/style.css` leads to `shared/style.css`" }
+            check: points_to "$L/paths/site/style.css" "$L/paths/shared/style.css"
+          - text: { de: "Das gespeicherte Ziel ist relativ (beginnt nicht mit `/`)", en: "The stored target is relative (does not start with `/`)" }
+            check: |
+              f=$L/paths/site/style.css
+              [ -L "$f" ] && [[ "$(readlink -- "$f")" != /* ]]
+        feedback:
+          - when: m15_broken_link "$L/paths/site/style.css"
+            de: "`site/style.css` zeigt ins Leere. Ein relatives Ziel gilt vom Verzeichnis des Links aus, also von `site` aus."
+            en: "`site/style.css` points to nothing. A relative target counts from the link's directory, so from `site`."
+          - when: |
+              f=$L/paths/site/style.css
+              points_to "$f" "$L/paths/shared/style.css" && [[ "$(readlink -- "$f")" == /* ]]
+            de: "Der Link funktioniert, aber sein Ziel ist absolut. Verschiebst du `paths`, zeigt er ins Leere."
+            en: "The link works, but its target is absolute. If you move `paths`, it points to nothing."
+          - when: |
+              f=$L/paths/site/style.css
+              [ -f "$f" ] && [ ! -L "$f" ]
+            de: "`site/style.css` ist eine normale Datei, kein Link."
+            en: "`site/style.css` is a regular file, not a link."
+        hints:
+          - de: "Stell dir vor, du stehst in `site`. Wie kommst du von dort zu `shared/style.css`? Mit `..` geht es eine Ebene nach oben."
+            en: "Imagine you are standing in `site`. How do you get from there to `shared/style.css`? `..` goes one level up."
+          - de: "Vorlage aus `~/links/paths` heraus: `ln -s ../VERZEICHNIS/DATEI site/style.css`. Prüfe mit `cat site/style.css`."
+            en: "Template from inside `~/links/paths`: `ln -s ../DIRECTORY/FILE site/style.css`. Check with `cat site/style.css`."
+        solution:
+          commands: |
+            cd ~/links/paths
+            ln -s ../shared/style.css site/style.css
+            cat site/style.css
+          note:
+            de: "Das Ziel `../shared/style.css` gilt von `site` aus. `ln -sr shared/style.css site/style.css` rechnet es selbst aus."
+            en: "The target `../shared/style.css` counts from `site`. `ln -sr shared/style.css site/style.css` works it out itself."
+        debrief:
+          de: "Der Trick: Lies das Ziel so, als stündest du im Verzeichnis des Links. Mit `cd site` und `ls ../shared/style.css` kannst du ein relatives Ziel vorher testen."
+          en: "The trick: read the target as if you were standing in the link's directory. With `cd site` and `ls ../shared/style.css`, you can test a relative target beforehand."
+        tests:
+          pass:
+            - run: cd ~/links/paths && ln -s ../shared/style.css site/style.css
+            - run: cd ~/links/paths/site && ln -s ../shared/style.css style.css
+            - run: cd ~/links/paths && ln -sr shared/style.css site/style.css
+            - run: cd ~/links/paths/site && ln -s ../shared/style.css .
+            - run: cd ~ && ln -s ../shared/style.css links/paths/site/style.css
+            - run: ln -sr ~/links/paths/shared/style.css ~/links/paths/site/
+          fail:
+            - run: cd ~/links/paths && ln -s shared/style.css site/style.css
+              feedback: 0
+            - run: ln -s ~/links/paths/shared/style.css ~/links/paths/site/style.css
+              feedback: 1
+            - run: cp ~/links/paths/shared/style.css ~/links/paths/site/style.css
+              feedback: 2
+
+      - id: realpath
+        goal:
+          de: |
+            `~/links/paths/current-site` zeigt auf die aktuelle Version einer Webseite. Wo liegt `current-site/index.html` wirklich? Gib den absoluten Pfad ohne Links an, so wie `realpath` ihn ausgibt.
+          en: |
+            `~/links/paths/current-site` points to the current version of a website. Where is `current-site/index.html` really? Enter the absolute path without links, as `realpath` prints it.
+        setup: m15_current_site
+        objectives:
+          - text: { de: "Echter Pfad von `current-site/index.html`", en: "Real path of `current-site/index.html`" }
+            answer: true
+            check: answer_is_path "$L/paths/releases/$(state_get m15-release)/index.html"
+        feedback:
+          - when: answer_matches 'current-site'
+            de: "Dieser Pfad führt noch über den Link `current-site`. Gefragt ist der Pfad ohne Links."
+            en: "This path still goes through the link `current-site`. The question is about the path without links."
+          - when: m15_answer_relative
+            de: "Das ist ein relativer Pfad. Gefragt ist der absolute Pfad, der mit `/` beginnt."
+            en: "That is a relative path. The question is about the absolute path that starts with `/`."
+        hints:
+          - de: "`realpath` braucht als Argument den Pfad, um den es geht: `current-site/index.html`."
+            en: "`realpath` needs the path in question as its argument: `current-site/index.html`."
+          - de: "Vorlage: `realpath ~/links/paths/current-site/index.html`. `readlink -f` mit demselben Pfad gibt dasselbe aus."
+            en: "Template: `realpath ~/links/paths/current-site/index.html`. `readlink -f` with the same path prints the same."
+        solution:
+          commands: |
+            realpath ~/links/paths/current-site/index.html
+          note:
+            de: "`realpath` ersetzt jeden Link im Pfad – hier `current-site` mitten im Pfad – durch sein Ziel."
+            en: "`realpath` replaces every link in the path – here `current-site` in the middle of the path – with its target."
+        debrief:
+          de: "So werden viele Webseiten aktualisiert: Eine neue Version kommt in ein eigenes Verzeichnis unter `releases`, dann zeigt `current-site` auf sie. Geht etwas schief, zeigt der Link wieder auf die alte Version."
+          en: "Many websites are updated like this: a new version goes into a directory of its own under `releases`, then `current-site` points to it. If something goes wrong, the link points to the old version again."
+        tests:
+          pass:
+            - answer_cmd: realpath {home}/links/paths/current-site/index.html
+            - answer_cmd: readlink -f {home}/links/paths/current-site/index.html
+            - answer_cmd: echo "$(cd {home}/links/paths/current-site && pwd -P)/index.html"
+            - answer_cmd: echo "~/links/paths/releases/$(state_get m15-release)/index.html"
+          fail:
+            - answer: "{home}/links/paths/current-site/index.html"
+              feedback: 0
+            - answer_cmd: echo "releases/$(state_get m15-release)/index.html"
+              feedback: 1
+
+      - id: move
+        goal:
+          de: |
+            `~/links/paths/today.txt` ist ein Link auf die Notiz von heute. Verschiebe ihn in das Verzeichnis `archive`. Danach soll `archive/today.txt` weiter auf dieselbe Notiz zeigen.
+          en: |
+            `~/links/paths/today.txt` is a link to today's note. Move it into the directory `archive`. Afterwards `archive/today.txt` must still point to the same note.
+        setup: m15_today
+        objectives:
+          - text: { de: "`archive/today.txt` ist ein Link auf dieselbe Notiz wie vorher", en: "`archive/today.txt` is a link to the same note as before" }
+            check: points_to "$L/paths/archive/today.txt" "$L/paths/notes/day-$(state_get m15-today).txt"
+          - text: { de: "`today.txt` liegt nicht mehr direkt in `paths`", en: "`today.txt` is no longer directly in `paths`" }
+            check: '[ ! -e "$L/paths/today.txt" ] && [ ! -L "$L/paths/today.txt" ]'
+        feedback:
+          - when: m15_broken_link "$L/paths/archive/today.txt"
+            de: "`archive/today.txt` zeigt ins Leere: Sein relatives Ziel gilt jetzt vom Verzeichnis `archive` aus."
+            en: "`archive/today.txt` points to nothing: its relative target now counts from the directory `archive`."
+          - when: |
+              f=$L/paths/archive/today.txt
+              [ -f "$f" ] && [ ! -L "$f" ]
+            de: "`archive/today.txt` ist eine Kopie der Notiz, kein Link."
+            en: "`archive/today.txt` is a copy of the note, not a link."
+          - when: |
+              f=$L/paths/archive/today.txt
+              [ -L "$f" ] && [ -e "$f" ] && ! points_to "$f" "$L/paths/notes/day-$(state_get m15-today).txt"
+            de: "`archive/today.txt` führt zu einer anderen Datei als vorher. Gemeint ist die Notiz, auf die `today.txt` am Anfang gezeigt hat."
+            en: "`archive/today.txt` leads to another file than before. The note meant is the one that `today.txt` pointed to at the start."
+        hints:
+          - de: "Schau dir mit `readlink today.txt` das gespeicherte Ziel an. Von `archive` aus gesehen stimmt es nach dem Verschieben nicht mehr."
+            en: "Look at the stored target with `readlink today.txt`. Seen from `archive`, it is no longer right after the move."
+          - de: "Lege in `archive` einen neuen Link mit `../` vorne an und lösche den alten. Oder sieh in `ln --help` nach, was `-r` tut."
+            en: "Create a new link in `archive` with `../` in front and delete the old one. Or look up in `ln --help` what `-r` does."
+          - de: "Vorlage aus `~/links/paths` heraus: `ln -s ../ZIEL archive/today.txt`, danach `rm today.txt`. ZIEL ist der Pfad, den `readlink today.txt` zeigt."
+            en: "Template from inside `~/links/paths`: `ln -s ../TARGET archive/today.txt`, then `rm today.txt`. TARGET is the path that `readlink today.txt` shows."
+        solution:
+          commands: |
+            cd ~/links/paths
+            readlink today.txt
+            ln -s ../notes/day-3.txt archive/today.txt
+            rm today.txt
+          note:
+            de: "Nimm statt `day-3.txt` den Namen, den `readlink` bei dir zeigt. Auch `mv` und danach ein neuer Link (erst `rm`, dann `ln -s`) zählt."
+            en: "Instead of `day-3.txt`, use the name that `readlink` shows for you. Moving it with `mv` and then replacing it with a new link (first `rm`, then `ln -s`) counts, too."
+        debrief:
+          de: "`mv` verschiebt den Link, ändert aber nicht den gespeicherten Pfad. Ein relatives Ziel passt darum nur, solange der Link im selben Verhältnis zu seinem Ziel bleibt."
+          en: "`mv` moves the link, but does not change the stored path. A relative target therefore only fits as long as the link keeps the same position relative to its target."
+        tests:
+          pass:
+            - run: cd ~/links/paths && ln -s "../$(readlink today.txt)" archive/today.txt && rm today.txt
+            - run: |
+                cd ~/links/paths/archive
+                mv ../today.txt .
+                t=$(readlink today.txt)
+                rm today.txt
+                ln -s "../$t" today.txt
+            - run: cd ~/links/paths && ln -sr "$(readlink -f today.txt)" archive/today.txt && rm today.txt
+            - before: rm -rf {home}/links/paths/archive/today.txt && mkdir -p {home}/links/paths/archive/today.txt
+              run: cd ~/links/paths && ln -s "../$(readlink today.txt)" archive/today.txt && rm today.txt
+            - run: cd ~/links/paths && t=$(readlink today.txt) && mv today.txt archive/ && ln -sf "../$t" archive/today.txt
+            - run: cd ~/links/paths && ln -s "$(readlink -f today.txt)" archive/today.txt && rm today.txt
+          fail:
+            - run: mv ~/links/paths/today.txt ~/links/paths/archive/
+              feedback: 0
+            - run: cd ~/links/paths && cp today.txt archive/ && rm today.txt
+              feedback: 1
+            - run: |
+                cd ~/links/paths
+                t=$(readlink today.txt)
+                for n in 1 2 3 4 5; do [ "notes/day-$n.txt" != "$t" ] && break; done
+                ln -s "../notes/day-$n.txt" archive/today.txt && rm today.txt
+              feedback: 2
+            - run: cd ~/links/paths && ln -s "../$(readlink today.txt)" archive/today.txt
+              feedback: none
+
+  # --------------------------------------------------------------- 15.5 --
+  - id: broken
+    title:
+      de: Kaputte Links finden und reparieren
+      en: Finding and repairing broken links
+    explain:
+      de: |
+        Ein **kaputter Link** (englisch *broken link*, auch *dangling link*) zeigt auf ein Ziel, das es nicht gibt. Der Link selbst ist noch da, aber wer ihn öffnet, bekommt einen Fehler:
+
+        ```
+        {user}@rootcamp:~/links/broken$ cat setlist.txt
+        cat: setlist.txt: No such file or directory
+        {user}@rootcamp:~/links/broken$ ls -l setlist.txt
+        lrwxrwxrwx 1 {user} {user} 21 Dec 19 14:21 setlist.txt -> setlists/may-2026.txt
+        ```
+
+        Die Meldung verwirrt: `setlist.txt` gibt es – nur sein Ziel fehlt. `ls -l` und `readlink` zeigen, wohin der Link zeigt. `ls` färbt kaputte Links rot.
+
+        `find -type l` (Modul 11) findet alle Links. `find -xtype l` prüft dagegen den Typ des Ziels. Fehlt das Ziel, bleibt der Typ `l` übrig – so findet `find -xtype l` genau die kaputten Links.
+      en: |
+        A **broken link** (also *dangling link*) points to a target that does not exist. The link itself is still there, but whoever opens it gets an error:
+
+        ```
+        {user}@rootcamp:~/links/broken$ cat setlist.txt
+        cat: setlist.txt: No such file or directory
+        {user}@rootcamp:~/links/broken$ ls -l setlist.txt
+        lrwxrwxrwx 1 {user} {user} 21 Dec 19 14:21 setlist.txt -> setlists/may-2026.txt
+        ```
+
+        The message is confusing: `setlist.txt` exists – only its target is missing. `ls -l` and `readlink` show where the link points. `ls` colours broken links red.
+
+        `find -type l` (module 11) finds all links. `find -xtype l`, however, checks the type of the target. If the target is missing, the type `l` is left – that is how `find -xtype l` finds exactly the broken links.
+    more:
+      de: |
+        **Schleifen:** Zeigen zwei Links aufeinander, kommt man nie an: `cat: loop-a: Too many levels of symbolic links`. Auch solche Links findet `find -xtype l`.
+
+        **Woher kaputte Links kommen:** Das Ziel wurde gelöscht, umbenannt oder verschoben, oder der Link wurde mit einem falschen relativen Pfad angelegt. Ein Link merkt davon nichts – er speichert nur Text.
+
+        **Erst ansehen, dann löschen:** Lass `find … -xtype l` zuerst ohne `-delete` laufen und prüfe die Liste. Erst dann hängst du `-delete` an.
+      en: |
+        **Loops:** if two links point to each other, you never arrive: `cat: loop-a: Too many levels of symbolic links`. `find -xtype l` finds such links, too.
+
+        **Where broken links come from:** the target was deleted, renamed or moved, or the link was created with a wrong relative path. A link notices none of this – it only stores text.
+
+        **Look first, then delete:** run `find … -xtype l` without `-delete` first and check the list. Only then add `-delete`.
+    glossary:
+      - term: broken link
+        de: "Kaputter Link (auch *dangling link*) – ein symbolischer Link, dessen Ziel es nicht gibt. Wer ihn öffnet, bekommt `No such file or directory`. `find -xtype l` findet solche Links."
+        en: "A symbolic link (also *dangling link*) whose target does not exist. Whoever opens it gets `No such file or directory`. `find -xtype l` finds such links."
+    reference:
+      - { cmd: "find DIR -xtype l", de: "findet kaputte symbolische Links", en: "finds broken symbolic links" }
+      - { cmd: "find DIR -xtype l -delete", de: "löscht sie (vorher ohne `-delete` ansehen)", en: "deletes them (look at them without `-delete` first)" }
+      - { cmd: "ln -sf TARGET LINK", de: "ersetzt einen vorhandenen Link (`-f`: *force*)", en: "replaces an existing link (`-f`: *force*)" }
+    setup: m15_broken
+    tasks:
+      - id: read
+        goal:
+          de: |
+            In `~/links/broken` ist `lyrics.txt` ein kaputter Link. Welche Datei fehlt ihm? Gib den gespeicherten Pfad an, so wie `readlink` ihn ausgibt.
+          en: |
+            In `~/links/broken`, `lyrics.txt` is a broken link. Which file is it missing? Enter the stored path as `readlink` prints it.
+        objectives:
+          - text: { de: "Gespeicherter Pfad von `lyrics.txt`", en: "Stored path of `lyrics.txt`" }
+            answer: true
+            check: |
+              t=$(state_get m15-lyrics); a=$(answer); a=${a/#\~/$LL_HOME}
+              [ -n "$t" ] && { [ "$a" = "$t" ] || [ "$a" = "./$t" ] || [ "$a" = "$L/broken/$t" ]; }
+        feedback:
+          - when: answer_is "$(basename -- "$(state_get m15-lyrics)")"
+            de: "Das ist nur der Dateiname. Der Link speichert auch das Verzeichnis davor."
+            en: "That is only the file name. The link also stores the directory in front of it."
+          - when: answer_contains_i "No such file"
+            de: "Das ist die Fehlermeldung von `cat`. Gefragt ist der Pfad, den der Link gespeichert hat."
+            en: "That is the error message from `cat`. The question is about the path that the link stores."
+        hints:
+          - de: "`cat lyrics.txt` sagt nur, dass etwas fehlt. `ls -l lyrics.txt` zeigt hinter dem Pfeil, was."
+            en: "`cat lyrics.txt` only says that something is missing. `ls -l lyrics.txt` shows what, after the arrow."
+          - de: "`readlink LINK` gibt nur den gespeicherten Pfad aus, ohne den Rest der Zeile."
+            en: "`readlink LINK` prints only the stored path, without the rest of the line."
+        solution:
+          commands: |
+            cd ~/links/broken
+            readlink lyrics.txt
+          note:
+            de: "`readlink` liest den Pfad auch dann, wenn das Ziel fehlt. Der absolute Pfad von `readlink -f` zählt auch."
+            en: "`readlink` reads the path even when the target is missing. The absolute path from `readlink -f` counts, too."
+        debrief:
+          de: "Im Verzeichnis `lyrics` fehlt genau dieser Songtext. Ein kaputter Link verrät so, was verloren gegangen ist – und wo es einmal lag."
+          en: "Exactly this song text is missing in the directory `lyrics`. In this way, a broken link tells you what got lost – and where it used to be."
+        tests:
+          pass:
+            - answer_cmd: readlink {home}/links/broken/lyrics.txt
+            - run: ls -l ~/links/broken/lyrics.txt
+              answer_cmd: ls -l {home}/links/broken/lyrics.txt | awk '{print $NF}'
+            - answer_cmd: readlink -f {home}/links/broken/lyrics.txt
+          fail:
+            - answer_cmd: basename "$(readlink {home}/links/broken/lyrics.txt)"
+              feedback: 0
+            - answer: "cat: lyrics.txt: No such file or directory"
+              feedback: 1
+            - answer: lyrics.txt
+              feedback: none
+
+      - id: count
+        goal:
+          de: |
+            Wie viele kaputte Links gibt es in `~/links/broken` und allen Unterverzeichnissen? Nutze `find` mit `-xtype l`.
+          en: |
+            How many broken links are there in `~/links/broken` and all its subdirectories? Use `find` with `-xtype l`.
+        objectives:
+          - text: { de: "Anzahl der kaputten Links", en: "Number of broken links" }
+            answer: true
+            check: answer_is_number "$(find "$L/broken" -xtype l | wc -l)"
+        feedback:
+          - when: answer_is_number "$(find "$L/broken" -type l | wc -l)"
+            de: "So viele Links gibt es insgesamt. Gefragt sind nur die kaputten."
+            en: "That is the number of all links. The question is only about the broken ones."
+          - when: answer_is_number "$(find "$L/broken" -maxdepth 1 -xtype l | wc -l)"
+            de: "Das sind nur die kaputten Links direkt in `broken`. Die Unterverzeichnisse zählen mit."
+            en: "These are only the broken links directly in `broken`. The subdirectories count, too."
+        hints:
+          - de: "`find ~/links/broken -xtype l` listet die kaputten Links auf, einen pro Zeile."
+            en: "`find ~/links/broken -xtype l` lists the broken links, one per line."
+          - de: "Zählen kann der Computer: Hänge `| wc -l` an (Modul 7)."
+            en: "The computer can count: append `| wc -l` (module 7)."
+        solution:
+          commands: |
+            find ~/links/broken -xtype l
+            find ~/links/broken -xtype l | wc -l
+          note:
+            de: "`-xtype l` lässt nur Links durch, deren Ziel fehlt. `find -type l` zählt dagegen alle Links."
+            en: "`-xtype l` only lets through links whose target is missing. `find -type l`, however, counts all links."
+        debrief:
+          de: "Die kaputten Links in `playlists` zeigen auf Songs, die in `music` fehlen. So findest du nach dem Aufräumen heraus, was noch auf Gelöschtes verweist."
+          en: "The broken links in `playlists` point to songs that are missing in `music`. This way you find out after a clean-up what still refers to deleted things."
+        tests:
+          pass:
+            - answer_cmd: find {home}/links/broken -xtype l | wc -l
+            - answer_cmd: cd {home}/links/broken && find . -type l ! -exec test -e {} \; -print | wc -l
+            - answer_cmd: find -L {home}/links/broken -type l | wc -l
+          fail:
+            - answer_cmd: find {home}/links/broken -type l | wc -l
+              feedback: 0
+            - answer_cmd: find {home}/links/broken -maxdepth 1 -xtype l | wc -l
+              feedback: 1
+
+      - id: repoint
+        goal:
+          de: |
+            `~/links/broken/band-photo.jpg` zeigt ins Leere. Das Foto liegt jetzt in `photos/band-2026.jpg`. Lass den Link dorthin zeigen. `ln -s` allein meldet einen Fehler – finde in `ln --help` eine Option, die einen vorhandenen Link ersetzt.
+          en: |
+            `~/links/broken/band-photo.jpg` points to nothing. The photo is now in `photos/band-2026.jpg`. Let the link point there. `ln -s` alone reports an error – find an option in `ln --help` that replaces an existing link.
+        setup: |
+          d=$L/broken
+          [ -f "$d/photos/band-2026.jpg" ] && [ ! -L "$d/photos/band-2026.jpg" ] || m15_bytes "$d/photos/band-2026.jpg" 2000 6000
+          remove "$d/old"
+          m15_link old/band.jpg "$d/band-photo.jpg"
+        objectives:
+          - text: { de: "`band-photo.jpg` ist ein Link auf `photos/band-2026.jpg`", en: "`band-photo.jpg` is a link to `photos/band-2026.jpg`" }
+            check: points_to "$L/broken/band-photo.jpg" "$L/broken/photos/band-2026.jpg"
+        feedback:
+          - when: |
+              last_exit_is 1 && m15_broken_link "$L/broken/band-photo.jpg" &&
+                last_cmd_matches '(^|[;&|[:space:]])ln[[:space:]].*band-photo\.jpg'
+            de: "`ln` meldet `File exists`: Wo schon ein Name steht, legt es keinen neuen Link an – auch nicht über einen kaputten."
+            en: "`ln` reports `File exists`: where a name already exists, it does not create a new link – not even over a broken one."
+          - when: |
+              f=$L/broken/band-photo.jpg
+              [ -f "$f" ] && [ ! -L "$f" ]
+            de: "`band-photo.jpg` ist jetzt eine Kopie des Fotos, kein Link."
+            en: "`band-photo.jpg` is now a copy of the photo, not a link."
+          - when: |
+              last_exit_is 1 && m15_broken_link "$L/broken/band-photo.jpg" &&
+                last_cmd_matches '(^|[;&|[:space:]])cp[[:space:]].*band-photo\.jpg'
+            de: "`cp` will durch den Link in sein Ziel schreiben, und das gibt es nicht. Gesucht ist ohnehin ein Link, keine Kopie."
+            en: "`cp` wants to write through the link into its target, which does not exist. Anyway, a link is what you need, not a copy."
+          - when: '[ -L "$L/broken/photos/band-2026.jpg" ]'
+            de: "Die Reihenfolge war vertauscht: Jetzt ist `photos/band-2026.jpg` selbst ein Link, und das Foto ist weg. Erst kommt das Ziel, dann der Name des Links. *Aufgabe → Aufgabe neu vorbereiten* legt das Foto neu an."
+            en: "The order was reversed: now `photos/band-2026.jpg` is a link itself, and the photo is gone. First comes the target, then the name of the link. *Task → Re-prepare task* creates the photo again."
+        hints:
+          - de: "Probiere zuerst `ln -s photos/band-2026.jpg band-photo.jpg` in `~/links/broken` und lies die Meldung."
+            en: "First try `ln -s photos/band-2026.jpg band-photo.jpg` in `~/links/broken` and read the message."
+          - de: "In `ln --help` steht eine Option, die eine vorhandene Datei mit dem neuen Namen entfernt (*remove existing destination files*)."
+            en: "`ln --help` lists an option that removes an existing file with the new name (*remove existing destination files*)."
+          - de: "Vorlage: `ln -sf ZIEL LINKNAME`. Oder erst `rm band-photo.jpg`, dann `ln -s`."
+            en: "Template: `ln -sf TARGET LINK-NAME`. Or first `rm band-photo.jpg`, then `ln -s`."
+        solution:
+          commands: |
+            cd ~/links/broken
+            ln -sf photos/band-2026.jpg band-photo.jpg
+            ls -l band-photo.jpg
+          note:
+            de: "`-f` (*force*) entfernt den alten Link, bevor der neue entsteht. `rm` und danach `ln -s` zählt genauso."
+            en: "`-f` (*force*) removes the old link before the new one is created. `rm` followed by `ln -s` counts just the same."
+        debrief:
+          de: "Einen Link auf eine Datei ersetzt `ln -sf` in einem Schritt. Bei einem Link auf ein Verzeichnis braucht es mehr – das zeigt die Wiederholung."
+          en: "`ln -sf` replaces a link to a file in one step. A link to a directory needs more – the review shows that."
+        tests:
+          pass:
+            - run: cd ~/links/broken && ln -sf photos/band-2026.jpg band-photo.jpg
+            - run: cd ~/links/broken && rm band-photo.jpg && ln -s photos/band-2026.jpg band-photo.jpg
+            - run: ln -sfn ~/links/broken/photos/band-2026.jpg ~/links/broken/band-photo.jpg
+            - before: mkdir -p {home}/links/broken && rm -rf {home}/links/broken/photos && ln -s /etc {home}/links/broken/photos
+              run: cd ~/links/broken && ln -sf photos/band-2026.jpg band-photo.jpg
+          fail:
+            - run: cd ~/links/broken && ln -s photos/band-2026.jpg band-photo.jpg
+              feedback: 0
+            - run: cd ~/links/broken && rm band-photo.jpg && cp photos/band-2026.jpg band-photo.jpg
+              feedback: 1
+            - run: cd ~/links/broken && cp photos/band-2026.jpg band-photo.jpg
+              feedback: 2
+            - run: cd ~/links/broken && ln -sf band-photo.jpg photos/band-2026.jpg
+              feedback: 3
+
+      - id: clean
+        goal:
+          de: |
+            Lösche alle kaputten Links in `~/links/broken` und seinen Unterverzeichnissen. Alles andere – Dateien, Verzeichnisse und funktionierende Links – soll bleiben.
+          en: |
+            Delete all broken links in `~/links/broken` and its subdirectories. Everything else – files, directories and working links – must stay.
+        setup: |
+          d=$L/broken
+          put_dir "$d/setlists"
+          remove "$d/setlists/may-2026.txt"
+          m15_link setlists/may-2026.txt "$d/setlist.txt"
+          state_set m15-keep "$(m15_keep_sum "$d")"
+        objectives:
+          - text: { de: "Keine kaputten Links mehr in `~/links/broken`", en: "No more broken links in `~/links/broken`" }
+            check: '[ -d "$L/broken" ] && [ -z "$(find "$L/broken" -xtype l)" ]'
+          - text: { de: "Alles andere ist unverändert", en: "Everything else is unchanged" }
+            check: '[ "$(m15_keep_sum "$L/broken")" = "$(state_get m15-keep)" ]'
+        feedback:
+          - when: '[ "$(m15_keep_sum "$L/broken")" != "$(state_get m15-keep)" ]'
+            de: "Es fehlt mehr als die kaputten Links: Eine Datei, ein Verzeichnis oder ein funktionierender Link ist weg oder verändert."
+            en: "More than the broken links is missing: a file, a directory or a working link is gone or changed."
+          - when: '[ -z "$(find "$L/broken" -maxdepth 1 -xtype l)" ] && [ -n "$(find "$L/broken" -xtype l)" ]'
+            de: "Direkt in `broken` sind die kaputten Links weg, aber in den Unterverzeichnissen gibt es noch welche."
+            en: "The broken links directly in `broken` are gone, but there are still some in the subdirectories."
+        hints:
+          - de: "Sieh dir die Liste zuerst an: `find ~/links/broken -xtype l`. Genau diese Einträge sollen weg."
+            en: "Look at the list first: `find ~/links/broken -xtype l`. Exactly these entries must go."
+          - de: "In Modul 11 hast du die Aktion `-delete` kennengelernt. Sie löscht alles, was `find` gefunden hat."
+            en: "In module 11 you got to know the action `-delete`. It deletes everything that `find` found."
+        solution:
+          commands: |
+            find ~/links/broken -xtype l
+            find ~/links/broken -xtype l -delete
+          note:
+            de: "Erst die Liste prüfen, dann `-delete` anhängen. `-exec rm {} +` oder einzelne `rm`-Befehle zählen auch."
+            en: "Check the list first, then append `-delete`. `-exec rm {} +` or single `rm` commands count, too."
+        debrief:
+          de: "Mit `-type l` statt `-xtype l` wären auch die funktionierenden Links weg – etwa `stage.jpg`. Darum lohnt der Blick auf die Liste vor dem Löschen."
+          en: "With `-type l` instead of `-xtype l`, the working links would be gone, too – such as `stage.jpg`. That is why it pays to look at the list before deleting."
+        tests:
+          pass:
+            - run: find ~/links/broken -xtype l -delete
+            - run: cd ~/links/broken && find . -xtype l -exec rm {} +
+            - run: cd ~/links/broken && for l in $(find . -xtype l); do rm "$l"; done
+            - run: find -L ~/links/broken -type l -delete
+          fail:
+            - run: find ~/links/broken -type l -delete
+              feedback: 0
+            - run: cd ~/links/broken && find . -maxdepth 1 -xtype l -delete
+              feedback: 1
+
+  # --------------------------------------------------------------- 15.6 --
+  - id: system
+    title:
+      de: Links im System erkennen
+      en: Recognising links in the system
+    explain:
+      de: |
+        Auch das System selbst nutzt viele Links. Einige Beispiele:
+
+        | Link | zeigt auf |
+        |---|---|
+        | `/bin` | `usr/bin` |
+        | `/etc/os-release` | `../usr/lib/os-release` |
+        | `/etc/localtime` | eine Datei in `/usr/share/zoneinfo` |
+
+        So funktionieren alte Pfade wie `/bin/ls` weiter, die Infos zur Distribution liegen in `/usr`, und `/etc/localtime` legt die Zeitzone fest.
+
+        Debian nutzt Links außerdem, um für eine Aufgabe ein Programm auszuwählen. Für `awk` gibt es zum Beispiel mehrere Programme, etwa `mawk` und `gawk`; hier ist nur `mawk` installiert. Der Befehl `awk` ist ein Link in das Verzeichnis `/etc/alternatives`, und dort zeigt ein zweiter Link auf das gewählte Programm:
+
+        ```
+        {user}@rootcamp:~$ ls -l /usr/bin/awk /etc/alternatives/awk
+        lrwxrwxrwx 1 root root 13 Feb  4  2025 /etc/alternatives/awk -> /usr/bin/mawk
+        lrwxrwxrwx 1 root root 21 Feb  4  2025 /usr/bin/awk -> /etc/alternatives/awk
+        {user}@rootcamp:~$ readlink -f "$(command -v awk)"
+        /usr/bin/mawk
+        ```
+
+        `command -v` (Modul 4) zeigt, wo ein Befehl liegt, und `readlink -f` folgt der ganzen Kette.
+      en: |
+        The system itself uses many links, too. Some examples:
+
+        | Link | points to |
+        |---|---|
+        | `/bin` | `usr/bin` |
+        | `/etc/os-release` | `../usr/lib/os-release` |
+        | `/etc/localtime` | a file in `/usr/share/zoneinfo` |
+
+        This way old paths like `/bin/ls` keep working, the information about the distribution is in `/usr`, and `/etc/localtime` sets the time zone.
+
+        Debian also uses links to choose one program for a job. For `awk`, for example, there are several programs, such as `mawk` and `gawk`; here only `mawk` is installed. The command `awk` is a link into the directory `/etc/alternatives`, and there a second link points to the chosen program:
+
+        ```
+        {user}@rootcamp:~$ ls -l /usr/bin/awk /etc/alternatives/awk
+        lrwxrwxrwx 1 root root 13 Feb  4  2025 /etc/alternatives/awk -> /usr/bin/mawk
+        lrwxrwxrwx 1 root root 21 Feb  4  2025 /usr/bin/awk -> /etc/alternatives/awk
+        {user}@rootcamp:~$ readlink -f "$(command -v awk)"
+        /usr/bin/mawk
+        ```
+
+        `command -v` (module 4) shows where a command is, and `readlink -f` follows the whole chain.
+    more:
+      de: |
+        **update-alternatives:** `update-alternatives --display vi` zeigt, welche Programme für eine Aufgabe in Frage kommen und welches gewählt ist. `sudo update-alternatives --config editor` lässt dich ein anderes wählen. Das gibt es auf Debian und Ubuntu; Fedora hat dasselbe Werkzeug unter dem Namen `alternatives`.
+
+        **Warum `/bin` ein Link ist:** Früher lagen die wichtigsten Programme in `/bin`, alle anderen in `/usr/bin`. Heute liegt alles in `/usr/bin` (*merged /usr*). Der Link sorgt dafür, dass alte Pfade wie `/bin/sh` weiter funktionieren.
+
+        **Links in `/etc`:** `/etc/resolv.conf` zeigt hier auf eine Datei in `/run`, die ein Dienst immer wieder neu schreibt. Wer die Datei bearbeitet, statt den Dienst einzustellen, verliert seine Änderung.
+      en: |
+        **update-alternatives:** `update-alternatives --display vi` shows which programs can do a job and which one is chosen. `sudo update-alternatives --config editor` lets you choose another one. This exists on Debian and Ubuntu; Fedora has the same tool under the name `alternatives`.
+
+        **Why `/bin` is a link:** in the past, the most important programs were in `/bin` and all others in `/usr/bin`. Today everything is in `/usr/bin` (*merged /usr*). The link makes sure that old paths like `/bin/sh` keep working.
+
+        **Links in `/etc`:** here, `/etc/resolv.conf` points to a file in `/run` that a service rewrites again and again. If you edit the file instead of configuring the service, you lose your change.
+    glossary:
+      - term: alternatives
+        de: "Debian-System, das über Links in `/etc/alternatives` festlegt, welches Programm eine Aufgabe übernimmt, etwa `editor`, `vi` oder `awk`. Verwaltet mit `update-alternatives`."
+        en: "A Debian system that decides through links in `/etc/alternatives` which program does a job, such as `editor`, `vi` or `awk`. Managed with `update-alternatives`."
+    reference:
+      - { cmd: "readlink -f \"$(command -v CMD)\"", de: "welches Programm wirklich hinter einem Befehl steckt", en: "which program is really behind a command" }
+      - { cmd: "update-alternatives --display NAME", de: "zeigt die Auswahl für NAME (Debian)", en: "shows the choices for NAME (Debian)" }
+    tasks:
+      - id: root-links
+        goal:
+          de: |
+            `/bin` ist nicht der einzige Link direkt in `/`. Wie viele symbolische Links liegen direkt in `/`, ohne die Unterverzeichnisse? `find` mit `-maxdepth 1` und `-type l` aus Modul 11 hilft dir.
+          en: |
+            `/bin` is not the only link directly in `/`. How many symbolic links are directly in `/`, without the subdirectories? `find` with `-maxdepth 1` and `-type l` from module 11 helps you.
+        objectives:
+          - text: { de: "Anzahl der symbolischen Links direkt in `/`", en: "Number of symbolic links directly in `/`" }
+            answer: true
+            check: answer_is_number "$(find / -maxdepth 1 -type l | wc -l)"
+        feedback:
+          - when: answer_is_number 0 && [ -n "$(find / -maxdepth 1 -type l)" ]
+            de: "`-xtype l` findet nur kaputte Links, und in `/` gibt es keine. Alle symbolischen Links findet `-type l`."
+            en: "`-xtype l` only finds broken links, and there are none in `/`. `-type l` finds all symbolic links."
+          - when: answer_is_number "$(find / -mindepth 1 -maxdepth 1 | wc -l)" || answer_is_number "$(find / -maxdepth 1 | wc -l)"
+            de: "So viele Einträge gibt es in `/` insgesamt. Gefragt sind nur die symbolischen Links."
+            en: "That is the number of all entries in `/`. The question is only about the symbolic links."
+          - when: |
+              n=$(find / -maxdepth 1 | wc -l); a=$(answer)
+              [[ "$a" =~ ^[0-9]+$ ]] && [ "$((10#$a))" -gt "$n" ]
+            de: "So viele Einträge gibt es direkt in `/` gar nicht. Ohne `-maxdepth 1` sucht `find` auch in allen Unterverzeichnissen."
+            en: "There are not that many entries directly in `/`. Without `-maxdepth 1`, `find` also searches all subdirectories."
+        hints:
+          - de: "`ls -l /` zeigt alle Einträge in `/`. Links erkennst du am `l` am Zeilenanfang und am Pfeil `->`."
+            en: "`ls -l /` shows all entries in `/`. You recognise links by the `l` at the start of the line and the arrow `->`."
+          - de: "`-maxdepth 1` gehört direkt hinter das Startverzeichnis. Vorlage: `find / -maxdepth 1 -type l | wc -l`."
+            en: "`-maxdepth 1` goes right after the starting point. Template: `find / -maxdepth 1 -type l | wc -l`."
+        solution:
+          commands: |
+            find / -maxdepth 1 -type l
+            find / -maxdepth 1 -type l | wc -l
+          note:
+            de: "`-maxdepth 1` bleibt direkt in `/`, `-type l` lässt nur symbolische Links durch. In `ls -l /` siehst du dieselben Links mit ihren Zielen."
+            en: "`-maxdepth 1` stays directly in `/`, `-type l` only lets symbolic links through. In `ls -l /` you see the same links with their targets."
+        debrief:
+          de: "`/bin`, `/sbin`, `/lib` und `/lib64` zeigen alle in `/usr` (Modul 3). Mit `-xtype l` statt `-type l` hättest du 0 gezählt: Keiner dieser Links ist kaputt."
+          en: "`/bin`, `/sbin`, `/lib` and `/lib64` all point into `/usr` (module 3). With `-xtype l` instead of `-type l`, you would have counted 0: none of these links is broken."
+        review: false
+        tests:
+          pass:
+            - answer_cmd: find / -maxdepth 1 -type l | wc -l
+            - run: ls -l /
+              answer_cmd: ls -l / | grep -c '^l'
+            - run: cd / && find . -maxdepth 1 -type l
+              answer_cmd: find / -maxdepth 1 -type l | wc -l | sed 's/^/0/'
+          fail:
+            - answer_cmd: find / -maxdepth 1 -xtype l | wc -l
+              feedback: 0
+            - answer_cmd: find / -maxdepth 1 | wc -l
+              feedback: 1
+            - answer_cmd: ls / | wc -l
+              feedback: 1
+            - answer_cmd: find / -xdev -type l 2>/dev/null | wc -l
+              feedback: 2
+            - answer: "1"
+              feedback: none
+
+      - id: editor
+        goal:
+          de: |
+            Der Befehl `editor` startet den Standard-Editor des Systems. Welches Programm ist das wirklich? Gib den absoluten Pfad der echten Datei an – keinen Link.
+          en: |
+            The command `editor` starts the default editor of the system. Which program is it really? Enter the absolute path of the real file – not a link.
+        objectives:
+          - text: { de: "Absoluter Pfad des echten Programms hinter `editor`", en: "Absolute path of the real program behind `editor`" }
+            answer: true
+            check: m15_answer_file "$(command -v editor || echo /usr/bin/editor)"
+        feedback:
+          - when: m15_answer_link
+            de: "Dieser Pfad ist selbst ein Link. Gefragt ist die Datei am Ende der Kette."
+            en: "This path is a link itself. The question is about the file at the end of the chain."
+          - when: answer_matches '^[^/~]'
+            de: "Gib den ganzen Pfad an, der mit `/` beginnt."
+            en: "Enter the whole path that starts with `/`."
+        hints:
+          - de: "`command -v editor` zeigt, wo der Befehl liegt. `ls -l` mit diesem Pfad zeigt, wohin er zeigt."
+            en: "`command -v editor` shows where the command is. `ls -l` with this path shows where it points."
+          - de: "Wie im Beispiel mit `awk`: `readlink -f \"$(command -v editor)\"` folgt der ganzen Kette."
+            en: "As in the example with `awk`: `readlink -f \"$(command -v editor)\"` follows the whole chain."
+        solution:
+          commands: |
+            readlink -f "$(command -v editor)"
+          note:
+            de: "`command -v` liefert `/usr/bin/editor`, und `readlink -f` folgt über `/etc/alternatives/editor` bis zum Programm."
+            en: "`command -v` returns `/usr/bin/editor`, and `readlink -f` follows it via `/etc/alternatives/editor` to the program."
+        debrief:
+          de: "Programme, die einen Editor brauchen, rufen oft einfach `editor` auf. Welcher es ist, legt der Link in `/etc/alternatives` fest – für alle Benutzer auf einmal."
+          en: "Programs that need an editor often simply call `editor`. The link in `/etc/alternatives` decides which one that is – for all users at once."
+        review: false
+        tests:
+          pass:
+            - answer_cmd: readlink -f "$(command -v editor)"
+            - answer_cmd: realpath /usr/bin/editor
+            - answer_cmd: echo "/bin/$(basename "$(readlink -f /usr/bin/editor)")"
+          fail:
+            - answer_cmd: readlink /usr/bin/editor
+              feedback: 0
+            - answer_cmd: basename "$(readlink -f /usr/bin/editor)"
+              feedback: 1
+
+      - id: timezone
+        goal:
+          de: |
+            `/etc/localtime` legt die Zeitzone des Systems fest. Es ist ein Link in das Verzeichnis `/usr/share/zoneinfo`. Welche Zeitzone ist eingestellt? Gib den Namen hinter `zoneinfo/` an, zum Beispiel `America/New_York`.
+          en: |
+            `/etc/localtime` sets the time zone of the system. It is a link into the directory `/usr/share/zoneinfo`. Which time zone is set? Enter the name after `zoneinfo/`, for example `America/New_York`.
+        objectives:
+          - text: { de: "Die eingestellte Zeitzone", en: "The time zone that is set" }
+            answer: true
+            check: |
+              z1=$(readlink /etc/localtime); z1=${z1##*zoneinfo/}
+              z2=$(readlink -f /etc/localtime); z2=${z2##*zoneinfo/}
+              a=$(answer); a=${a##*zoneinfo/}
+              [ -n "$a" ] && [ -n "$z1" ] && { [ "$a" = "$z1" ] || [ "$a" = "$z2" ]; }
+        feedback:
+          - when: |
+              z=$(readlink /etc/localtime); z=${z##*zoneinfo/}
+              [[ "$z" == */* ]] && answer_is "${z##*/}"
+            de: "Das ist nur der letzte Teil. Gib den ganzen Namen hinter `zoneinfo/` an, auch den Teil vor dem `/`."
+            en: "That is only the last part. Enter the whole name after `zoneinfo/`, including the part before the `/`."
+        hints:
+          - de: "`ls -l /etc/localtime` zeigt hinter dem Pfeil, wohin der Link zeigt."
+            en: "`ls -l /etc/localtime` shows after the arrow where the link points."
+          - de: "Gesucht ist alles, was im Ziel hinter `zoneinfo/` steht – oft zwei Teile wie `Asia/Tokyo`."
+            en: "You need everything in the target after `zoneinfo/` – often two parts such as `Asia/Tokyo`."
+        solution:
+          commands: |
+            ls -l /etc/localtime
+            readlink /etc/localtime
+          note:
+            de: "Der Teil hinter `zoneinfo/` ist der Name der Zeitzone. `timedatectl` zeigt ihn auch, in der Zeile `Time zone`."
+            en: "The part after `zoneinfo/` is the name of the time zone. `timedatectl` shows it, too, in the line `Time zone`."
+        debrief:
+          de: "Rootcamp übernimmt die Zeitzone deines Windows-Computers. `sudo timedatectl set-timezone ZONE` ändert sie, indem es genau diesen Link neu setzt."
+          en: "Rootcamp takes over the time zone of your Windows computer. `sudo timedatectl set-timezone ZONE` changes it by setting exactly this link anew."
+        review: false
+        tests:
+          pass:
+            - answer_cmd: readlink /etc/localtime
+            - answer_cmd: readlink -f /etc/localtime | sed 's#.*/zoneinfo/##'
+            - answer_cmd: timedatectl show -p Timezone --value
+          fail:
+            - answer_cmd: basename "$(readlink /etc/localtime)"
+              feedback: 0
+            - answer: /etc/localtime
+              feedback: none
+
+      - id: vi
+        goal:
+          de: |
+            Welches Programm startet wirklich, wenn du `vi` tippst? Gib den absoluten Pfad der echten Datei an.
+          en: |
+            Which program really starts when you type `vi`? Enter the absolute path of the real file.
+        objectives:
+          - text: { de: "Absoluter Pfad des echten Programms hinter `vi`", en: "Absolute path of the real program behind `vi`" }
+            answer: true
+            check: m15_answer_file "$(command -v vi || echo /usr/bin/vi)"
+        feedback:
+          - when: m15_answer_link
+            de: "Dieser Pfad ist selbst ein Link. Gefragt ist die Datei am Ende der Kette."
+            en: "This path is a link itself. The question is about the file at the end of the chain."
+          - when: answer_matches '^[^/~]'
+            de: "Gib den ganzen Pfad an, der mit `/` beginnt."
+            en: "Enter the whole path that starts with `/`."
+        hints:
+          - de: "Es geht genauso wie in der Aufgabe mit `editor`."
+            en: "It works just like in the task with `editor`."
+          - de: "Folge der Kette mit `ls -l` Schritt für Schritt, oder mit `readlink -f` in einem Schritt."
+            en: "Follow the chain step by step with `ls -l`, or in one step with `readlink -f`."
+        solution:
+          commands: |
+            readlink -f "$(command -v vi)"
+          note:
+            de: "Auch `vi` führt über `/etc/alternatives`. `ls -l /usr/bin/vi /etc/alternatives/vi` zeigt die einzelnen Schritte."
+            en: "`vi` goes via `/etc/alternatives`, too. `ls -l /usr/bin/vi /etc/alternatives/vi` shows the single steps."
+        debrief:
+          de: "`update-alternatives --display vi` zeigt, welche Programme als `vi` in Frage kommen. Mit `sudo update-alternatives --config vi` wählst du ein anderes."
+          en: "`update-alternatives --display vi` shows which programs can serve as `vi`. With `sudo update-alternatives --config vi` you choose another one."
+        review: false
+        tests:
+          pass:
+            - answer_cmd: readlink -f "$(command -v vi)"
+            - answer_cmd: realpath /usr/bin/vi
+          fail:
+            - answer_cmd: readlink /usr/bin/vi
+              feedback: 0
+            - answer_cmd: command -v vi
+              feedback: 0
+            - answer_cmd: basename "$(readlink -f /usr/bin/vi)"
+              feedback: 1
+
+  # --------------------------------------------------------------- 15.7 --
+  - id: review
+    title:
+      de: "Wiederholung: Kopien, harte und symbolische Links"
+      en: "Review: copies, hard and symbolic links"
+    explain:
+      de: |
+        Hier mischst du dieses Modul mit früheren – mit weniger Anleitung. Drei Wege, eine Datei an zwei Stellen zu haben:
+
+        | | Kopie (`cp`) | harter Link (`ln`) | symbolischer Link (`ln -s`) |
+        |---|---|---|---|
+        | eigene Inode | ja | nein | ja (der Link) |
+        | Änderungen an beiden Stellen sichtbar | nein | ja | ja |
+        | Original gelöscht | Kopie bleibt | Daten bleiben | Link zeigt ins Leere |
+        | für Verzeichnisse, über Dateisysteme | ja | nein | ja |
+
+        Deine Werkzeuge: `ls -li`, `stat`, `readlink`, `readlink -f`, `realpath`, `find -samefile`, `find -xtype l`. Vorsicht mit einem `/` am Ende eines Links auf ein Verzeichnis. Wenn du nicht weiterkommst: `ln --help` und `man find`.
+      en: |
+        Here you mix this module with earlier ones – with less guidance. Three ways to have a file in two places:
+
+        | | Copy (`cp`) | Hard link (`ln`) | Symbolic link (`ln -s`) |
+        |---|---|---|---|
+        | inode of its own | yes | no | yes (the link) |
+        | changes visible in both places | no | yes | yes |
+        | original deleted | copy stays | data stays | link points to nothing |
+        | for directories, across file systems | yes | no | yes |
+
+        Your tools: `ls -li`, `stat`, `readlink`, `readlink -f`, `realpath`, `find -samefile`, `find -xtype l`. Careful with a `/` at the end of a link to a directory. If you get stuck: `ln --help` and `man find`.
+    setup: |
+      put_dir "$L/review"
+    tasks:
+      - id: three-ways
+        goal:
+          de: |
+            In `~/links/review/data` liegt `measurements.csv`. Lege daneben drei Dateien an: `copy.csv` als unabhängige Kopie, `same.csv` als zweiten Namen derselben Datei und `pointer.csv` als symbolischen Link auf `measurements.csv`.
+          en: |
+            `~/links/review/data` holds `measurements.csv`. Create three files next to it: `copy.csv` as an independent copy, `same.csv` as a second name of the same file and `pointer.csv` as a symbolic link to `measurements.csv`.
+        setup: m15_review_data
+        objectives:
+          - text: { de: "`copy.csv` ist eine unabhängige Kopie", en: "`copy.csv` is an independent copy" }
+            check: |
+              d=$L/review/data
+              [ -f "$d/copy.csv" ] && [ ! -L "$d/copy.csv" ] && ! same_inode "$d/copy.csv" "$d/measurements.csv" &&
+                same_content "$d/copy.csv" "$d/measurements.csv"
+          - text: { de: "`same.csv` ist ein zweiter Name von `measurements.csv`", en: "`same.csv` is a second name of `measurements.csv`" }
+            check: m15_same_file "$L/review/data/same.csv" "$L/review/data/measurements.csv"
+          - text: { de: "`pointer.csv` ist ein symbolischer Link auf `measurements.csv`", en: "`pointer.csv` is a symbolic link to `measurements.csv`" }
+            check: points_to "$L/review/data/pointer.csv" "$L/review/data/measurements.csv"
+        feedback:
+          - when: m15_same_file "$L/review/data/copy.csv" "$L/review/data/measurements.csv"
+            de: "`copy.csv` ist ein zweiter Name derselben Datei, keine unabhängige Kopie."
+            en: "`copy.csv` is a second name of the same file, not an independent copy."
+          - when: '[ -L "$L/review/data/same.csv" ]'
+            de: "`same.csv` ist ein symbolischer Link. Gesucht ist ein zweiter Name derselben Inode."
+            en: "`same.csv` is a symbolic link. A second name of the same inode is what you need."
+          - when: |
+              d=$L/review/data
+              [ -f "$d/same.csv" ] && [ ! -L "$d/same.csv" ] && ! same_inode "$d/same.csv" "$d/measurements.csv"
+            de: "`same.csv` hat eine eigene Inode – das ist eine Kopie, kein zweiter Name."
+            en: "`same.csv` has an inode of its own – that is a copy, not a second name."
+          - when: |
+              f=$L/review/data/pointer.csv
+              [ -f "$f" ] && [ ! -L "$f" ]
+            de: "`pointer.csv` ist eine normale Datei, kein symbolischer Link."
+            en: "`pointer.csv` is a regular file, not a symbolic link."
+          - when: m15_broken_link "$L/review/data/pointer.csv"
+            de: "`pointer.csv` zeigt ins Leere. Ein relatives Ziel gilt vom Verzeichnis des Links aus, also von `data` aus."
+            en: "`pointer.csv` points to nothing. A relative target counts from the link's directory, so from `data`."
+        hints:
+          - de: "Drei Befehle für drei Arten: `cp`, `ln` und `ln -s`. Welcher passt zu welchem Namen?"
+            en: "Three commands for three kinds: `cp`, `ln` and `ln -s`. Which one fits which name?"
+          - de: "Prüfe am Ende mit `ls -li`: `same.csv` hat dieselbe Nummer wie `measurements.csv`, `pointer.csv` hat einen Pfeil `->`."
+            en: "Check at the end with `ls -li`: `same.csv` has the same number as `measurements.csv`, `pointer.csv` has an arrow `->`."
+        solution:
+          commands: |
+            cd ~/links/review/data
+            cp measurements.csv copy.csv
+            ln measurements.csv same.csv
+            ln -s measurements.csv pointer.csv
+            ls -li
+          note:
+            de: "`cp` legt eine neue Inode an, `ln` einen weiteren Namen, `ln -s` einen Link mit eigener Inode, der einen Pfad speichert."
+            en: "`cp` creates a new inode, `ln` another name, `ln -s` a link with an inode of its own that stores a path."
+        debrief:
+          de: "Ergänzt du jetzt eine Messung in `measurements.csv`, steht sie auch in `same.csv` und `pointer.csv` – aber nicht in `copy.csv`."
+          en: "If you now add a measurement to `measurements.csv`, it is also in `same.csv` and `pointer.csv` – but not in `copy.csv`."
+        tests:
+          pass:
+            - run: cd ~/links/review/data && cp measurements.csv copy.csv && ln measurements.csv same.csv && ln -s measurements.csv pointer.csv
+            - run: |
+                d=~/links/review/data
+                cp "$d/measurements.csv" "$d/copy.csv"
+                cp -l "$d/measurements.csv" "$d/same.csv"
+                ln -s "$d/measurements.csv" "$d/pointer.csv"
+          fail:
+            - run: cd ~/links/review/data && ln measurements.csv copy.csv && ln measurements.csv same.csv && ln -s measurements.csv pointer.csv
+              feedback: 0
+            - run: cd ~/links/review/data && cp measurements.csv copy.csv && ln -s measurements.csv same.csv && ln -s measurements.csv pointer.csv
+              feedback: 1
+            - run: cd ~/links/review/data && cp measurements.csv copy.csv && cp measurements.csv same.csv && ln -s measurements.csv pointer.csv
+              feedback: 2
+            - run: cd ~/links/review/data && cp measurements.csv copy.csv && ln measurements.csv same.csv && cp measurements.csv pointer.csv
+              feedback: 3
+            - run: |
+                cd ~/links/review
+                cp data/measurements.csv data/copy.csv
+                ln data/measurements.csv data/same.csv
+                ln -s data/measurements.csv data/pointer.csv
+              feedback: 4
+
+      - id: release
+        goal:
+          de: |
+            In `~/links/review/app` zeigt der Link `current` auf `releases/1.4`. Lass ihn auf `releases/1.5` zeigen. In `releases/1.4` darf sich dabei nichts ändern.
+          en: |
+            In `~/links/review/app`, the link `current` points to `releases/1.4`. Let it point to `releases/1.5`. Nothing in `releases/1.4` may change.
+        setup: m15_review_app
+        objectives:
+          - text: { de: "`current` ist ein Link auf `releases/1.5`", en: "`current` is a link to `releases/1.5`" }
+            check: points_to "$L/review/app/current" "$L/review/app/releases/1.5"
+          - text: { de: "`releases/1.4` ist unverändert", en: "`releases/1.4` is unchanged" }
+            check: '[ "$(tree_sum "$L/review/app/releases/1.4")" = "$(state_get m15-r14)" ]'
+        feedback:
+          - when: '[ -L "$L/review/app/releases/1.4/1.5" ]'
+            de: "In `releases/1.4` liegt jetzt ein Link `1.5`: `ln` ist dem Link `current` in das Verzeichnis `releases/1.4` gefolgt und hat den neuen Link dort angelegt. Lösche ihn mit `rm releases/1.4/1.5`."
+            en: "There is now a link `1.5` in `releases/1.4`: `ln` followed the link `current` into the directory `releases/1.4` and created the new link there. Delete it with `rm releases/1.4/1.5`."
+          - when: |
+              f=$L/review/app/current
+              [ -d "$f" ] && [ ! -L "$f" ]
+            de: "`current` ist jetzt ein echtes Verzeichnis, kein Link."
+            en: "`current` is now a real directory, not a link."
+          - when: '[ "$(tree_sum "$L/review/app/releases/1.4")" != "$(state_get m15-r14)" ]'
+            de: "In `releases/1.4` fehlt etwas oder ist verändert. Mit einem `/` am Ende meint ein Befehl das Verzeichnis hinter dem Link. *Aufgabe → Aufgabe neu vorbereiten* legt die Version neu an."
+            en: "Something in `releases/1.4` is missing or changed. With a `/` at the end, a command means the directory behind the link. *Task → Re-prepare task* creates the version again."
+          - when: |
+              last_exit_is 1 && points_to "$L/review/app/current" "$L/review/app/releases/1.4" &&
+                last_cmd_matches '(^|[;&|[:space:]])(rm|unlink)[[:space:]].*current/'
+            de: "Mit dem `/` am Ende ist das Verzeichnis `releases/1.4` gemeint, nicht der Link. Schreibe `current` ohne `/`."
+            en: "With the `/` at the end, the command means the directory `releases/1.4`, not the link. Write `current` without a `/`."
+        hints:
+          - de: "Probiere `ln -sf` und sieh danach mit `ls -l releases/1.4` nach, was passiert ist."
+            en: "Try `ln -sf`, then use `ls -l releases/1.4` to see what happened."
+          - de: "Suche in `ln --help` eine Option, die `LINK_NAME` als normale Datei behandelt, auch wenn er auf ein Verzeichnis zeigt."
+            en: "Look in `ln --help` for an option that treats `LINK_NAME` as a normal file, even if it points to a directory."
+          - de: "Vorlage: `ln -sfn ZIEL LINKNAME`. Oder erst `rm current` (ohne `/`), dann `ln -s`."
+            en: "Template: `ln -sfn TARGET LINK-NAME`. Or first `rm current` (without `/`), then `ln -s`."
+        solution:
+          commands: |
+            cd ~/links/review/app
+            ln -sfn releases/1.5 current
+            ls -l current
+          note:
+            de: "`-n` (*no-dereference*) sorgt dafür, dass `ln` den Link `current` ersetzt, statt ihm in das Verzeichnis zu folgen. `rm current` und danach `ln -s` zählt auch."
+            en: "`-n` (*no-dereference*) makes `ln` replace the link `current` instead of following it into the directory. `rm current` followed by `ln -s` counts, too."
+        debrief:
+          de: "Zeigt der Name auf ein Verzeichnis, legt `ln` den neuen Link darin an – so wie `cp` und `mv` in ein Verzeichnis kopieren und verschieben. `-n` oder `-T` schaltet das ab."
+          en: "If the name points to a directory, `ln` creates the new link inside it – just as `cp` and `mv` copy and move into a directory. `-n` or `-T` turns this off."
+        tests:
+          pass:
+            - run: cd ~/links/review/app && ln -sfn releases/1.5 current
+            - run: cd ~/links/review/app && rm current && ln -s releases/1.5 current
+            - run: cd ~/links/review/app && ln -sfT releases/1.5 current
+            - before: mkdir -p {home}/links/review/app && rm -rf {home}/links/review/app/releases && ln -s /etc {home}/links/review/app/releases
+              run: cd ~/links/review/app && ln -sfn releases/1.5 current
+            - run: cd ~/links/review/app && ln -s releases/1.5 current.new && mv -T current.new current
+            - run: cd ~/links/review/app && ln -sfn releases/1.5/ current && ls current/
+          fail:
+            - run: cd ~/links/review/app && ln -sf releases/1.5 current
+              feedback: 0
+            - run: cd ~/links/review/app && rm current && cp -r releases/1.5 current
+              feedback: 1
+            - run: cd ~/links/review/app && rm -r current/
+              feedback: 2
+            - run: cd ~/links/review/app && rm current/
+              feedback: 3
+
+      - id: website
+        goal:
+          de: |
+            Das Logo der Teamseite in `~/links/review/www` lässt sich nicht öffnen. Finde die Ursache und behebe sie. `www/logo.svg` soll ein Link auf das Logo in `~/links/review/assets` bleiben.
+          en: |
+            The logo of the team page in `~/links/review/www` cannot be opened. Find the cause and fix it. `www/logo.svg` must stay a link to the logo in `~/links/review/assets`.
+        setup: m15_review_www
+        objectives:
+          - text: { de: "`www/logo.svg` ist ein Link auf `assets/logo.svg`", en: "`www/logo.svg` is a link to `assets/logo.svg`" }
+            check: points_to "$L/review/www/logo.svg" "$L/review/assets/logo.svg"
+          - text: { de: "`www/style.css` funktioniert weiter", en: "`www/style.css` still works" }
+            check: points_to "$L/review/www/style.css" "$L/review/assets/style.css"
+        feedback:
+          - when: |
+              f=$L/review/www/logo.svg
+              [ -f "$f" ] && [ ! -L "$f" ]
+            de: "`www/logo.svg` ist jetzt eine Kopie, kein Link. Ändert sich das Logo in `assets`, bleibt die Kopie alt."
+            en: "`www/logo.svg` is now a copy, not a link. If the logo in `assets` changes, the copy stays old."
+          - when: m15_broken_link "$L/review/www/logo.svg" && changed_since_task "$L/review/www/logo.svg"
+            de: "`www/logo.svg` ist neu angelegt, zeigt aber immer noch ins Leere. Ein relatives Ziel gilt vom Verzeichnis des Links aus, also von `www` aus."
+            en: "`www/logo.svg` has been created again, but it still points to nothing. A relative target counts from the link's directory, so from `www`."
+        hints:
+          - de: "`ls -l ~/links/review/www` zeigt beide Links. Vergleiche das Ziel von `logo.svg` mit dem von `style.css`."
+            en: "`ls -l ~/links/review/www` shows both links. Compare the target of `logo.svg` with that of `style.css`."
+          - de: "Ein relatives Ziel gilt vom Verzeichnis des Links aus – hier von `www`. Ersetze den Link durch einen mit dem richtigen Ziel."
+            en: "A relative target counts from the link's directory – here from `www`. Replace the link with one that has the right target."
+        solution:
+          commands: |
+            cd ~/links/review/www
+            ln -sf ../assets/logo.svg logo.svg
+            cat logo.svg
+          note:
+            de: "Das alte Ziel `assets/logo.svg` suchte nach `www/assets/logo.svg`. Jeder Link, der zum Logo führt, zählt – auch mit absolutem Ziel."
+            en: "The old target `assets/logo.svg` looked for `www/assets/logo.svg`. Any link that leads to the logo counts – also with an absolute target."
+        debrief:
+          de: "`style.css` zeigt, wie es richtig geht: `../assets/style.css`. Am schnellsten testest du einen Link mit `cat`: Zeigt er ins Leere, meldet `cat` `No such file or directory`."
+          en: "`style.css` shows how it is done right: `../assets/style.css`. The quickest way to test a link is `cat`: if it points to nothing, `cat` reports `No such file or directory`."
+        tests:
+          pass:
+            - run: cd ~/links/review/www && ln -sf ../assets/logo.svg logo.svg
+            - run: cd ~/links/review && rm www/logo.svg && ln -sr assets/logo.svg www/logo.svg
+            - run: ln -sf ~/links/review/assets/logo.svg ~/links/review/www/logo.svg
+            - run: cd ~/links/review/www && rm logo.svg && ln -s ../assets/logo.svg . && cat logo.svg
+          fail:
+            - run: cd ~/links/review && rm www/logo.svg && cp assets/logo.svg www/
+              feedback: 0
+            - run: cd ~/links/review && ln -sf assets/logo.svg www/logo.svg
+              feedback: 1
+            - run: cat ~/links/review/www/logo.svg
+              feedback: none
+
+      - id: twins
+        goal:
+          de: |
+            In `~/links/review/photos` sind zwei der Fotos in Wahrheit eine Datei: zwei Namen derselben Inode. Welche beiden? Gib beide Namen an.
+          en: |
+            In `~/links/review/photos`, two of the photos are really one file: two names of the same inode. Which two? Enter both names.
+        setup: m15_review_photos
+        objectives:
+          - text: { de: "Die beiden Namen derselben Inode", en: "The two names of the same inode" }
+            answer: true
+            check: m15_answer_names $(state_get m15-twins)
+        feedback:
+          - when: m15_answer_has $(state_get m15-decoys)
+            de: "Eine dieser Dateien hat zwar zwei Namen, aber der zweite liegt nicht in `photos`."
+            en: "One of these files does have two names, but the second one is not in `photos`."
+          - when: '[ "$(m15_words | wc -l)" -eq 1 ] && m15_answer_has $(state_get m15-twins)'
+            de: "Das ist einer der beiden Namen. Gib beide an, getrennt durch ein Leerzeichen."
+            en: "That is one of the two names. Enter both, separated by a space."
+          - when: |
+              got=$(m15_words | sed 's/$/.jpg/' | LC_ALL=C sort -u | tr '\n' ' ')
+              want=$(printf '%s\n' $(state_get m15-twins) | LC_ALL=C sort -u | tr '\n' ' ')
+              [ -n "$got" ] && [ "$got" = "$want" ]
+            de: "Die Nummern stimmen. Gib die ganzen Dateinamen an, mit `.jpg` am Ende."
+            en: "The numbers are right. Enter the whole file names, with `.jpg` at the end."
+        hints:
+          - de: "`ls -l` zeigt in der zweiten Spalte, welche Fotos mehr als einen Namen haben. Das allein reicht aber nicht."
+            en: "`ls -l` shows in the second column which photos have more than one name. But that alone is not enough."
+          - de: "Vergleiche die Inode-Nummern mit `ls -i`. Gesucht sind zwei Zeilen mit derselben Nummer."
+            en: "Compare the inode numbers with `ls -i`. You need two lines with the same number."
+        solution:
+          commands: |
+            cd ~/links/review/photos
+            ls -li
+          note:
+            de: "Zwei Fotos haben dieselbe Inode-Nummer. `find . -samefile FOTO` bestätigt es für ein einzelnes Foto."
+            en: "Two photos have the same inode number. `find . -samefile PHOTO` confirms it for a single photo."
+        debrief:
+          de: "Die anderen Fotos mit Linkzahl 2 haben ihren zweiten Namen in `backup`. Die Linkzahl sagt nur, wie viele Namen es gibt – nicht, wo sie liegen."
+          en: "The other photos with link count 2 have their second name in `backup`. The link count only says how many names there are – not where they are."
+        tests:
+          pass:
+            - answer_cmd: |
+                cd {home}/links/review/photos && ls -i | awk '{c[$1]++; n[$1] = n[$1] " " $2} END {for (i in c) if (c[i] == 2) print n[i]}'
+            - answer_cmd: |
+                cd {home}/links/review/photos && for f in *; do find . -samefile "$f" ! -name "$f"; done | tr '\n' ' '
+            - answer_cmd: set -- $(state_get m15-twins); echo "$2, $1"
+            - answer_cmd: set -- $(state_get m15-twins); echo "~/links/review/photos/$1 und ./$2"
+          fail:
+            - answer_cmd: state_get m15-decoys
+              feedback: 0
+            - answer_cmd: set -- $(state_get m15-twins); echo "$1"
+              feedback: 1
+            - answer_cmd: state_get m15-twins | sed 's/\.jpg//g'
+              feedback: 2
+            - answer_cmd: set -- $(state_get m15-twins) $(state_get m15-decoys); echo "$1 $3"
+              feedback: 0
+            - answer: img-1000.jpg img-0999.jpg
+              feedback: none
+
+      - id: cleanup
+        goal:
+          de: |
+            Räume `~/links/review/old` auf: Lösche das leere Verzeichnis `empty`, den Link `docs` und alle kaputten Links. Die Handbücher in `~/links/review/manuals` bleiben, ebenso die übrigen Dateien in `old` und der funktionierende Link `latest-notes.txt`.
+          en: |
+            Clean up `~/links/review/old`: delete the empty directory `empty`, the link `docs` and all broken links. The manuals in `~/links/review/manuals` stay, and so do the other files in `old` and the working link `latest-notes.txt`.
+        setup: m15_review_old
+        objectives:
+          - text: { de: "`empty` ist gelöscht", en: "`empty` is deleted" }
+            check: '[ ! -e "$L/review/old/empty" ] && [ ! -L "$L/review/old/empty" ]'
+          - text: { de: "`docs` ist gelöscht, `manuals` ist unverändert", en: "`docs` is deleted, `manuals` is unchanged" }
+            check: |
+              o=$L/review/old
+              [ ! -e "$o/docs" ] && [ ! -L "$o/docs" ] && [ "$(tree_sum "$L/review/manuals")" = "$(state_get m15-manuals)" ]
+          - text: { de: "Keine kaputten Links mehr in `old`", en: "No more broken links in `old`" }
+            check: '[ -d "$L/review/old" ] && [ -z "$(find "$L/review/old" -xtype l)" ]'
+          - text: { de: "Alles andere in `old` ist noch da", en: "Everything else in `old` is still there" }
+            check: '[ "$(m15_keep_sum "$L/review/old" empty docs)" = "$(state_get m15-old-keep)" ]'
+        feedback:
+          - when: '[ "$(tree_sum "$L/review/manuals")" != "$(state_get m15-manuals)" ]'
+            de: "In `manuals` fehlt etwas. Mit einem `/` am Ende ist das Verzeichnis hinter dem Link gemeint, nicht der Link."
+            en: "Something is missing in `manuals`. With a `/` at the end, a command means the directory behind the link, not the link."
+          - when: '[ ! -L "$L/review/old/latest-notes.txt" ]'
+            de: "`latest-notes.txt` fehlt oder ist kein Link mehr. Er war kein kaputter Link."
+            en: "`latest-notes.txt` is missing or no longer a link. It was not a broken link."
+        hints:
+          - de: "Drei Teile, drei Werkzeuge: `rmdir` für das leere Verzeichnis, `rm` für einen Link, `find -xtype l` für die kaputten Links."
+            en: "Three parts, three tools: `rmdir` for the empty directory, `rm` for a link, `find -xtype l` for the broken links."
+          - de: "`docs` ohne `/` am Ende schreiben. Sieh dir die Liste von `find . -xtype l` an, bevor du `-delete` anhängst."
+            en: "Write `docs` without a `/` at the end. Look at the list from `find . -xtype l` before you append `-delete`."
+        solution:
+          commands: |
+            cd ~/links/review/old
+            rmdir empty
+            rm docs
+            find . -xtype l
+            find . -xtype l -delete
+          note:
+            de: "`rmdir` löscht nur leere Verzeichnisse, `rm docs` nur den Link. Andere Wege zum selben Ergebnis zählen auch."
+            en: "`rmdir` only deletes empty directories, `rm docs` only the link. Other ways to the same result count, too."
+        debrief:
+          de: "`rmdir` ist für leere Verzeichnisse die sichere Wahl: Es weigert sich bei allem anderen. Bei Links gilt: ohne `/` am Ende ist der Link gemeint."
+          en: "`rmdir` is the safe choice for empty directories: it refuses everything else. For links: without a `/` at the end, the link is meant."
+        tests:
+          pass:
+            - run: cd ~/links/review/old && rmdir empty && rm docs && find . -xtype l -delete
+            - run: cd ~/links/review/old && rm -r empty docs && find . -xtype l -exec rm {} +
+            - run: cd ~/links/review && rmdir old/empty && unlink old/docs && find -L old -type l -delete
+          fail:
+            - run: cd ~/links/review/old && rmdir empty && rm -r docs/ ; find . -xtype l -delete
+              feedback: 0
+            - run: cd ~/links/review/old && rmdir empty && rm docs && find . -type l -delete
+              feedback: 1

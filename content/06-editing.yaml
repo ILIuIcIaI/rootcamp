@@ -1,0 +1,2353 @@
+id: editing
+title:
+  de: Texte bearbeiten mit nano und vim
+  en: Editing text with nano and vim
+description:
+  de: "Textdateien im Terminal anlegen und ändern: nano gründlich, vim so weit, dass du sicher hinein- und wieder herauskommst und kleine Änderungen machst."
+  en: "Create and change text files in the terminal: nano thoroughly, and enough vim to get in and out safely and make small changes."
+
+functions: |
+  # practice_file PATH: write the practice file PATH from stdin; swap files,
+  # backups and emergency saves that editors left next to an older copy go, too
+  practice_file() { remove_editor_files "$1" && put_file "$1"; }
+  # text_is FILE TEXT: FILE has exactly the lines of TEXT, without empty lines
+  # in between (spaces at line ends and empty lines at the end do not count)
+  text_is() { [ -f "$1" ] && [ "$(sed 's/[[:space:]]*$//' "$1")" = "$2" ]; }
+  # gaps_left FILE TEXT: the lines of TEXT are there, but with empty lines in between
+  gaps_left() { file_lines_are "$1" "$2" && ! text_is "$1" "$2"; }
+  # has_line FILE LINE: FILE has the line LINE (spaces at the line end do not count)
+  has_line() { [ -f "$1" ] && sed 's/[[:space:]]*$//' "$1" | grep -qxF -- "$2"; }
+  # others_are FILE REGEX TEXT: without the lines that match REGEX (grep -E, any
+  # case), FILE has the lines of TEXT (spaces at line ends and empty lines do not count)
+  others_are() { [ -f "$1" ] && [ "$(grep -viE -- "$2" "$1" | sed 's/[[:space:]]*$//' | grep -v '^$')" = "$3" ]; }
+  # vi_cmd_typed FILE: a line ends in a vi command like :wq - typed in insert mode
+  vi_cmd_typed() { grep -qE ':(wq?|x|q!?)[[:space:]]*$' "$1" 2>/dev/null; }
+  # vi_was_last FILE_REGEX: the last command line started vi (or vim, view) with
+  # such a file, also after "cd DIR &&" or with a path like /usr/bin/vi
+  vi_was_last() { last_cmd_matches "(^|[;&|])[[:space:]]*([^[:space:]]*/)?(vi|vim|view|vim\.tiny|vim\.basic)[[:space:]].*$1"; }
+
+lessons:
+  # ---------------------------------------------------------------- 6.1 --
+  - id: nano-write
+    title:
+      de: Eine Datei mit nano schreiben
+      en: Writing a file with nano
+    explain:
+      de: |
+        Mit einem **Texteditor** (englisch *text editor*) schreibst und änderst du Textdateien. **nano** ist ein einfacher Editor für das Terminal. `nano DATEI` öffnet eine Datei; gibt es sie noch nicht, legt nano sie beim Speichern an. Du tippst einfach los und bewegst den Cursor mit den Pfeiltasten. So sieht es nach `nano editing/hello.txt` und dem Tippen von `Hello Linux` aus:
+
+        ```
+          GNU nano 8.4                    editing/hello.txt *
+        Hello Linux
+
+                                          [ New File ]
+        ^G Help      ^O Write Out ^F Where Is  ^K Cut       ^T Execute   ^C Location
+        ^X Exit      ^R Read File ^\ Replace   ^U Paste     ^J Justify   ^/ Go To Line
+        ```
+
+        Die zwei **Hilfezeilen** unten zeigen die wichtigsten Tastenkürzel; `^` bedeutet [[Ctrl]], `^O` ist also [[Ctrl+O]]. Darüber steht die **Statuszeile** (englisch *status line*) mit Meldungen wie `[ New File ]` (neue Datei). Der `*` oben zeigt ungespeicherte Änderungen.
+
+        - [[Ctrl+O]] speichert (*Write Out*). nano fragt `Write to File: editing/hello.txt` – [[Enter]] bestätigt den Namen.
+        - [[Ctrl+X]] beendet nano (*Exit*). Gibt es ungespeicherte Änderungen, fragt nano `Save modified buffer?` – [[Y]] speichert sie (danach den Namen mit [[Enter]] bestätigen), [[N]] verwirft sie.
+      en: |
+        With a **text editor** you write and change text files. **nano** is a simple editor for the terminal. `nano FILE` opens a file; if it does not exist yet, nano creates it when you save. You type straight away; the arrow keys move the cursor. After `nano editing/hello.txt` and typing `Hello Linux` it looks like this:
+
+        ```
+          GNU nano 8.4                    editing/hello.txt *
+        Hello Linux
+
+                                          [ New File ]
+        ^G Help      ^O Write Out ^F Where Is  ^K Cut       ^T Execute   ^C Location
+        ^X Exit      ^R Read File ^\ Replace   ^U Paste     ^J Justify   ^/ Go To Line
+        ```
+
+        The two **help lines** at the bottom show important shortcuts; `^` means [[Ctrl]], so `^O` is [[Ctrl+O]]. Above them is the **status line** with messages like `[ New File ]`. The `*` at the top shows unsaved changes.
+
+        - [[Ctrl+O]] saves (*Write Out*). nano asks `Write to File: editing/hello.txt` – [[Enter]] confirms the name.
+        - [[Ctrl+X]] quits nano (*Exit*). With unsaved changes, nano asks `Save modified buffer?` – [[Y]] saves them (then confirm the name with [[Enter]]), [[N]] throws them away.
+    more:
+      de: |
+        **Windows-Gewohnheiten in nano:** [[Ctrl+S]] speichert sofort, ohne nach dem Namen zu fragen. [[Ctrl+V]] fügt wie überall in diesem Fenster Text aus der Zwischenablage ein. [[Ctrl+C]] bricht nichts ab, sondern zeigt nur, wo der Cursor steht (*Location*); nur bei einer Rückfrage heißt es *Cancel* (abbrechen). [[Ctrl+Z]] macht nichts rückgängig, nano meldet nur `[ To suspend, type ^T^Z ]`; rückgängig machen lernst du in Lektion 2.
+
+        **Puffer** (englisch *buffer*) heißt die Kopie der Datei, die nano im Speicher bearbeitet. Erst beim Speichern wird sie in die Datei geschrieben. Darum fragt nano beim Beenden `Save modified buffer?`.
+
+        **Sperrdatei** (englisch *lock file*): Solange nano eine Datei offen hat, liegt daneben eine versteckte Sperrdatei, z. B. `.hello.txt.swp` (Debian schaltet das in `/etc/nanorc` mit `set locking` ein). Stürzt nano ab, bleibt sie liegen. Beim nächsten Öffnen fragt nano dann zum Beispiel `File editing/hello.txt is being edited by {user} (with nano 8.4, PID 1558); open anyway?` – [[Y]] öffnet die Datei trotzdem.
+
+        **Shell neu gestartet, während nano offen war?** Gab es ungespeicherte Änderungen, als du *Terminal → Shell neu starten* gewählt hast, hat nano den ganzen Text in eine neue Datei geschrieben, z. B. `hello.txt.save`. Die Datei selbst bleibt, wie sie war.
+
+        **Auf Debian** (und Ubuntu) startet der Befehl `editor` den Standard-Editor des Systems – hier ist das nano. Andere Systeme kennen diesen Befehl meist nicht; dort legt oft die Variable `EDITOR` den Editor fest (Modul 12). Auf manchen Servern gibt es nur vi; darum lernst du ab Lektion 4 auch vi.
+      en: |
+        **Windows habits in nano:** [[Ctrl+S]] saves at once, without asking for the name. [[Ctrl+V]] pastes text from the clipboard, as everywhere in this window. [[Ctrl+C]] does not stop anything, it only shows where the cursor is (*Location*); only at a question does it mean *Cancel*. [[Ctrl+Z]] does not undo anything, nano only says `[ To suspend, type ^T^Z ]`; you will learn how to undo in lesson 2.
+
+        The **buffer** is the copy of the file that nano edits in memory. Only when you save is it written to the file. That is why nano asks `Save modified buffer?` when you quit.
+
+        **Lock file:** while nano has a file open, there is a hidden lock file next to it, e.g. `.hello.txt.swp` (Debian switches this on in `/etc/nanorc` with `set locking`). If nano crashes, it is left behind. The next time you open the file, nano asks, for example, `File editing/hello.txt is being edited by {user} (with nano 8.4, PID 1558); open anyway?` – [[Y]] opens the file anyway.
+
+        **Restarted the shell while nano was open?** If there were unsaved changes when you chose *Terminal → Restart shell*, nano has written the whole text into a new file, e.g. `hello.txt.save`. The file itself stays as it was.
+
+        **On Debian** (and Ubuntu) the command `editor` starts the system's default editor – here that is nano. Other systems usually do not have this command; there the variable `EDITOR` often decides which editor is used (module 12). Some servers only have vi; that is why you will also learn vi from lesson 4 on.
+    glossary:
+      - term: text editor
+        de: Programm zum Anlegen und Ändern von Textdateien, z. B. nano oder vi (deutsch *Texteditor*).
+        en: A program for creating and changing text files, e.g. nano or vi.
+      - term: nano
+        de: "Einfacher Texteditor im Terminal. Die Tastenkürzel stehen unten im Fenster; `^` bedeutet [[Ctrl]]."
+        en: "A simple text editor in the terminal. The shortcuts are shown at the bottom of the window; `^` means [[Ctrl]]."
+      - term: status line
+        de: "Statuszeile: in nano die dritte Zeile von unten. Dort stehen Meldungen wie `[ Wrote 3 lines ]` und Fragen wie `Write to File:`."
+        en: "In nano the third line from the bottom. It shows messages like `[ Wrote 3 lines ]` and questions like `Write to File:`."
+      - term: buffer
+        de: "Puffer: die Kopie einer Datei, die ein Editor im Speicher bearbeitet. Erst Speichern schreibt sie in die Datei."
+        en: "The copy of a file that an editor works on in memory. Only saving writes it to the file."
+      - term: lock file
+        de: "Sperrdatei wie `.notes.txt.swp`: zeigt anderen Programmen, dass die Datei gerade bearbeitet wird. Bleibt sie nach einem Absturz liegen, warnt nano beim nächsten Öffnen."
+        en: "A file like `.notes.txt.swp` that tells other programs that the file is being edited. If it is left behind after a crash, nano warns you the next time you open the file."
+    reference:
+      - { cmd: "nano FILE", de: "öffnet FILE im Editor nano; eine neue Datei entsteht beim Speichern", en: "opens FILE in the editor nano; a new file is created when you save" }
+      - { cmd: "Ctrl+O, Enter", de: "nano: speichern (*Write Out*)", en: "nano: save (*Write Out*)" }
+      - { cmd: "Ctrl+X", de: "nano: beenden; bei Änderungen fragt nano `Save modified buffer?` ([[Y]]/[[N]])", en: "nano: quit; if there are changes, nano asks `Save modified buffer?` ([[Y]]/[[N]])" }
+      - { cmd: "Ctrl+S", de: "nano: sofort speichern, ohne Rückfrage", en: "nano: save at once, without a question" }
+    setup: |
+      ensure_dir "$LL_HOME/editing"
+    tasks:
+      - id: shopping
+        goal:
+          de: |
+            Lege mit `nano ~/editing/shopping.txt` eine neue Datei an. Schreib drei Zeilen: `bread`, `milk` und `cheese` – jedes Wort in eine eigene Zeile. Speichere mit [[Ctrl+O]] und [[Enter]] und beende nano mit [[Ctrl+X]].
+          en: |
+            Create a new file with `nano ~/editing/shopping.txt`. Write three lines: `bread`, `milk` and `cheese` – each word on a line of its own. Save with [[Ctrl+O]] and [[Enter]] and quit nano with [[Ctrl+X]].
+        setup: |
+          d="$LL_HOME/editing"
+          ensure_dir "$d"
+          shopt -s nocaseglob
+          remove "$d"/shopping* "$d"/.shopping*
+          shopt -u nocaseglob
+        objectives:
+          - text: { de: "`~/editing/shopping.txt` ist eine Datei", en: "`~/editing/shopping.txt` is a file" }
+            check: test -f "$LL_HOME/editing/shopping.txt"
+          - text: { de: "Sie enthält genau die Zeilen `bread`, `milk`, `cheese`", en: "It contains exactly the lines `bread`, `milk`, `cheese`" }
+            check: file_lines_are "$LL_HOME/editing/shopping.txt" $'bread\nmilk\ncheese'
+        feedback:
+          - when: test -f "$LL_HOME/shopping.txt" && changed_since_task "$LL_HOME/shopping.txt"
+            de: "`shopping.txt` liegt direkt in deinem Home-Verzeichnis, nicht in `~/editing`."
+            en: "`shopping.txt` is directly in your home directory, not in `~/editing`."
+          - when: ls -A "$LL_HOME/editing" | grep -ix 'shopping\.txt' | grep -vqx 'shopping\.txt'
+            de: "In `~/editing` gibt es eine Datei, deren Name sich nur in der Groß- und Kleinschreibung von `shopping.txt` unterscheidet. Für Linux sind das zwei verschiedene Namen."
+            en: "In `~/editing` there is a file whose name differs from `shopping.txt` only in upper and lower case. To Linux these are two different names."
+          - when: |
+              f="$LL_HOME/editing/shopping.txt"
+              [ "$(grep -c '[^[:space:]]' "$f" 2>/dev/null)" = 1 ] && grep -q 'bread.*milk' "$f"
+            de: "Alle Wörter stehen in einer einzigen Zeile."
+            en: "All the words are on one single line."
+          - when: |
+              f="$LL_HOME/editing/shopping.txt"
+              ! file_lines_are "$f" $'bread\nmilk\ncheese' && [ "$(sed 's/[[:space:]]*$//' "$f" 2>/dev/null | grep -v '^$' | tr '[:upper:]' '[:lower:]')" = $'bread\nmilk\ncheese' ]
+            de: "Die Wörter stimmen, aber nicht alle sind kleingeschrieben."
+            en: "The words are right, but not all of them are in lower case."
+        hints:
+          - de: "Der Pfad steht im Ziel: `~/editing/shopping.txt`. Mit `ls ~/editing` siehst du, ob die Datei schon da ist."
+            en: "The path is in the goal: `~/editing/shopping.txt`. With `ls ~/editing` you can see whether the file is already there."
+          - de: "`nano ~/editing/shopping.txt` öffnet eine neue, leere Datei. Nach jedem Wort drückst du [[Enter]]."
+            en: "`nano ~/editing/shopping.txt` opens a new, empty file. Press [[Enter]] after each word."
+          - de: "Speichern: [[Ctrl+O]], dann den Namen mit [[Enter]] bestätigen. Beenden: [[Ctrl+X]]. Danach zeigt `cat ~/editing/shopping.txt` das Ergebnis."
+            en: "Save: [[Ctrl+O]], then confirm the name with [[Enter]]. Quit: [[Ctrl+X]]. Afterwards `cat ~/editing/shopping.txt` shows the result."
+        solution:
+          commands: |
+            nano ~/editing/shopping.txt
+            # type: bread Enter milk Enter cheese
+            # Ctrl+O, Enter (save) - Ctrl+X (quit)
+          note:
+            de: "nano legt die Datei beim ersten Speichern an. [[Ctrl+O]] fragt `Write to File:` mit dem Namen, [[Enter]] bestätigt ihn. Andere Wege zur selben Datei werden ebenfalls akzeptiert."
+            en: "nano creates the file when you save it for the first time. [[Ctrl+O]] asks `Write to File:` with the name, [[Enter]] confirms it. Other ways to the same file are accepted as well."
+        debrief:
+          de: "nano hängt beim Speichern selbst einen Zeilenumbruch an die letzte Zeile an, so wie Linux-Programme es erwarten. Mit `cat` prüfst du eine Datei schnell, ohne sie im Editor zu öffnen."
+          en: "When saving, nano adds a line break after the last line by itself, as Linux programs expect. With `cat` you check a file quickly without opening it in the editor."
+        tests:
+          pass:
+            - run: printf 'bread\nmilk\ncheese\n' > ~/editing/shopping.txt
+            - run: |
+                cd ~/editing
+                printf 'bread \nmilk\ncheese\n\n' > shopping.txt
+            - run: printf 'bread\nmilk\ncheese' > editing/shopping.txt
+              before: rm -rf {home}/editing && printf 'not a directory\n' > {home}/editing
+            - run: printf 'bread\nmilk\ncheese\n' > ~/editing/shopping.txt
+              before: rm -rf {home}/editing/shopping.txt {home}/editing/Shopping.TXT {home}/editing/.shopping.txt.swp && mkdir -p {home}/editing/shopping.txt {home}/editing/Shopping.TXT && ln -s /etc/hostname {home}/editing/.shopping.txt.swp
+          fail:
+            - run: printf 'bread\nmilk\n' > ~/editing/shopping.txt
+              feedback: none
+            - run: printf 'bread\nmilk\ncheese\n' > ~/shopping.txt
+              feedback: 0
+            - run: printf 'bread\nmilk\ncheese\n' > ~/editing/Shopping.txt
+              feedback: 1
+            - run: printf 'bread milk cheese\n' > ~/editing/shopping.txt
+              feedback: 2
+            - run: printf 'Bread\nMilk\nCheese\n' > ~/editing/shopping.txt
+              feedback: 3
+            - run: printf 'milk\nbread\ncheese\n' > ~/editing/shopping.txt
+              feedback: none
+            - run: printf 'bread\nmilk\ncheese\neggs\n' > ~/editing/shopping.txt
+              feedback: none
+
+      - id: guest-list
+        goal:
+          de: |
+            In `~/editing/guests.txt` stehen schon vier Gäste. Trag dich selbst ein: Am Ende soll eine neue Zeile mit deinem Benutzernamen `{user}` stehen. Die anderen Namen bleiben, wie sie sind.
+          en: |
+            `~/editing/guests.txt` already lists four guests. Add yourself: at the end there should be a new line with your user name `{user}`. The other names stay as they are.
+        setup: |
+          names=$(printf '%s\n' anna ben clara david emma finn greta hugo ida jonas karla leo mia noah | grep -vx "$LL_USER" | shuf -n 4)
+          printf '%s\n' $names | practice_file "$LL_HOME/editing/guests.txt"
+          state_set editing-guests "$names"
+        objectives:
+          - text: { de: "Die vier Gäste stehen unverändert am Anfang der Liste", en: "The four guests are still at the start of the list, unchanged" }
+            check: |
+              [ "$(sed 's/[[:space:]]*$//' "$LL_HOME/editing/guests.txt" 2>/dev/null | grep -v '^$' | head -n 4)" = "$(state_get editing-guests)" ]
+          - text: { de: "Danach folgt genau eine neue Zeile: `{user}`", en: "After them comes exactly one new line: `{user}`" }
+            check: file_lines_are "$LL_HOME/editing/guests.txt" "$(state_get editing-guests)"$'\n'"$LL_USER"
+        feedback:
+          - when: |
+              f="$LL_HOME/editing/guests.txt"
+              has_line "$f" "$LL_USER" && [ "$(sed 's/[[:space:]]*$//' "$f" | grep -v '^$' | tail -n 1)" != "$LL_USER" ]
+            de: "Dein Name steht in der Liste, aber nicht in der letzten Zeile."
+            en: "Your name is in the list, but not on the last line."
+          - when: |
+              g=$(state_get editing-guests | tail -n 1)
+              last=$(sed 's/[[:space:]]*$//' "$LL_HOME/editing/guests.txt" 2>/dev/null | grep -v '^$' | tail -n 1)
+              [[ "$last" == "$g"*"$LL_USER" ]]
+            de: "Dein Name hängt direkt am letzten Gast, in derselben Zeile."
+            en: "Your name is stuck to the last guest, on the same line."
+          - when: |
+              f="$LL_HOME/editing/guests.txt"
+              [ -f "$f" ] && [ "$(sed 's/[[:space:]]*$//' "$f" | grep -v '^$' | head -n 4)" != "$(state_get editing-guests)" ]
+            de: "Die ursprünglichen vier Namen sind nicht mehr vollständig oder nicht mehr am Anfang."
+            en: "The original four names are no longer complete or no longer at the start."
+        hints:
+          - de: "Die Datei gibt es schon. Öffne sie mit nano – der vorhandene Text bleibt dabei erhalten."
+            en: "The file already exists. Open it with nano – the text in it stays."
+          - de: "Mit [[↓]] kommst du unter den letzten Namen. Dort ist eine leere Zeile, in die du schreiben kannst."
+            en: "With [[↓]] you get below the last name. There is an empty line there that you can write in."
+          - de: "`nano ~/editing/guests.txt`, ganz nach unten, `{user}` tippen, [[Ctrl+O]] [[Enter]], [[Ctrl+X]]."
+            en: "`nano ~/editing/guests.txt`, all the way down, type `{user}`, [[Ctrl+O]] [[Enter]], [[Ctrl+X]]."
+        solution:
+          commands: |
+            nano ~/editing/guests.txt
+            # arrow down below the last name, type your user name
+            # Ctrl+O, Enter, Ctrl+X
+          note:
+            de: "Hinter der letzten Zeile einer Datei zeigt nano immer eine leere Zeile. Was du dort tippst, wird zur neuen letzten Zeile."
+            en: "After the last line of a file, nano always shows an empty line. What you type there becomes the new last line."
+        debrief:
+          de: "So ergänzt du Konfigurationsdateien: öffnen, an die richtige Stelle gehen, tippen, speichern. In Modul 7 lernst du einen Weg ohne Editor: `whoami >> ~/editing/guests.txt` hängt die Ausgabe von `whoami` als neue Zeile an."
+          en: "This is how you extend configuration files: open, go to the right place, type, save. In module 7 you will learn a way without an editor: `whoami >> ~/editing/guests.txt` appends the output of `whoami` as a new line."
+        tests:
+          pass:
+            - run: whoami >> ~/editing/guests.txt
+            - run: sed -i "\$a $(whoami)" ~/editing/guests.txt
+            - run: |
+                cd ~/editing
+                printf '%s  \n\n' "$(whoami)" >> guests.txt
+          fail:
+            - run: printf 'guest\n' >> ~/editing/guests.txt
+              feedback: none
+            - run: sed -i "1i $(whoami)" ~/editing/guests.txt
+              feedback: 0
+            - run: sed -i "\$s/\$/$(whoami)/" ~/editing/guests.txt
+              feedback: 1
+            - run: whoami > ~/editing/guests.txt
+              feedback: 2
+            - run: printf '%s\n%s\n' "$(whoami)" "$(whoami)" >> ~/editing/guests.txt
+              feedback: none
+
+      - id: change-value
+        goal:
+          de: |
+            Die Notiz-App soll blau werden. Ändere in `~/editing/app.conf` die Zeile mit `color=` so, dass sie `color=blue` lautet. Alle anderen Zeilen bleiben, wie sie sind.
+
+            Werkzeuge: `nano`, die Pfeiltasten, [[Backspace]], [[Ctrl+O]], [[Ctrl+X]], `cat`.
+          en: |
+            The notes app should become blue. In `~/editing/app.conf`, change the line with `color=` so that it reads `color=blue`. All other lines stay as they are.
+
+            Tools: `nano`, the arrow keys, [[Backspace]], [[Ctrl+O]], [[Ctrl+X]], `cat`.
+        setup: |
+          color=$(rand_pick red green yellow orange)
+          practice_file "$LL_HOME/editing/app.conf" <<EOF
+          # app.conf - settings for the notes app
+          name=notes
+          color=$color
+          language=en
+          autosave=yes
+          EOF
+          state_set editing-app-color "$color"
+          state_set editing-app-rest "$(grep -v '^color=' "$LL_HOME/editing/app.conf")"
+        objectives:
+          - text: { de: "In `app.conf` steht `color=blue` (und nur eine `color`-Zeile)", en: "`app.conf` contains `color=blue` (and only one `color` line)" }
+            check: |
+              f="$LL_HOME/editing/app.conf"
+              [ "$(grep -ci '^[[:space:]]*color' "$f")" = 1 ] && has_line "$f" 'color=blue'
+          - text: { de: "Die anderen Zeilen sind unverändert", en: "The other lines are unchanged" }
+            check: others_are "$LL_HOME/editing/app.conf" '^[[:space:]]*color' "$(state_get editing-app-rest)"
+        feedback:
+          - when: |
+              [ "$(grep -ci '^[[:space:]]*color' "$LL_HOME/editing/app.conf")" -gt 1 ]
+            de: "In `app.conf` gibt es jetzt mehr als eine `color`-Zeile."
+            en: "`app.conf` now has more than one `color` line."
+          - when: |
+              f="$LL_HOME/editing/app.conf"
+              grep -qiE '^[[:space:]]*color[[:space:]]*=[[:space:]]*blue[[:space:]]*$' "$f" && ! has_line "$f" 'color=blue'
+            de: "Die `color`-Zeile weicht von `color=blue` ab: Es stecken Leerzeichen oder Großbuchstaben darin."
+            en: "The `color` line differs from `color=blue`: it contains spaces or capital letters."
+          - when: |
+              c=$(state_get editing-app-color)
+              grep -qiE "^[[:space:]]*color.*($c.*blue|blue.*$c)" "$LL_HOME/editing/app.conf"
+            de: "In der `color`-Zeile steht noch die alte Farbe neben `blue`."
+            en: "The `color` line still contains the old colour next to `blue`."
+        hints:
+          - de: "Schau dir die Datei zuerst an: `cat ~/editing/app.conf`. Nur die Zeile mit `color=` soll sich ändern."
+            en: "Look at the file first: `cat ~/editing/app.conf`. Only the line with `color=` should change."
+          - de: "Öffne sie mit nano, geh mit den Pfeiltasten hinter die alte Farbe, lösche sie mit [[Backspace]] und tippe `blue`."
+            en: "Open it with nano, use the arrow keys to go behind the old colour, delete it with [[Backspace]] and type `blue`."
+          - de: "Danach wie immer: [[Ctrl+O]], [[Enter]], [[Ctrl+X]]. `cat ~/editing/app.conf` zeigt, ob alles stimmt."
+            en: "Then as usual: [[Ctrl+O]], [[Enter]], [[Ctrl+X]]. `cat ~/editing/app.conf` shows whether everything is right."
+        solution:
+          commands: |
+            nano ~/editing/app.conf
+            # go to the end of the color= line, delete the old colour, type blue
+            # Ctrl+O, Enter, Ctrl+X
+          note:
+            de: "Wichtig ist nur das Ergebnis: genau eine Zeile `color=blue`, alles andere unverändert."
+            en: "Only the result matters: exactly one line `color=blue`, everything else unchanged."
+        debrief:
+          de: "Konfigurationsdateien bestehen oft aus Zeilen `name=wert`. Programme lesen sie genau: Ein Leerzeichen um das `=` oder ein Großbuchstabe kann schon dazu führen, dass eine Einstellung nicht wirkt."
+          en: "Configuration files often consist of lines like `name=value`. Programs read them exactly: a space around the `=` or a capital letter can be enough for a setting not to work."
+        tests:
+          pass:
+            - run: sed -i 's/^color=.*/color=blue/' ~/editing/app.conf
+            - run: printf '# app.conf - settings for the notes app\nname=notes\ncolor=blue\nlanguage=en\nautosave=yes\n' > ~/editing/app.conf
+            - run: |
+                cd ~/editing
+                sed -i 's/^color=.*/color=blue   /' app.conf
+              before: rm -rf {home}/editing/app.conf && mkdir -p {home}/editing && ln -s /etc/hostname {home}/editing/app.conf
+          fail:
+            - run: sed -i 's/^color=.*/color=bleu/' ~/editing/app.conf
+              feedback: none
+            - run: sed -i 's/^name=notes$/name=Notes/; s/^color=.*/color=blue/' ~/editing/app.conf
+              feedback: none
+            - run: echo 'color=blue' >> ~/editing/app.conf
+              feedback: 0
+            - run: sed -i 's/^color=.*/color = blue/' ~/editing/app.conf
+              feedback: 1
+            - run: sed -i 's/^color=.*/Color=blue/' ~/editing/app.conf
+              feedback: 1
+            - run: sed -i 's/^color=\(.*\)/color=\1blue/' ~/editing/app.conf
+              feedback: 2
+            - run: sed -i 's/^color=/color=blue/' ~/editing/app.conf
+              feedback: 2
+
+      - id: missing-dir
+        goal:
+          de: |
+            Schreib die Zeile `Call the dentist` in die neue Datei `~/editing/notes/monday.txt`. Achte auf die Meldungen in der Statuszeile, wenn nano die Datei öffnet und wenn du speicherst. Sorge dafür, dass die Datei am Ende dort liegt.
+          en: |
+            Write the line `Call the dentist` into the new file `~/editing/notes/monday.txt`. Watch the messages in the status line when nano opens the file and when you save. Make sure that the file ends up there.
+        setup: |
+          d="$LL_HOME/editing"
+          ensure_dir "$d"
+          remove "$d/notes" "$d/monday.txt"
+          remove_editor_files "$d/monday.txt"
+        objectives:
+          - text: { de: "`~/editing/notes` ist ein Verzeichnis", en: "`~/editing/notes` is a directory" }
+            check: test -d "$LL_HOME/editing/notes"
+          - text: { de: "`~/editing/notes/monday.txt` enthält genau die Zeile `Call the dentist`", en: "`~/editing/notes/monday.txt` contains exactly the line `Call the dentist`" }
+            check: file_lines_are "$LL_HOME/editing/notes/monday.txt" 'Call the dentist'
+        feedback:
+          - when: test -f "$LL_HOME/editing/notes"
+            de: "`~/editing/notes` ist eine Datei, kein Verzeichnis."
+            en: "`~/editing/notes` is a file, not a directory."
+          - when: test -f "$LL_HOME/editing/monday.txt"
+            de: "`monday.txt` liegt in `~/editing` statt in `~/editing/notes`."
+            en: "`monday.txt` is in `~/editing` instead of `~/editing/notes`."
+        hints:
+          - de: "Schon beim Öffnen meldet nano `[ Directory '/home/{user}/editing/notes' does not exist ]`, beim Speichern dann `Error writing … No such file or directory`. Welcher Teil des Pfads fehlt? `ls ~/editing` zeigt es."
+            en: "Right when opening, nano reports `[ Directory '/home/{user}/editing/notes' does not exist ]`, and when saving `Error writing … No such file or directory`. Which part of the path is missing? `ls ~/editing` shows it."
+          - de: "nano legt keine Verzeichnisse an. Verlasse nano ohne zu speichern ([[Ctrl+X]], dann [[N]]) und lege `notes` an – wie, weißt du aus Modul 5."
+            en: "nano does not create directories. Leave nano without saving ([[Ctrl+X]], then [[N]]) and create `notes` – you know how from module 5."
+          - de: "`mkdir ~/editing/notes`, danach noch einmal `nano ~/editing/notes/monday.txt`, die Zeile tippen und speichern."
+            en: "`mkdir ~/editing/notes`, then `nano ~/editing/notes/monday.txt` again, type the line and save."
+        solution:
+          commands: |
+            mkdir ~/editing/notes
+            nano ~/editing/notes/monday.txt
+            # type: Call the dentist - Ctrl+O, Enter, Ctrl+X
+          note:
+            de: "Die Meldung `[ Error writing /home/{user}/editing/notes/monday.txt: No such file or directory ]` ist gebaut wie die Fehlermeldungen aus Modul 4, nur ohne Programmnamen: erst, was nicht ging, nach dem Doppelpunkt der Grund – ein Verzeichnis im Pfad fehlt. Nach `mkdir` klappt das Speichern."
+            en: "The message `[ Error writing /home/{user}/editing/notes/monday.txt: No such file or directory ]` is built like the error messages from module 4, just without the program name: first what failed, after the colon the reason – a directory in the path is missing. After `mkdir`, saving works."
+        debrief:
+          de: "nano und vi legen nur die Datei an, keine fehlenden Verzeichnisse. Kann nano nicht speichern, ist dein Text nicht verloren: Bei [[Ctrl+O]] kannst du den Namen ändern und die Datei woanders speichern, etwa direkt in `~/editing`."
+          en: "nano and vi only create the file, not missing directories. If nano cannot save, your text is not lost: at [[Ctrl+O]] you can change the name and save the file somewhere else, for example directly in `~/editing`."
+        tests:
+          pass:
+            - run: mkdir ~/editing/notes && printf 'Call the dentist\n' > ~/editing/notes/monday.txt
+            - run: |
+                mkdir -p ~/editing/notes
+                cd ~/editing/notes
+                echo "Call the dentist" > monday.txt
+            - run: mkdir editing/notes/ && printf 'Call the dentist  \n\n' > editing/notes/monday.txt
+              before: rm -rf {home}/editing/notes {home}/editing/monday.txt && mkdir -p {home}/editing && printf 'old\n' > {home}/editing/notes && printf 'old\n' > {home}/editing/monday.txt
+          fail:
+            - run: mkdir ~/editing/notes
+              feedback: none
+            - run: printf 'Call the dentist\n' > ~/editing/notes
+              feedback: 0
+            - run: printf 'Call the dentist\n' > ~/editing/monday.txt
+              feedback: 1
+            - run: mkdir ~/editing/notes && printf 'Call the dentist\nCall the dentist\n' > ~/editing/notes/monday.txt
+              feedback: none
+
+  # ---------------------------------------------------------------- 6.2 --
+  - id: nano-search
+    title:
+      de: In nano suchen und ersetzen
+      en: Searching and replacing in nano
+    explain:
+      de: |
+        Statt durch lange Dateien zu blättern, lässt du nano suchen und ersetzen.
+
+        **Suchen:** [[Ctrl+W]]. In der Hilfezeile steht dafür `^F Where Is` – beide Tasten gehen. nano fragt `Search:`. Tippe das Suchwort und drücke [[Enter]]: Der Cursor springt zum nächsten Treffer. [[Ctrl+W]] und [[Enter]] suchen weiter.
+
+        **Ersetzen:** [[Alt+R]]. Kürzel mit `M-` (*Meta*) tippst du mit [[Alt]] – oder erst [[Esc]] und dann die Taste. Die Hilfezeile zeigt fürs Ersetzen `^\ Replace`, aber [[Ctrl+\]] ist auf der deutschen Tastatur umständlich. nano fragt nacheinander:
+
+        ```
+        Search (to replace): 8080
+        Replace with: 9090
+        Replace this instance?
+         Y Yes           A All
+         N No           ^C Cancel
+        ```
+
+        [[Y]] ersetzt diesen Treffer, [[N]] überspringt ihn, [[A]] ersetzt alle. Danach meldet nano zum Beispiel `[ Replaced 2 occurrences ]`.
+
+        **Rückgängig:** [[Alt+U]] (*Undo*) nimmt die letzte Änderung zurück.
+      en: |
+        Instead of scrolling through long files, you let nano search and replace.
+
+        **Search:** [[Ctrl+W]]. The help line shows `^F Where Is` for it – both keys work. nano asks `Search:`. Type the search word and press [[Enter]]: the cursor jumps to the next match. [[Ctrl+W]] and [[Enter]] search on.
+
+        **Replace:** [[Alt+R]]. Shortcuts with `M-` (*Meta*) are typed with [[Alt]] – or press [[Esc]] first and then the key. For replacing, the help line shows `^\ Replace`, but [[Ctrl+\]] is awkward on a German keyboard. nano asks one after the other:
+
+        ```
+        Search (to replace): 8080
+        Replace with: 9090
+        Replace this instance?
+         Y Yes           A All
+         N No           ^C Cancel
+        ```
+
+        [[Y]] replaces this match, [[N]] skips it, [[A]] replaces all of them. Afterwards nano reports, for example, `[ Replaced 2 occurrences ]`.
+
+        **Undo:** [[Alt+U]] takes back the last change.
+    more:
+      de: |
+        **Groß- und Kleinschreibung:** nano sucht und ersetzt ohne Rücksicht darauf – `admin` findet auch `Admin` und `ADMIN`. Im Suchfeld schaltet [[Alt+C]] das um (`M-C Case Sens`).
+
+        **Mehrere Schritte zurück:** Jedes [[Alt+U]] nimmt eine Änderung zurück, nach einem [[A]] also eine Ersetzung nach der anderen. Ist das Terminal breit genug, zeigt die Hilfezeile zusätzlich `M-U Undo` und `M-E Redo` ([[Alt+E]] stellt wieder her, was [[Alt+U]] zurückgenommen hat).
+
+        **Warum [[Ctrl+W]] statt [[Ctrl+F]]?** Ältere nano-Versionen zeigen in der Hilfezeile `^W Where Is`. [[Ctrl+W]] funktioniert also überall, auch auf älteren Servern.
+      en: |
+        **Upper and lower case:** nano searches and replaces without caring about it – `admin` also finds `Admin` and `ADMIN`. In the search field, [[Alt+C]] switches this (`M-C Case Sens`).
+
+        **Several steps back:** each [[Alt+U]] takes back one change, so after an [[A]] one replacement after the other. If the terminal is wide enough, the help line also shows `M-U Undo` and `M-E Redo` ([[Alt+E]] brings back what [[Alt+U]] took back).
+
+        **Why [[Ctrl+W]] instead of [[Ctrl+F]]?** Older nano versions show `^W Where Is` in the help line. So [[Ctrl+W]] works everywhere, on older servers, too.
+    glossary:
+      - term: Meta key
+        de: "In nano als `M-` geschrieben, z. B. `M-U`: [[Alt]] zusammen mit der Taste – oder erst [[Esc]], dann die Taste."
+        en: "Written as `M-` in nano, e.g. `M-U`: [[Alt]] together with the key – or first [[Esc]], then the key."
+      - term: undo
+        de: "Rückgängig machen: die letzte Änderung zurücknehmen. In nano [[Alt+U]], in vi `u`."
+        en: "Taking back the last change. In nano [[Alt+U]], in vi `u`."
+    reference:
+      - { cmd: "Ctrl+W", de: "nano: suchen (*Where Is*, auch [[Ctrl+F]]); [[Ctrl+W]] [[Enter]] sucht weiter", en: "nano: search (*Where Is*, also [[Ctrl+F]]); [[Ctrl+W]] [[Enter]] searches on" }
+      - { cmd: "Alt+R", de: "nano: ersetzen (`^\\ Replace`); bei jedem Treffer [[Y]], [[N]] oder [[A]] für alle", en: "nano: replace (`^\\ Replace`); at each match [[Y]], [[N]] or [[A]] for all" }
+      - { cmd: "Alt+U", de: "nano: letzte Änderung rückgängig machen (*Undo*)", en: "nano: undo the last change" }
+      - { cmd: "Ctrl+G", de: "nano: Hilfe mit allen Tastenkürzeln; [[Ctrl+X]] schließt sie", en: "nano: help with all shortcuts; [[Ctrl+X]] closes it" }
+    setup: |
+      ensure_dir "$LL_HOME/editing"
+    tasks:
+      - id: phonebook
+        goal:
+          de: |
+            `~/editing/phonebook.txt` hat 150 Einträge. Öffne die Datei mit nano und suche mit [[Ctrl+W]] nach `Svensson`. Welche Durchwahl (die Zahl am Zeilenende) hat Lena Svensson?
+          en: |
+            `~/editing/phonebook.txt` has 150 entries. Open the file with nano and search for `Svensson` with [[Ctrl+W]]. Which extension (the number at the end of the line) does Lena Svensson have?
+        setup: |
+          first=(Anna Ben Clara David Emma Finn Greta Hugo Ida Jonas Karla Leo Mia Noah Olga Paul Rosa Tara Udo Vera)
+          last=(Becker Fischer Hoffmann Klein Koch Lange Meyer Neumann Richter Schmidt Schulz Wagner Weber Wolf Braun Hartmann Kaiser Lorenz Peters Vogel)
+          pos=$(rand_num 40 140)
+          ext=$(rand_num 1000 9999)
+          for i in $(seq 1 150); do
+            if [ "$i" -eq "$pos" ]; then
+              echo "Lena Svensson $ext"
+            else
+              e=$((RANDOM % 9000 + 1000)); [ "$e" -eq "$ext" ] && e=$((e % 9000 + 1001))
+              echo "${first[RANDOM % 20]} ${last[RANDOM % 20]} $e"
+            fi
+          done | practice_file "$LL_HOME/editing/phonebook.txt"
+          state_set editing-phone "$ext"
+          state_set editing-phone-line "$pos"
+        objectives:
+          - text: { de: "Durchwahl von Lena Svensson", en: "Lena Svensson's extension" }
+            answer: true
+            check: answer_is_number "$(state_get editing-phone)"
+        feedback:
+          - when: |
+              a=$(answer)
+              [[ "$a" =~ ^[0-9]{4}$ ]] && grep -q " $a\$" "$LL_HOME/editing/phonebook.txt" && ! answer_is_number "$(state_get editing-phone)"
+            de: "Diese Durchwahl steht zwar in der Datei, gehört aber nicht zu Lena Svensson."
+            en: "This extension is in the file, but it does not belong to Lena Svensson."
+          - when: answer_is_number "$(state_get editing-phone-line)"
+            de: "Das ist die Nummer der Zeile, in der Lena Svensson steht. Gesucht ist die Zahl am Ende dieser Zeile."
+            en: "That is the number of the line Lena Svensson is on. The number at the end of this line is wanted."
+        hints:
+          - de: "Die Datei ist zu lang zum Durchblättern. Die Hilfezeile von nano zeigt die Taste zum Suchen."
+            en: "The file is too long to scroll through. nano's help line shows the key for searching."
+          - de: "[[Ctrl+W]] (oder [[Ctrl+F]]), dann `Svensson` tippen und [[Enter]]. Der Cursor steht danach in der gesuchten Zeile."
+            en: "[[Ctrl+W]] (or [[Ctrl+F]]), then type `Svensson` and [[Enter]]. The cursor is then on the line you are looking for."
+        solution:
+          commands: |
+            nano ~/editing/phonebook.txt
+            # Ctrl+W, type Svensson, Enter - read the number, then Ctrl+X
+          note:
+            de: "nano springt zum ersten Treffer hinter dem Cursor. Auch `less ~/editing/phonebook.txt` mit `/Svensson` findet die Zeile."
+            en: "nano jumps to the first match after the cursor. `less ~/editing/phonebook.txt` with `/Svensson` finds the line as well."
+        debrief:
+          de: "In langen Konfigurationsdateien ist Suchen der schnellste Weg zur richtigen Stelle. In Modul 10 lernst du `grep`: Es findet Zeilen, ohne die Datei zu öffnen."
+          en: "In long configuration files, searching is the fastest way to the right place. In module 10 you will learn `grep`: it finds lines without opening the file."
+        tests:
+          pass:
+            - answer_cmd: state_get editing-phone
+            - answer_cmd: "grep Svensson {home}/editing/phonebook.txt | awk '{print \" \" $3 \" \"}'"
+          fail:
+            - answer: "12345"
+              feedback: none
+            - answer_cmd: "head -n 1 {home}/editing/phonebook.txt | awk '{print $3}'"
+              feedback: 0
+            - answer_cmd: state_get editing-phone-line
+              feedback: 1
+
+      - id: replace-all
+        goal:
+          de: |
+            Der Web-Shop ist umgezogen. In `~/editing/shop.conf` steht an mehreren Stellen die alte Adresse `old-shop.example`. Ersetze sie überall durch `new-shop.example` – mit [[Alt+R]] und [[A]] geht das auf einmal.
+          en: |
+            The web shop has moved. In `~/editing/shop.conf` the old address `old-shop.example` appears in several places. Replace it everywhere with `new-shop.example` – with [[Alt+R]] and [[A]] this happens in one go.
+        setup: |
+          f="$LL_HOME/editing/shop.conf"
+          n=$(rand_num 3 5)
+          {
+            echo "# shop.conf - web shop settings"
+            echo "server_name=old-shop.example"
+            echo "admin_mail=info@old-shop.example"
+            if [ "$n" -ge 4 ]; then echo "image_url=https://old-shop.example/images"; fi
+            echo "currency=EUR"
+            echo "login_url=https://old-shop.example/login"
+            if [ "$n" -ge 5 ]; then echo "help_url=https://old-shop.example/help"; fi
+            echo "items_per_page=$(rand_num 10 50)"
+          } | practice_file "$f"
+          state_set editing-shop-expected "$(sed 's/old-shop\.example/new-shop.example/g' "$f")"
+          state_set editing-shop-n "$n"
+        objectives:
+          - text: { de: "`old-shop.example` kommt in `shop.conf` nicht mehr vor", en: "`old-shop.example` no longer appears in `shop.conf`" }
+            check: |
+              f="$LL_HOME/editing/shop.conf"
+              [ -f "$f" ] && ! grep -qi 'old-shop' "$f"
+          - text: { de: "An allen diesen Stellen steht `new-shop.example`, der Rest ist unverändert", en: "All these places now say `new-shop.example`, the rest is unchanged" }
+            check: file_lines_are "$LL_HOME/editing/shop.conf" "$(state_get editing-shop-expected)"
+        feedback:
+          - when: |
+              f="$LL_HOME/editing/shop.conf"
+              [ -f "$f" ] && ! grep -qi 'old-shop' "$f" && [ "$(grep -o 'new-shop\.example' "$f" | wc -l)" -lt "$(state_get editing-shop-n)" ]
+            de: "`old-shop.example` ist weg, aber `new-shop.example` steht nicht an allen diesen Stellen – vermutlich ein Tippfehler im Ersatztext."
+            en: "`old-shop.example` is gone, but `new-shop.example` is not in all those places – probably a typo in the replacement text."
+          - when: |
+              f="$LL_HOME/editing/shop.conf"
+              grep -q 'old-shop\.example' "$f" && grep -q 'new-shop\.example' "$f"
+            de: "Ein Teil ist ersetzt, an anderen Stellen steht noch `old-shop.example`."
+            en: "Part of it is replaced; in other places it still says `old-shop.example`."
+        hints:
+          - de: "Die alte Adresse steht mehrmals in der Datei. Statt jede Stelle einzeln zu ändern, lässt du nano ersetzen."
+            en: "The old address is in the file several times. Instead of changing every place by hand, let nano replace it."
+          - de: "[[Alt+R]] startet das Ersetzen (oder [[Esc]], dann [[R]]). Erst das Suchwort, dann den neuen Text, jeweils mit [[Enter]]."
+            en: "[[Alt+R]] starts replacing (or [[Esc]], then [[R]]). First the search word, then the new text, each followed by [[Enter]]."
+          - de: "Suchwort `old-shop`, Ersatz `new-shop`, bei `Replace this instance?` [[A]] für alle. Danach speichern und beenden."
+            en: "Search word `old-shop`, replacement `new-shop`, at `Replace this instance?` press [[A]] for all. Then save and quit."
+        solution:
+          commands: |
+            nano ~/editing/shop.conf
+            # Alt+R, old-shop.example Enter, new-shop.example Enter, A
+            # Ctrl+O, Enter, Ctrl+X
+          note:
+            de: "Es genügt auch, nur `old-shop` durch `new-shop` zu ersetzen. Jeder Weg zum richtigen Ergebnis zählt."
+            en: "Replacing just `old-shop` with `new-shop` is enough, too. Every way to the right result counts."
+        debrief:
+          de: "[[A]] ersetzt alle Treffer auf einmal – bequem, aber nur sicher, wenn wirklich jeder Treffer gemeint ist. Mit [[Y]] und [[N]] entscheidest du einzeln. Genau das brauchst du in der nächsten Aufgabe."
+          en: "[[A]] replaces all matches at once – handy, but only safe if every match is really meant. With [[Y]] and [[N]] you decide one by one. You need exactly that in the next task."
+        tests:
+          pass:
+            - run: sed -i 's/old-shop\.example/new-shop.example/g' ~/editing/shop.conf
+            - run: |
+                cd ~/editing
+                sed -i 's/old-shop/new-shop/g' shop.conf
+          fail:
+            - run: sed -i 's/old-shop\.example/new-shop.example/g; s/^currency=EUR$/currency=USD/' ~/editing/shop.conf
+              feedback: none
+            - run: sed -i 's/old-shop\.example/new-shop.exmaple/g' ~/editing/shop.conf
+              feedback: 0
+            - run: sed -i '0,/old-shop/s//new-shop/' ~/editing/shop.conf
+              feedback: 1
+
+      - id: replace-some
+        goal:
+          de: |
+            Der Server `web1` hat eine neue Adresse: Aus `10.0.0.5` wird `10.0.0.7`. Ändere in `~/editing/hosts.txt` nur diese eine Adresse – alle anderen Zeilen bleiben, wie sie sind.
+
+            Werkzeuge: `nano`, [[Ctrl+W]], [[Alt+R]] mit [[Y]]/[[N]]/[[A]], [[Alt+U]], `cat`.
+          en: |
+            The server `web1` has a new address: `10.0.0.5` becomes `10.0.0.7`. In `~/editing/hosts.txt`, change only this one address – all other lines stay as they are.
+
+            Tools: `nano`, [[Ctrl+W]], [[Alt+R]] with [[Y]]/[[N]]/[[A]], [[Alt+U]], `cat`.
+        setup: |
+          f="$LL_HOME/editing/hosts.txt"
+          {
+            echo "# hosts.txt - addresses of our servers"
+            printf '%s\n' "10.0.0.1    gateway" "10.0.0.5    web1" "10.0.0.6    web2" "10.0.0.15   db1" "10.0.0.50   printer" "10.0.0.55   mail" | shuf
+          } | practice_file "$f"
+          state_set editing-hosts-rest "$(grep -v 'web1' "$f")"
+        objectives:
+          - text: { de: "`web1` hat die Adresse `10.0.0.7`", en: "`web1` has the address `10.0.0.7`" }
+            check: grep -qE '^10\.0\.0\.7[[:space:]]+web1[[:space:]]*$' "$LL_HOME/editing/hosts.txt"
+          - text: { de: "Alle anderen Zeilen sind unverändert", en: "All other lines are unchanged" }
+            check: others_are "$LL_HOME/editing/hosts.txt" 'web1' "$(state_get editing-hosts-rest)"
+        feedback:
+          - when: grep -qE '10\.0\.0\.7[05]' "$LL_HOME/editing/hosts.txt"
+            de: "Auch `printer` oder `mail` haben eine neue Adresse bekommen: `10.0.0.5` steckt auch in `10.0.0.50` und `10.0.0.55`."
+            en: "`printer` or `mail` got a new address, too: `10.0.0.5` is also part of `10.0.0.50` and `10.0.0.55`."
+        hints:
+          - de: "Schau dir die Datei mit `cat` genau an: In welchen Adressen steckt die Zeichenfolge `10.0.0.5`?"
+            en: "Look at the file closely with `cat`: which addresses contain the characters `10.0.0.5`?"
+          - de: "[[Alt+R]] fragt bei jedem Treffer `Replace this instance?` und markiert ihn im Text. [[Y]] ersetzt, [[N]] überspringt."
+            en: "[[Alt+R]] asks `Replace this instance?` at every match and highlights it in the text. [[Y]] replaces, [[N]] skips."
+          - de: "Nur beim Treffer in der Zeile mit `web1` [[Y]], sonst [[N]]. Zu viel ersetzt? Jedes [[Alt+U]] nimmt eine Ersetzung zurück."
+            en: "Press [[Y]] only for the match on the line with `web1`, otherwise [[N]]. Replaced too much? Each [[Alt+U]] takes back one replacement."
+        solution:
+          commands: |
+            nano ~/editing/hosts.txt
+            # Alt+R, 10.0.0.5 Enter, 10.0.0.7 Enter
+            # Y for the match on the web1 line, N for all others
+            # Ctrl+O, Enter, Ctrl+X
+          note:
+            de: "Ebenso gut: mit den Pfeiltasten in die Zeile von `web1` gehen und die `5` durch eine `7` ersetzen."
+            en: "Just as good: go to the `web1` line with the arrow keys and replace the `5` with a `7`."
+        debrief:
+          de: "Suchen findet Zeichenfolgen, keine ganzen Zahlen oder Wörter: `10.0.0.5` passt auch auf den Anfang von `10.0.0.55`. Darum vor [[A]] immer überlegen, ob wirklich jeder Treffer gemeint ist."
+          en: "Searching finds strings of characters, not whole numbers or words: `10.0.0.5` also matches the start of `10.0.0.55`. So before pressing [[A]], always think about whether every match is really meant."
+        tests:
+          pass:
+            - run: sed -i '/web1/s/10\.0\.0\.5/10.0.0.7/' ~/editing/hosts.txt
+            - run: sed -i 's/^10\.0\.0\.5\([[:space:]]\)/10.0.0.7\1/' ~/editing/hosts.txt
+          fail:
+            - run: sed -i '/web1/s/10\.0\.0\.5/10.0.0.8/' ~/editing/hosts.txt
+              feedback: none
+            - run: sed -i 's/10\.0\.0\.5/10.0.0.7/g' ~/editing/hosts.txt
+              feedback: 0
+            - run: sed -i 's/10\.0\.0\.55 /10.0.0.7  /' ~/editing/hosts.txt
+              feedback: none
+
+      - id: count-words
+        goal:
+          de: |
+            Wie viele Wörter hat `~/editing/essay.txt`? nano kann Zeilen, Wörter und Zeichen zählen. Welche Taste das macht, steht in der Hilfe von nano – du öffnest sie mit [[Ctrl+G]].
+          en: |
+            How many words does `~/editing/essay.txt` have? nano can count lines, words and characters. nano's help says which key does that – you open it with [[Ctrl+G]].
+        setup: |
+          s=("Linux is a kernel." "Debian is a distribution." "The shell reads commands." "Editors change text files." "nano is easy to learn." "vi is on almost every server." "A backup saves the day." "Small steps work best." "Read the error message first.")
+          n=$(rand_num 6 12)
+          for i in $(seq 1 "$n"); do
+            printf '%s %s\n' "${s[RANDOM % 9]}" "${s[RANDOM % 9]}"
+          done | practice_file "$LL_HOME/editing/essay.txt"
+        objectives:
+          - text: { de: "Anzahl der Wörter in `essay.txt`", en: "Number of words in `essay.txt`" }
+            answer: true
+            check: answer_is_number "$(wc -w < "$LL_HOME/editing/essay.txt")"
+        feedback:
+          - when: answer_is_number "$(wc -l < "$LL_HOME/editing/essay.txt")"
+            de: "Das ist die Zahl der Zeilen, nicht der Wörter."
+            en: "That is the number of lines, not of words."
+          - when: answer_is_number "$(wc -m < "$LL_HOME/editing/essay.txt")"
+            de: "Das ist die Zahl der Zeichen, nicht der Wörter."
+            en: "That is the number of characters, not of words."
+        hints:
+          - de: "[[Ctrl+G]] öffnet die Hilfe von nano. Mit [[PageDown]] blätterst du eine Seite weiter, mit [[Ctrl+X]] schließt du sie wieder."
+            en: "[[Ctrl+G]] opens nano's help. [[PageDown]] moves on one page, [[Ctrl+X]] closes it again."
+          - de: "Blättere in der Hilfe oder suche darin mit [[Ctrl+W]] nach dem englischen Wort `Count`. `M-` davor heißt [[Alt]] (oder erst [[Esc]], dann die Taste)."
+            en: "Page through the help or search it with [[Ctrl+W]] for the word `Count`. `M-` in front of it means [[Alt]] (or first [[Esc]], then the key)."
+          - de: "In der Hilfe steht `M-D  Count the number of lines, words, and characters`. [[Alt+D]] zeigt unten `[ … lines, … words, … characters ]`."
+            en: "The help says `M-D  Count the number of lines, words, and characters`. [[Alt+D]] shows `[ … lines, … words, … characters ]` at the bottom."
+        solution:
+          commands: |
+            nano ~/editing/essay.txt
+            # Ctrl+G opens the help, look for "Count", Ctrl+X closes the help
+            # Alt+D (or Esc, then D) shows the count, Ctrl+X quits
+          note:
+            de: "nano zeigt dann zum Beispiel `[ 8 lines,  70 words,  387 characters ]`. `wc -w ~/editing/essay.txt` aus Modul 3 liefert dieselbe Zahl."
+            en: "nano then shows, for example, `[ 8 lines,  70 words,  387 characters ]`. `wc -w ~/editing/essay.txt` from module 3 gives the same number."
+        debrief:
+          de: "Die Hilfe ([[Ctrl+G]]) listet alle Tastenkürzel von nano. Du musst sie dir nicht merken – nur, wo sie stehen."
+          en: "The help ([[Ctrl+G]]) lists all of nano's shortcuts. You don't have to remember them – only where to find them."
+        tests:
+          pass:
+            - answer_cmd: wc -w < {home}/editing/essay.txt
+            - answer_cmd: "awk '{n += NF} END {print \"0\" n}' {home}/editing/essay.txt"
+          fail:
+            - answer: "0"
+              feedback: none
+            - answer_cmd: wc -l < {home}/editing/essay.txt
+              feedback: 0
+            - answer_cmd: wc -c < {home}/editing/essay.txt
+              feedback: 1
+
+  # ---------------------------------------------------------------- 6.3 --
+  - id: nano-lines
+    title:
+      de: Zeilen verschieben, anspringen und vorher sichern
+      en: Moving lines, jumping to lines and making a backup first
+    explain:
+      de: |
+        Ganze Zeilen bearbeitest du in nano mit diesen Tasten:
+
+        | Taste | Wirkung |
+        |---|---|
+        | [[Ctrl+K]] | schneidet die Zeile mit dem Cursor aus (*Cut*); mehrmals hintereinander gedrückt, sammelt nano die Zeilen |
+        | [[Ctrl+U]] | fügt das Ausgeschnittene an der Cursorposition ein (*Paste*) |
+        | [[Alt+G]] | springt zu einer Zeilennummer: nano fragt `Enter line number, column number:` |
+
+        Eine Zeile verschieben: ausschneiden, Cursor an den Anfang der Zielzeile, einfügen. Für den Sprung zur Zeile steht in der Hilfezeile `^/ Go To Line`; [[Alt+G]] macht dasselbe.
+
+        Bevor du eine wichtige Datei änderst, legst du eine Sicherungskopie an (englisch *backup*):
+
+        ```
+        {user}@rootcamp:~$ cp editing/server.conf editing/server.conf.bak
+        ```
+
+        Geht beim Bearbeiten etwas schief, kopierst du die `.bak`-Datei einfach zurück.
+      en: |
+        You edit whole lines in nano with these keys:
+
+        | Key | Effect |
+        |---|---|
+        | [[Ctrl+K]] | cuts the line the cursor is on (*Cut*); pressed several times in a row, nano collects the lines |
+        | [[Ctrl+U]] | pastes what was cut at the cursor position (*Paste*) |
+        | [[Alt+G]] | jumps to a line number: nano asks `Enter line number, column number:` |
+
+        To move a line: cut it, put the cursor at the start of the target line, paste. For jumping to a line, the help line shows `^/ Go To Line`; [[Alt+G]] does the same.
+
+        Before you change an important file, make a backup copy:
+
+        ```
+        {user}@rootcamp:~$ cp editing/server.conf editing/server.conf.bak
+        ```
+
+        If something goes wrong while editing, you simply copy the `.bak` file back.
+    more:
+      de: |
+        [[Ctrl+K]] und [[Ctrl+U]] arbeiten mit dem Ausschneidepuffer von nano (*cutbuffer*), nicht mit der Zwischenablage von Windows. [[Alt+6]] kopiert die Zeile, ohne sie auszuschneiden.
+
+        nano kann eine Datei gleich in einer bestimmten Zeile öffnen: `nano +25 DATEI` – so steht es in `nano --help`. Ältere nano-Versionen zeigen für den Sprung zur Zeile `^_ Go To Line`.
+
+        **Eigene Einstellungen** für nano stehen in der Datei `~/.nanorc`, eine pro Zeile – zum Beispiel `set linenumbers` (Zeilennummern am Rand). Eine Vorlage mit allen Einstellungen ist `/usr/share/doc/nano/examples/sample.nanorc` (Modul 4).
+
+        Vorsicht: Außerhalb von nano, in der Shell, löscht [[Ctrl+U]] alles links vom Cursor.
+      en: |
+        [[Ctrl+K]] and [[Ctrl+U]] work with nano's *cutbuffer*, not with the Windows clipboard. [[Alt+6]] copies the line without cutting it.
+
+        nano can open a file directly at a certain line: `nano +25 FILE` – that is what `nano --help` says. Older nano versions show `^_ Go To Line` for jumping to a line.
+
+        **Your own settings** for nano go into the file `~/.nanorc`, one per line – for example `set linenumbers` (line numbers in the margin). A template with all settings is `/usr/share/doc/nano/examples/sample.nanorc` (module 4).
+
+        Careful: outside nano, in the shell, [[Ctrl+U]] deletes everything left of the cursor.
+    glossary:
+      - term: cutbuffer
+        de: "Ausschneidepuffer von nano: Hier landen Zeilen, die du mit [[Ctrl+K]] ausschneidest; [[Ctrl+U]] fügt sie ein."
+        en: "nano's storage for cut text: lines you cut with [[Ctrl+K]] end up here; [[Ctrl+U]] pastes them."
+    reference:
+      - { cmd: "Ctrl+K", de: "nano: Zeile ausschneiden (*Cut*)", en: "nano: cut the line" }
+      - { cmd: "Ctrl+U", de: "nano: Ausgeschnittenes einfügen (*Paste*)", en: "nano: paste what was cut" }
+      - { cmd: "Alt+G", de: "nano: zu einer Zeilennummer springen (`^/ Go To Line`)", en: "nano: jump to a line number (`^/ Go To Line`)" }
+      - { cmd: "cp FILE FILE.bak", de: "Sicherungskopie vor dem Bearbeiten anlegen", en: "make a backup copy before editing" }
+      - { cmd: "nano -B FILE", de: "nano legt beim Speichern selbst eine Sicherung `FILE~` an", en: "nano makes a backup `FILE~` by itself when saving" }
+      - { cmd: "nano +N FILE", de: "öffnet FILE gleich in Zeile N", en: "opens FILE directly at line N" }
+    setup: |
+      ensure_dir "$LL_HOME/editing"
+    tasks:
+      - id: move-line
+        goal:
+          de: |
+            In `~/editing/playlist.txt` soll `Hey Jude` ganz oben stehen. Schneide die Zeile in nano mit [[Ctrl+K]] aus, geh mit den Pfeiltasten an den Anfang der ersten Zeile und füge sie dort mit [[Ctrl+U]] ein. Speichern nicht vergessen.
+          en: |
+            In `~/editing/playlist.txt`, `Hey Jude` should be at the very top. In nano, cut the line with [[Ctrl+K]], go to the start of the first line with the arrow keys and paste it there with [[Ctrl+U]]. Don't forget to save.
+        setup: |
+          mapfile -t songs < <(printf '%s\n' "Bohemian Rhapsody" "Imagine" "Hotel California" "Wonderwall" "Yesterday" "Smells Like Teen Spirit" | shuf)
+          pos=$(rand_num 2 6)
+          printf '%s\n' "${songs[@]:0:pos}" "Hey Jude" "${songs[@]:pos}" | practice_file "$LL_HOME/editing/playlist.txt"
+          state_set editing-playlist-rest "$(printf '%s\n' "${songs[@]}")"
+        objectives:
+          - text: { de: "`Hey Jude` steht (einmal) in der ersten Zeile", en: "`Hey Jude` is on the first line (once)" }
+            check: |
+              f="$LL_HOME/editing/playlist.txt"
+              [ "$(sed 's/[[:space:]]*$//' "$f" | grep -v '^$' | head -n 1)" = "Hey Jude" ] && [ "$(grep -c 'Hey Jude' "$f")" = 1 ]
+          - text: { de: "Die anderen Songs sind alle noch da, in derselben Reihenfolge", en: "The other songs are all still there, in the same order" }
+            check: others_are "$LL_HOME/editing/playlist.txt" '^Hey Jude[[:space:]]*$' "$(state_get editing-playlist-rest)"
+        feedback:
+          - when: |
+              [ "$(grep -c 'Hey Jude' "$LL_HOME/editing/playlist.txt")" -gt 1 ]
+            de: "`Hey Jude` steht jetzt mehr als einmal in der Liste."
+            en: "`Hey Jude` is now in the list more than once."
+          - when: |
+              f="$LL_HOME/editing/playlist.txt"
+              [ -f "$f" ] && ! grep -q 'Hey Jude' "$f"
+            de: "`Hey Jude` fehlt in der Liste."
+            en: "`Hey Jude` is missing from the list."
+          - when: |
+              grep -qE '[^[:space:]].*Hey Jude|Hey Jude[[:space:]]*[^[:space:]]' "$LL_HOME/editing/playlist.txt"
+            de: "`Hey Jude` ist mitten in eine andere Zeile geraten."
+            en: "`Hey Jude` has ended up in the middle of another line."
+        hints:
+          - de: "Der Cursor muss in der Zeile `Hey Jude` stehen, wenn du [[Ctrl+K]] drückst."
+            en: "The cursor must be on the `Hey Jude` line when you press [[Ctrl+K]]."
+          - de: "Nach dem Ausschneiden mit [[↑]] ganz nach oben, den Cursor ganz nach links in die erste Zeile – dann [[Ctrl+U]]."
+            en: "After cutting, go all the way up with [[↑]], put the cursor at the far left of the first line – then [[Ctrl+U]]."
+          - de: "Speichern mit [[Ctrl+O]] und [[Enter]], beenden mit [[Ctrl+X]]. `cat ~/editing/playlist.txt` zeigt die neue Reihenfolge."
+            en: "Save with [[Ctrl+O]] and [[Enter]], quit with [[Ctrl+X]]. `cat ~/editing/playlist.txt` shows the new order."
+        solution:
+          commands: |
+            nano ~/editing/playlist.txt
+            # cursor on the Hey Jude line, Ctrl+K
+            # cursor to the start of line 1, Ctrl+U
+            # Ctrl+O, Enter, Ctrl+X
+          note:
+            de: "[[Ctrl+U]] fügt die ausgeschnittene Zeile vor der Cursorzeile ein, wenn der Cursor ganz links steht."
+            en: "[[Ctrl+U]] pastes the cut line before the cursor's line if the cursor is at the far left."
+        debrief:
+          de: "Ausschneiden und Einfügen ist in nano der Weg, Zeilen umzustellen – etwa die Reihenfolge von Einträgen in einer Konfigurationsdatei. Steht der Cursor mitten in einer Zeile, landet der eingefügte Text genau dort."
+          en: "Cutting and pasting is how you rearrange lines in nano – for example the order of entries in a configuration file. If the cursor is in the middle of a line, the pasted text lands right there."
+        tests:
+          pass:
+            - run: sed -i '/^Hey Jude$/d; 1i Hey Jude' ~/editing/playlist.txt
+            - run: |
+                cd ~/editing
+                { echo "Hey Jude"; grep -vx 'Hey Jude' playlist.txt; } > playlist.new
+                mv playlist.new playlist.txt
+          fail:
+            - run: sed -i '1i Hey Jude' ~/editing/playlist.txt
+              feedback: 0
+            - run: sed -i '/^Hey Jude$/d' ~/editing/playlist.txt
+              feedback: 1
+            - run: sed -i '/^Hey Jude$/d; 1s/^/Hey Jude/' ~/editing/playlist.txt
+              feedback: 2
+            - run: sed -i '/^Hey Jude$/d; $a Hey Jude' ~/editing/playlist.txt
+              feedback: none
+
+      - id: go-to-line
+        goal:
+          de: |
+            `~/editing/access.log` hat 800 Zeilen; jede beginnt mit der Adresse eines Besuchers, z. B. `10.42.7.13`. Welche Adresse steht am Anfang von Zeile 523? Spring in nano mit [[Alt+G]] direkt dorthin.
+          en: |
+            `~/editing/access.log` has 800 lines; each one starts with the address of a visitor, e.g. `10.42.7.13`. Which address is at the start of line 523? In nano, jump there directly with [[Alt+G]].
+        setup: |
+          pages=(index.html about.html contact.html images/logo.png css/style.css shop/cart shop/checkout blog/linux-tips)
+          t=$((7 * 3600))
+          for i in $(seq 1 800); do
+            t=$((t + RANDOM % 30))
+            printf '10.%d.%d.%d - - [15/Dec/2026:%02d:%02d:%02d +0100] "GET /%s HTTP/1.1" 200 %d\n' \
+              $((RANDOM % 256)) $((RANDOM % 256)) $((RANDOM % 254 + 1)) \
+              $((t / 3600)) $((t % 3600 / 60)) $((t % 60)) "${pages[RANDOM % 8]}" $((RANDOM % 9000 + 300))
+          done | practice_file "$LL_HOME/editing/access.log"
+          state_set editing-ip "$(sed -n 523p "$LL_HOME/editing/access.log" | cut -d' ' -f1)"
+          state_set editing-ip-near "$(sed -n '522p;524p' "$LL_HOME/editing/access.log" | cut -d' ' -f1)"
+        objectives:
+          - text: { de: "Adresse am Anfang von Zeile 523", en: "Address at the start of line 523" }
+            answer: true
+            check: answer_is "$(state_get editing-ip)"
+        feedback:
+          - when: |
+              ! answer_is "$(state_get editing-ip)" && answer_is $(state_get editing-ip-near)
+            de: "Diese Adresse steht in einer Nachbarzeile, nicht in Zeile 523."
+            en: "This address is on a neighbouring line, not on line 523."
+        hints:
+          - de: "800 Zeilen blätterst du nicht durch. nano kann direkt zu einer Zeilennummer springen."
+            en: "You don't scroll through 800 lines. nano can jump directly to a line number."
+          - de: "[[Alt+G]], dann `523` und [[Enter]]. In der Hilfezeile heißt diese Funktion `^/ Go To Line`."
+            en: "[[Alt+G]], then `523` and [[Enter]]. In the help line this function is called `^/ Go To Line`."
+          - de: "Die Adresse ist das erste Wort der Zeile, z. B. `10.42.7.13`. [[Ctrl+C]] zeigt, in welcher Zeile der Cursor gerade steht."
+            en: "The address is the first word on the line, e.g. `10.42.7.13`. [[Ctrl+C]] shows which line the cursor is on."
+        solution:
+          commands: |
+            nano ~/editing/access.log
+            # Alt+G, type 523, Enter - read the first word of the line, Ctrl+X
+          note:
+            de: "`nano +523 ~/editing/access.log` öffnet die Datei gleich in dieser Zeile. Ohne Editor zeigt `head -n 523 ~/editing/access.log` die Zeilen 1 bis 523 – die letzte davon ist Zeile 523."
+            en: "`nano +523 ~/editing/access.log` opens the file directly at this line. Without an editor, `head -n 523 ~/editing/access.log` shows lines 1 to 523 – the last of them is line 523."
+        debrief:
+          de: "Fehlermeldungen nennen oft eine Zeilennummer, etwa `line 523`. Mit dem Sprung zur Zeile bist du sofort an der richtigen Stelle."
+          en: "Error messages often name a line number, such as `line 523`. With the jump to a line you are at the right place at once."
+        tests:
+          pass:
+            - answer_cmd: "sed -n 523p {home}/editing/access.log | cut -d' ' -f1"
+            - answer_cmd: "head -n 523 {home}/editing/access.log | tail -n 1 | awk '{print \"  \" $1}'"
+          fail:
+            - answer: "10.0.0.1"
+              feedback: none
+            - answer_cmd: "sed -n 522p {home}/editing/access.log | cut -d' ' -f1"
+              feedback: 0
+            - answer_cmd: "sed -n 524p {home}/editing/access.log | cut -d' ' -f1"
+              feedback: 0
+
+      - id: backup-first
+        goal:
+          de: |
+            In `~/editing/server.conf` soll `max_clients` auf `100` stehen. Lege **vorher** die Sicherungskopie `~/editing/server.conf.bak` an, die noch die alte Fassung enthält.
+
+            Werkzeuge: `cp`, `mv`, `nano`, `cat`.
+          en: |
+            In `~/editing/server.conf`, `max_clients` should be `100`. **Before** that, make the backup copy `~/editing/server.conf.bak`, which still contains the old version.
+
+            Tools: `cp`, `mv`, `nano`, `cat`.
+        setup: |
+          d="$LL_HOME/editing"
+          remove "$d"/server* "$d"/.server*
+          old=$(rand_num 20 80)
+          put_file "$d/server.conf" <<EOF
+          # server.conf - settings for the chat server
+          port=6667
+          max_clients=$old
+          timeout=300
+          log_level=info
+          EOF
+          state_set editing-server-orig "$(cat "$d/server.conf")"
+          state_set editing-server-expected "$(sed 's/^max_clients=.*/max_clients=100/' "$d/server.conf")"
+        objectives:
+          - text: { de: "`server.conf.bak` enthält die alte Fassung", en: "`server.conf.bak` contains the old version" }
+            check: file_is "$LL_HOME/editing/server.conf.bak" "$(state_get editing-server-orig)"
+          - text: { de: "In `server.conf` steht `max_clients=100`, sonst ist alles gleich", en: "`server.conf` says `max_clients=100`, everything else is the same" }
+            check: file_lines_are "$LL_HOME/editing/server.conf" "$(state_get editing-server-expected)"
+        feedback:
+          - when: |
+              [ ! -e "$LL_HOME/editing/server.conf" ] && [ -f "$LL_HOME/editing/server.conf.bak" ]
+            de: "`server.conf` gibt es nicht mehr – die Datei wurde umbenannt statt kopiert."
+            en: "`server.conf` no longer exists – the file was renamed instead of copied."
+          - when: grep -q '^max_clients=100' "$LL_HOME/editing/server.conf.bak"
+            de: "Die Sicherungskopie enthält schon `max_clients=100` – sie ist nicht mehr die alte Fassung."
+            en: "The backup copy already contains `max_clients=100` – it is no longer the old version."
+          - when: |
+              ls -A "$LL_HOME/editing" | grep -E '^server.*(bak|backup|old|~)$' | grep -vqx 'server\.conf\.bak'
+            de: "Es gibt eine Sicherungskopie, aber nicht unter dem Namen `server.conf.bak`."
+            en: "There is a backup copy, but not under the name `server.conf.bak`."
+        hints:
+          - de: "Die Reihenfolge zählt: erst sichern, dann ändern. Welcher Befehl aus Modul 5 kopiert eine Datei?"
+            en: "The order matters: first the backup, then the change. Which command from module 5 copies a file?"
+          - de: "`cp QUELLE ZIEL` – das Ziel ist `~/editing/server.conf.bak`. Danach öffnest du `server.conf` mit nano."
+            en: "`cp SOURCE TARGET` – the target is `~/editing/server.conf.bak`. After that you open `server.conf` with nano."
+          - de: "`cp ~/editing/server.conf ~/editing/server.conf.bak`, dann `nano ~/editing/server.conf`, die Zahl hinter `max_clients=` durch `100` ersetzen, speichern."
+            en: "`cp ~/editing/server.conf ~/editing/server.conf.bak`, then `nano ~/editing/server.conf`, replace the number after `max_clients=` with `100`, save."
+        solution:
+          commands: |
+            cp ~/editing/server.conf ~/editing/server.conf.bak
+            nano ~/editing/server.conf
+            # change the number after max_clients= to 100, Ctrl+O, Enter, Ctrl+X
+          note:
+            de: "`cp` statt `mv`: Die Originaldatei muss ja bleiben. Wer die Sicherung vergisst, bekommt die alte Fassung nach dem Speichern und Beenden nicht mehr zurück – Editoren haben keinen Papierkorb."
+            en: "`cp`, not `mv`: the original file has to stay. If you forget the backup, the old version is gone once you have saved and quit – editors have no recycle bin."
+        debrief:
+          de: "Mit `cp ~/editing/server.conf.bak ~/editing/server.conf` stellst du die alte Fassung jederzeit wieder her. Viele Admins hängen statt `.bak` das Datum an, etwa `server.conf.2026-12-15`."
+          en: "With `cp ~/editing/server.conf.bak ~/editing/server.conf` you can restore the old version at any time. Many admins add the date instead of `.bak`, for example `server.conf.2026-12-15`."
+        tests:
+          pass:
+            - run: cp ~/editing/server.conf ~/editing/server.conf.bak && sed -i 's/^max_clients=.*/max_clients=100/' ~/editing/server.conf
+            - run: |
+                cd ~/editing
+                cp -v server.conf server.conf.bak
+                sed -i '/^max_clients=/c\max_clients=100' server.conf
+            - run: |
+                cd ~/editing
+                cp -p server.conf{,.bak}
+                sed -i 's/^max_clients=.*/max_clients=100 /' server.conf
+              before: rm -rf {home}/editing/server.conf.bak && mkdir -p {home}/editing/server.conf.bak && printf 'old\n' > {home}/editing/server.conf.bak/x
+          fail:
+            - run: cp ~/editing/server.conf ~/editing/server.conf.bak
+              feedback: none
+            - run: mv ~/editing/server.conf ~/editing/server.conf.bak
+              feedback: 0
+            - run: sed -i 's/^max_clients=.*/max_clients=100/' ~/editing/server.conf && cp ~/editing/server.conf ~/editing/server.conf.bak
+              feedback: 1
+            - run: cp ~/editing/server.conf ~/editing/server.bak && sed -i 's/^max_clients=.*/max_clients=100/' ~/editing/server.conf
+              feedback: 2
+            - run: cp ~/editing/server.conf ~/editing/server.conf.bak && sed -i 's/^max_clients=.*/max_clients=100/' ~/editing/server.conf.bak
+              feedback: 1
+
+      - id: delete-lines
+        goal:
+          de: |
+            Aus `~/editing/users.list` sollen die drei Testbenutzer verschwinden (`testuser1` bis `testuser3`). Die echten Namen bleiben in ihrer Reihenfolge stehen, und es bleiben keine leeren Zeilen zurück.
+          en: |
+            The three test users (`testuser1` to `testuser3`) should disappear from `~/editing/users.list`. The real names stay in their order, and no empty lines are left behind.
+        setup: |
+          # the last line is always a real name, so blanking a test user leaves a gap
+          mapfile -t names < <(printf '%s\n' anna ben clara david emma finn greta hugo ida jonas | grep -vx "$LL_USER" | shuf -n 7)
+          mapfile -t lines < <(printf '%s\n' "${names[@]:0:6}" testuser1 testuser2 testuser3 | shuf)
+          lines+=("${names[6]}")
+          printf '%s\n' "${lines[@]}" | practice_file "$LL_HOME/editing/users.list"
+          state_set editing-users-rest "$(printf '%s\n' "${lines[@]}" | grep -v '^testuser')"
+        objectives:
+          - text: { de: "In `users.list` steht kein `testuser` mehr", en: "`users.list` no longer contains any `testuser`" }
+            check: |
+              f="$LL_HOME/editing/users.list"
+              [ -f "$f" ] && ! grep -q 'testuser' "$f"
+          - text: { de: "Die sieben echten Namen stehen unverändert da, ohne Lücken", en: "The seven real names are unchanged, without gaps" }
+            check: text_is "$LL_HOME/editing/users.list" "$(state_get editing-users-rest)"
+        feedback:
+          - when: |
+              ! grep -q 'testuser' "$LL_HOME/editing/users.list" && gaps_left "$LL_HOME/editing/users.list" "$(state_get editing-users-rest)"
+            de: "Wo die Testbenutzer standen, sind jetzt leere Zeilen."
+            en: "Where the test users were, there are now empty lines."
+          - when: |
+              f="$LL_HOME/editing/users.list"
+              [ -f "$f" ] && ! grep -q 'testuser' "$f" && [ "$(grep -c '[^[:space:]]' "$f")" -lt 7 ]
+            de: "Es fehlt auch mindestens ein echter Name."
+            en: "At least one real name is missing as well."
+        hints:
+          - de: "Drei Zeilen an verschiedenen Stellen – mit [[Ctrl+W]] findest du sie schnell."
+            en: "Three lines in different places – [[Ctrl+W]] finds them quickly."
+          - de: "[[Ctrl+K]] entfernt die ganze Zeile samt Zeilenumbruch, es bleibt keine Lücke. [[Backspace]] löscht nur einzelne Zeichen."
+            en: "[[Ctrl+K]] removes the whole line including its line break, so no gap is left. [[Backspace]] only deletes single characters."
+          - de: "Dreimal: [[Ctrl+W]], `testuser`, [[Enter]], [[Ctrl+K]]. Zum Schluss speichern und beenden."
+            en: "Three times: [[Ctrl+W]], `testuser`, [[Enter]], [[Ctrl+K]]. Finally save and quit."
+        solution:
+          commands: |
+            nano ~/editing/users.list
+            # three times: Ctrl+W, testuser, Enter, Ctrl+K
+            # Ctrl+O, Enter, Ctrl+X
+          note:
+            de: "Nach dem ersten Suchen genügt [[Ctrl+W]] und [[Enter]]: nano schlägt das letzte Suchwort in eckigen Klammern vor, etwa `Search [testuser]:`."
+            en: "After the first search, [[Ctrl+W]] and [[Enter]] are enough: nano offers the last search word in square brackets, as in `Search [testuser]:`."
+        debrief:
+          de: "[[Ctrl+K]] ist in nano der schnellste Weg, ganze Zeilen loszuwerden. Ausgeschnittenes ist nicht verloren, solange nano offen ist: [[Ctrl+U]] fügt es wieder ein."
+          en: "[[Ctrl+K]] is the fastest way to get rid of whole lines in nano. What you cut is not lost while nano is open: [[Ctrl+U]] pastes it again."
+        tests:
+          pass:
+            - run: sed -i '/testuser/d' ~/editing/users.list
+            - run: |
+                cd ~/editing
+                grep -v testuser users.list > users.tmp
+                mv users.tmp users.list
+          fail:
+            - run: sed -i '/testuser1/d' ~/editing/users.list
+              feedback: none
+            - run: sed -i 's/^testuser.*//' ~/editing/users.list
+              feedback: 0
+            - run: sed -i '/testuser/d' ~/editing/users.list && sed -i '1d' ~/editing/users.list
+              feedback: 1
+
+      - id: nano-backup
+        goal:
+          de: |
+            nano kann beim Speichern selbst eine Sicherung der alten Fassung anlegen. Finde die passende Option mit `nano --help`. Ändere damit in `~/editing/motd.txt` den Wartungstag auf `Saturday`. Die Sicherung von nano heißt dann `motd.txt~`.
+          en: |
+            nano can make a backup of the old version by itself when saving. Find the right option with `nano --help`. Use it to change the maintenance day in `~/editing/motd.txt` to `Saturday`. nano's backup is then called `motd.txt~`.
+        setup: |
+          d="$LL_HOME/editing"
+          remove "$d"/motd* "$d"/.motd*
+          day=$(rand_pick Monday Tuesday Wednesday Thursday Friday Sunday)
+          put_file "$d/motd.txt" <<EOF
+          Welcome to rootcamp.
+          Maintenance: every $day at 02:00.
+          Questions? Ask the admin team.
+          EOF
+          state_set editing-motd-orig "$(cat "$d/motd.txt")"
+          state_set editing-motd-expected "$(sed "s/every $day/every Saturday/" "$d/motd.txt")"
+        objectives:
+          - text: { de: "`motd.txt~` enthält die alte Fassung", en: "`motd.txt~` contains the old version" }
+            check: file_is "$LL_HOME/editing/motd.txt~" "$(state_get editing-motd-orig)"
+          - text: { de: "In `motd.txt` steht `Saturday` statt des alten Tages, sonst ist alles gleich", en: "`motd.txt` says `Saturday` instead of the old day, everything else is the same" }
+            check: file_lines_are "$LL_HOME/editing/motd.txt" "$(state_get editing-motd-expected)"
+        feedback:
+          - when: |
+              f="$LL_HOME/editing/motd.txt~"
+              [ -f "$f" ] && ! file_is "$f" "$(state_get editing-motd-orig)" && grep -q 'Saturday' "$f"
+            de: "`motd.txt~` enthält schon `Saturday` und ist damit keine Sicherung der alten Fassung mehr."
+            en: "`motd.txt~` already contains `Saturday`, so it is no longer a backup of the old version."
+          - when: |
+              d="$LL_HOME/editing"
+              [ ! -e "$d/motd.txt~" ] && ls -A "$d" | grep -E '^motd.*(bak|backup|old)$' | grep -q .
+            de: "Es gibt eine Sicherung, aber nicht die, die nano selbst anlegt: `motd.txt~`."
+            en: "There is a backup, but not the one nano makes by itself: `motd.txt~`."
+        hints:
+          - de: "Welche Optionen ein Programm kennt, zeigt `PROGRAMM --help` (Modul 4). Gesucht ist eine Option mit dem Wort *backup*."
+            en: "`PROGRAM --help` shows which options a program knows (module 4). You are looking for an option with the word *backup*."
+          - de: "In `nano --help` steht die Option mit *backup* in zwei Formen, kurz und lang. Sie steht vor dem Dateinamen: `nano OPTION DATEI`."
+            en: "In `nano --help` the option with *backup* is listed in two forms, short and long. It goes before the file name: `nano OPTION FILE`."
+          - de: "`nano -B ~/editing/motd.txt`, den Tag ändern, **einmal** speichern, beenden. Danach zeigt `ls ~/editing` die Datei `motd.txt~`."
+            en: "`nano -B ~/editing/motd.txt`, change the day, save **once**, quit. Afterwards `ls ~/editing` shows the file `motd.txt~`."
+        solution:
+          commands: |
+            nano --help
+            nano -B ~/editing/motd.txt
+            # change the day to Saturday, Ctrl+O, Enter, Ctrl+X
+          note:
+            de: "In `nano --help` steht `-B  --backup  Save backups of existing files`. Beim Speichern fragt nano dann `Write to File [Backup]:`. Eine Kopie mit `cp` vorher wird ebenfalls akzeptiert."
+            en: "`nano --help` says `-B  --backup  Save backups of existing files`. When saving, nano then asks `Write to File [Backup]:`. A copy made with `cp` beforehand is accepted as well."
+        debrief:
+          de: "Speicherst du mit `-B` zweimal, sichert nano beim zweiten Mal die erste gespeicherte Fassung – die alte ist dann weg. Dateien mit `~` am Ende sind typische Sicherungen von Editoren. Mit `set backup` in der Datei `~/.nanorc` macht nano das immer."
+          en: "If you save twice with `-B`, the second time nano backs up the first saved version – the old one is then gone. Files ending in `~` are typical editor backups. With `set backup` in the file `~/.nanorc`, nano always does this."
+        tests:
+          pass:
+            - run: cp ~/editing/motd.txt ~/editing/motd.txt~ && sed -i 's/every [A-Za-z]*day/every Saturday/' ~/editing/motd.txt
+            - run: |
+                cd ~/editing
+                cp -p motd.txt 'motd.txt~'
+                sed -i "s/$(grep -o '[A-Z][a-z]*day' motd.txt)/Saturday/" motd.txt
+          fail:
+            - run: sed -i 's/every [A-Za-z]*day/every Saturday/' ~/editing/motd.txt
+              feedback: none
+            - run: sed -i 's/every [A-Za-z]*day/every Saturday/' ~/editing/motd.txt && cp ~/editing/motd.txt ~/editing/motd.txt~
+              feedback: 0
+            - run: cp ~/editing/motd.txt ~/editing/motd.txt.bak && sed -i 's/every [A-Za-z]*day/every Saturday/' ~/editing/motd.txt
+              feedback: 1
+
+  # ---------------------------------------------------------------- 6.4 --
+  - id: vi-survive
+    title:
+      de: In vi hinein und wieder heraus
+      en: Getting into vi and out again
+    explain:
+      de: |
+        Auf fast jedem Linux-System gibt es den Editor **vi**. Meist steckt dahinter **vim** (*Vi IMproved*), eine verbesserte Fassung – so auch hier. Du startest ihn mit `vi DATEI`:
+
+        ```
+        host=localhost
+        port=8080
+        ~
+        ~
+        "editing/app.conf" 2L, 25B                                    1,1           All
+        ```
+
+        `~` markiert Zeilen hinter dem Dateiende. Die unterste Zeile zeigt Meldungen, hier: 2 Zeilen (`2L`), 25 Byte (`25B`); rechts steht, wo der Cursor ist (Zeile 1, Spalte 1).
+
+        vi arbeitet mit **Modi** (englisch *modes*):
+
+        - Nach dem Start bist du im **Normalmodus** (englisch *normal mode*): Jede Taste ist ein Befehl. Die Pfeiltasten bewegen den Cursor.
+        - `i` (*insert*) wechselt in den **Einfügemodus** (englisch *insert mode*): Unten steht `-- INSERT --`, und was du tippst, wird Text.
+        - [[Esc]] führt zurück in den Normalmodus.
+        - Im Normalmodus beginnt `:` einen Befehl in der untersten Zeile; [[Enter]] führt ihn aus.
+
+        | Befehl | Wirkung |
+        |---|---|
+        | `:wq` | speichern und beenden (*write, quit*) |
+        | `:w` | nur speichern |
+        | `:q` | beenden – geht nur ohne ungespeicherte Änderungen |
+        | `:q!` | beenden und alle Änderungen verwerfen |
+
+        Im Zweifel drückst du [[Esc]]: Danach bist du sicher im Normalmodus.
+      en: |
+        Almost every Linux system has the editor **vi**; usually, as here, it is really **vim** (*Vi IMproved*), an improved version. You start it with `vi FILE`:
+
+        ```
+        host=localhost
+        port=8080
+        ~
+        ~
+        "editing/app.conf" 2L, 25B                                    1,1           All
+        ```
+
+        `~` marks lines after the end of the file. The bottom line shows messages, here: 2 lines (`2L`), 25 bytes (`25B`); on the right you see where the cursor is (line 1, column 1).
+
+        vi works with **modes**:
+
+        - After starting you are in **normal mode**: every key is a command. The arrow keys move the cursor.
+        - `i` (*insert*) switches to **insert mode**: `-- INSERT --` appears at the bottom, and what you type becomes text.
+        - [[Esc]] takes you back to normal mode.
+        - In normal mode, `:` starts a command in the bottom line; [[Enter]] runs it.
+
+        | Command | Effect |
+        |---|---|
+        | `:wq` | save and quit (*write, quit*) |
+        | `:w` | only save |
+        | `:q` | quit – only works without unsaved changes |
+        | `:q!` | quit and throw away all changes |
+
+        When in doubt, press [[Esc]]: after that you are certainly in normal mode.
+    more:
+      de: |
+        **vi und vim:** Hier startet `vi` den vollständigen vim. Auf manchen Systemen ist `vi` dagegen eine kleine Ausgabe, die sich wie das alte vi verhält: Dann fehlt `-- INSERT --`, unten steht etwa `2 lines, 25 bytes`, und die Pfeiltasten erzeugen im Einfügemodus neue Zeilen mit Buchstaben wie `A` oder `B`. Bewege den Cursor dort nur im Normalmodus.
+
+        **Auf der deutschen Tastatur** tippst du `:` mit [[Shift+.]] und `!` mit [[Shift+1]].
+
+        **[[Ctrl+C]] hilft hier nicht:** vi zeigt dann nur `Type  :qa  and press <Enter> to exit Vim` – oder, wenn du etwas geändert hast, `Type  :qa!  and press <Enter> to abandon all changes and exit Vim`. `:qa` heißt: alle offenen Dateien schließen.
+
+        **[[Ctrl+Z]] macht in vi nichts rückgängig:** Im Einfügemodus landet es als Zeichen `^Z` im Text. Im Normalmodus hält es vi an: Du bist wieder in der Shell, und sie meldet `Stopped` (angehalten). `fg` holt vi zurück (mehr dazu in Modul 17). Rückgängig machen lernst du in Lektion 5.
+
+        **E325: ATTENTION:** Solange vi eine Datei offen hat, liegt daneben eine versteckte Hilfsdatei wie `.notes.txt.swp` (*swap file*). Wählst du *Terminal → Shell neu starten*, während es ungespeicherte Änderungen gibt, bleibt sie liegen. Beim nächsten Öffnen meldet vi `E325: ATTENTION` und fragt `[O]pen Read-Only, (E)dit anyway, (R)ecover, (D)elete it, (Q)uit, (A)bort:`. [[R]] holt die Änderungen zurück (danach [[Enter]]); speichere sie mit `:wq`. Öffnest du die Datei danach noch einmal, löscht [[D]] die alte Hilfsdatei.
+      en: |
+        **vi and vim:** here `vi` starts the complete vim. On some systems, however, `vi` is a small edition that behaves like the old vi: then `-- INSERT --` is missing, the bottom line says something like `2 lines, 25 bytes`, and in insert mode the arrow keys create new lines with letters like `A` or `B`. There, move the cursor only in normal mode.
+
+        **On a German keyboard** you type `:` with [[Shift+.]] and `!` with [[Shift+1]].
+
+        **[[Ctrl+C]] does not help here:** vi then only shows `Type  :qa  and press <Enter> to exit Vim` – or, if you have changed something, `Type  :qa!  and press <Enter> to abandon all changes and exit Vim`. `:qa` means: close all open files.
+
+        **[[Ctrl+Z]] does not undo anything in vi:** in insert mode it ends up in the text as the character `^Z`. In normal mode it stops vi: you are back in the shell, and it reports `Stopped`. `fg` brings vi back (more on this in module 17). You will learn how to undo in lesson 5.
+
+        **E325: ATTENTION:** while vi has a file open, there is a hidden helper file next to it, like `.notes.txt.swp` (*swap file*). If you choose *Terminal → Restart shell* while there are unsaved changes, it is left behind. The next time you open the file, vi reports `E325: ATTENTION` and asks `[O]pen Read-Only, (E)dit anyway, (R)ecover, (D)elete it, (Q)uit, (A)bort:`. [[R]] brings the changes back (then [[Enter]]); save them with `:wq`. When you open the file once more after that, [[D]] deletes the old helper file.
+    glossary:
+      - term: vi
+        de: "Klassischer Editor, den es auf fast jedem Unix- und Linux-System gibt. Arbeitet mit Modi."
+        en: "The classic editor that exists on almost every Unix and Linux system. Works with modes."
+      - term: vim
+        de: "*Vi IMproved*, die verbreitete, erweiterte Form von vi. Hier startet der Befehl `vi` das Programm vim."
+        en: "*Vi IMproved*, the common extended form of vi. Here the command `vi` starts vim."
+      - term: normal mode
+        de: "Normalmodus von vi: Tasten sind Befehle (`x`, `dd`, `:wq` …). [[Esc]] führt hierher zurück."
+        en: "vi's normal mode: keys are commands (`x`, `dd`, `:wq` …). [[Esc]] brings you back here."
+      - term: insert mode
+        de: "Einfügemodus von vi: Tasten ergeben Text, unten steht `-- INSERT --`. Mit `i` hinein, mit [[Esc]] wieder heraus."
+        en: "vi's insert mode: keys produce text, `-- INSERT --` is shown at the bottom. Enter it with `i`, leave it with [[Esc]]."
+      - term: comment
+        de: "Kommentar: In vielen Konfigurationsdateien beginnt er mit `#`; das Programm ignoriert die ganze Zeile."
+        en: "In many configuration files a comment starts with `#`; the program ignores the whole line."
+      - term: swap file
+        de: "Hilfsdatei von vi wie `.notes.txt.swp`, solange eine Datei offen ist. Bleibt sie nach einem Absturz liegen, meldet vi beim nächsten Öffnen `E325: ATTENTION`."
+        en: "vi's helper file like `.notes.txt.swp` while a file is open. If it is left behind after a crash, vi reports `E325: ATTENTION` the next time you open the file."
+    reference:
+      - { cmd: "vi FILE", de: "öffnet FILE im Editor vi (hier vim)", en: "opens FILE in the editor vi (here vim)" }
+      - { cmd: "i / Esc", de: "vi: in den Einfügemodus wechseln / zurück in den Normalmodus", en: "vi: switch to insert mode / back to normal mode" }
+      - { cmd: ":w", de: "vi: speichern", en: "vi: save" }
+      - { cmd: ":wq", de: "vi: speichern und beenden", en: "vi: save and quit" }
+      - { cmd: ":q", de: "vi: beenden (nur ohne ungespeicherte Änderungen)", en: "vi: quit (only without unsaved changes)" }
+      - { cmd: ":q!", de: "vi: beenden und Änderungen verwerfen", en: "vi: quit and throw away the changes" }
+    setup: |
+      ensure_dir "$LL_HOME/editing"
+    tasks:
+      - id: open-quit
+        goal:
+          de: |
+            Öffne `~/editing/vi-rules.txt` mit `vi ~/editing/vi-rules.txt`. Unten zeigt vi, wie viele Zeilen die Datei hat (die Zahl vor dem `L`). Verlasse vi mit `:q` und [[Enter]], ohne etwas zu ändern, und trag die Zahl unten ins Antwortfeld ein.
+          en: |
+            Open `~/editing/vi-rules.txt` with `vi ~/editing/vi-rules.txt`. At the bottom, vi shows how many lines the file has (the number in front of the `L`). Leave vi with `:q` and [[Enter]] without changing anything, and enter the number in the answer field below.
+        setup: |
+          f="$LL_HOME/editing/vi-rules.txt"
+          rules=("Press i to start typing." "Press Esc to stop typing." "Type :w to save." "Type :q to quit." "Type :wq to save and quit." "Type :q! to quit without saving." "When in doubt, press Esc." "Read the bottom line.")
+          n=$(rand_num 4 8)
+          for i in $(shuf -i 0-7 -n "$n" | sort -n); do printf '%s\n' "${rules[$i]}"; done | practice_file "$f"
+          state_set editing-rules "$(cat "$f")"
+          state_set editing-rules-lines "$n"
+          state_set editing-rules-bytes "$(wc -c < "$f")"
+        objectives:
+          - text: { de: "Zahl der Zeilen von `vi-rules.txt`", en: "Number of lines of `vi-rules.txt`" }
+            answer: true
+            check: answer_is_number "$(state_get editing-rules-lines)"
+          - text: { de: "Du hast `vi-rules.txt` mit vi geöffnet und vi wieder verlassen", en: "You opened `vi-rules.txt` with vi and left vi again" }
+            sticky: true
+            check: vi_was_last 'vi-rules\.txt' && last_exit_is 0
+          - text: { de: "`vi-rules.txt` ist unverändert", en: "`vi-rules.txt` is unchanged" }
+            check: file_is "$LL_HOME/editing/vi-rules.txt" "$(state_get editing-rules)"
+        feedback:
+          - when: answer_is_number "$(state_get editing-rules-bytes)"
+            de: "Das ist die Zahl der Bytes (`B`), nicht der Zeilen (`L`)."
+            en: "That is the number of bytes (`B`), not of lines (`L`)."
+          - when: last_cmd_matches '^[[:space:]]*nano[[:space:]].*vi-rules\.txt'
+            de: "Du hast die Datei mit nano geöffnet. Gemeint ist hier vi."
+            en: "You opened the file with nano. vi is meant here."
+        hints:
+          - de: "vi zeigt die Zahl gleich nach dem Öffnen unten links, etwa `\"~/editing/vi-rules.txt\" 6L, 151B` – die Zahl vor dem `L` ist es."
+            en: "vi shows the number right after opening, at the bottom left, e.g. `\"~/editing/vi-rules.txt\" 6L, 151B` – it is the number in front of the `L`."
+          - de: "Tippe im Normalmodus `:q` und drücke [[Enter]]. Erscheint stattdessen eine Fehlermeldung, hast du versehentlich etwas geändert: dann `:q!` und [[Enter]]."
+            en: "In normal mode, type `:q` and press [[Enter]]. If an error message appears instead, you changed something by accident: then `:q!` and [[Enter]]."
+          - de: "`vi ~/editing/vi-rules.txt`, Zahl ablesen, `:q` [[Enter]], dann die Zahl ins Antwortfeld."
+            en: "`vi ~/editing/vi-rules.txt`, read the number, `:q` [[Enter]], then the number into the answer field."
+        solution:
+          commands: |
+            vi ~/editing/vi-rules.txt
+            # read the number in front of L in the bottom line
+            # type :q and press Enter
+          note:
+            de: "`vi` startet hier das Programm vim. `:q` beendet es, solange nichts geändert wurde. Ohne Editor liefert `wc -l ~/editing/vi-rules.txt` aus Modul 3 dieselbe Zahl."
+            en: "Here `vi` starts the program vim. `:q` quits it as long as nothing was changed. Without an editor, `wc -l ~/editing/vi-rules.txt` from module 3 gives the same number."
+        debrief:
+          de: "Die unterste Zeile von vi ist wie die Statuszeile von nano: Dort stehen Meldungen und Fehler. Wer vi verlassen will, schaut zuerst dorthin."
+          en: "vi's bottom line is like nano's status line: messages and errors appear there. If you want to leave vi, look there first."
+        tests:
+          pass:
+            - run: vi -e -s -c q ~/editing/vi-rules.txt
+              answer_cmd: state_get editing-rules-lines
+            - run: test ! -e ~/editing/.vi-rules.txt.swp
+              last_cmd: vi editing/vi-rules.txt
+              answer_cmd: wc -l < {home}/editing/vi-rules.txt
+              before: mkdir -p {home}/editing && printf 'x\n' > {home}/editing/.vi-rules.txt.swp
+            - run: "true"
+              last_cmd: cd ~/editing && view vi-rules.txt
+              answer_cmd: "echo \" $(state_get editing-rules-lines) \""
+          fail:
+            - run: cat ~/editing/vi-rules.txt
+              answer_cmd: state_get editing-rules-lines
+              feedback: none
+            - run: "true"
+              last_cmd: vi ~/editing/vi-rule.txt
+              answer: "0"
+              feedback: none
+            - run: printf 'x\n' >> ~/editing/vi-rules.txt
+              last_cmd: vi ~/editing/vi-rules.txt
+              answer_cmd: state_get editing-rules-lines
+              feedback: none
+            - run: "true"
+              last_cmd: vi ~/editing/vi-rules.txt
+              answer_cmd: state_get editing-rules-bytes
+              feedback: 0
+            - run: "true"
+              last_cmd: nano ~/editing/vi-rules.txt
+              answer_cmd: state_get editing-rules-lines
+              feedback: 1
+
+      - id: insert-save
+        goal:
+          de: |
+            Lege mit vi die neue Datei `~/editing/modes.txt` an. Sie soll genau eine Zeile enthalten: `vi has modes`. Wechsle mit `i` in den Einfügemodus, tippe die Zeile und kehre mit [[Esc]] in den Normalmodus zurück. Speichere mit `:w` und beende vi danach mit `:q`.
+          en: |
+            Create the new file `~/editing/modes.txt` with vi. It should contain exactly one line: `vi has modes`. Switch to insert mode with `i`, type the line and go back to normal mode with [[Esc]]. Save with `:w`, then quit vi with `:q`.
+        setup: |
+          d="$LL_HOME/editing"
+          ensure_dir "$d"
+          remove "$d/modes.txt"
+          remove_editor_files "$d/modes.txt"
+        objectives:
+          - text: { de: "`~/editing/modes.txt` ist eine Datei", en: "`~/editing/modes.txt` is a file" }
+            check: test -f "$LL_HOME/editing/modes.txt"
+          - text: { de: "Sie enthält genau die Zeile `vi has modes`", en: "It contains exactly the line `vi has modes`" }
+            check: file_lines_are "$LL_HOME/editing/modes.txt" 'vi has modes'
+        feedback:
+          - when: vi_cmd_typed "$LL_HOME/editing/modes.txt"
+            de: "In der Datei steht `:wq` (oder Ähnliches) als Text: Es wurde im Einfügemodus getippt."
+            en: "The file contains `:wq` (or similar) as text: it was typed in insert mode."
+          - when: has_line "$LL_HOME/editing/modes.txt" 'ivi has modes'
+            de: "Die Zeile beginnt mit einem `i` zu viel: Das zweite `i` wurde schon als Text eingefügt."
+            en: "The line starts with one `i` too many: the second `i` was already inserted as text."
+        hints:
+          - de: "Nach `vi ~/editing/modes.txt` bist du im Normalmodus – Tippen ergibt dort noch keinen Text. Unten steht `[New]`: Die Datei ist neu."
+            en: "After `vi ~/editing/modes.txt` you are in normal mode – typing does not produce text there yet. At the bottom it says `[New]`: the file is new."
+          - de: "Drücke `i` – unten erscheint `-- INSERT --`. Tippe `vi has modes` und drücke [[Esc]]."
+            en: "Press `i` – `-- INSERT --` appears at the bottom. Type `vi has modes` and press [[Esc]]."
+          - de: "Erst nach [[Esc]] wirken `:w` und `:q` als Befehle, jeweils mit [[Enter]]. Danach zeigt `cat ~/editing/modes.txt` das Ergebnis."
+            en: "Only after [[Esc]] do `:w` and `:q` work as commands, each followed by [[Enter]]. Afterwards `cat ~/editing/modes.txt` shows the result."
+        solution:
+          commands: |
+            vi ~/editing/modes.txt
+            # press i, type: vi has modes, press Esc
+            # type :w and press Enter (save), then :q and Enter (quit)
+          note:
+            de: "`:w` meldet zum Beispiel `\"editing/modes.txt\" [New] 1L, 13B written`: 1 Zeile, 13 Byte geschrieben. `:wq` speichert und beendet auf einmal."
+            en: "`:w` reports, for example, `\"editing/modes.txt\" [New] 1L, 13B written`: 1 line, 13 bytes written. `:wq` saves and quits in one go."
+        debrief:
+          de: "`:w` speichert zwischendurch, vi bleibt offen. Im Einfügemodus getippt, landet `:w` dagegen als Text in der Datei – ein Klassiker. Statt `:wq` geht auch `:x` oder im Normalmodus `ZZ`."
+          en: "`:w` saves in between, and vi stays open. Typed in insert mode, however, `:w` ends up in the file as text – a classic. Instead of `:wq` you can also use `:x`, or `ZZ` in normal mode."
+        tests:
+          pass:
+            - run: printf 'vi has modes\n' > ~/editing/modes.txt
+            - run: vi -e -s -c '1s/^/vi has modes/' -c wq ~/editing/modes.txt
+            - run: |
+                cd editing
+                printf 'vi has modes  \n' > modes.txt
+              before: rm -rf {home}/editing/modes.txt && mkdir -p {home}/editing/modes.txt && printf 'x\n' > {home}/editing/.modes.txt.swp
+          fail:
+            - run: touch ~/editing/modes.txt
+              feedback: none
+            - run: printf 'vi has modes\n:wq\n' > ~/editing/modes.txt
+              feedback: 0
+            - run: printf 'vi has modes:w\n' > ~/editing/modes.txt
+              feedback: 0
+            - run: printf 'ivi has modes\n' > ~/editing/modes.txt
+              feedback: 1
+
+      - id: e37
+        goal:
+          de: |
+            Öffne `~/editing/settings.conf` mit vi und ändere etwas, zum Beispiel: mit `i` ein Zeichen einfügen, dann [[Esc]]. Versuche danach, vi mit `:q` zu beenden. Welche Fehlernummer zeigt vi? Verlasse vi dann so, dass die Änderung **nicht** gespeichert wird.
+          en: |
+            Open `~/editing/settings.conf` with vi and change something, for example: insert a character with `i`, then [[Esc]]. Then try to quit vi with `:q`. Which error number does vi show? After that, leave vi so that the change is **not** saved.
+        setup: |
+          f="$LL_HOME/editing/settings.conf"
+          practice_file "$f" <<EOF
+          # settings.conf - sound and screen
+          volume=$(rand_num 10 90)
+          brightness=$(rand_num 10 90)
+          EOF
+          state_set editing-settings "$(cat "$f")"
+        objectives:
+          - text: { de: "Fehlernummer, die vi bei `:q` zeigt", en: "Error number that vi shows at `:q`" }
+            answer: true
+            check: answer_matches_i '^e? ?37(:.*)?$'
+          - text: { de: "vi ist beendet, `settings.conf` ist unverändert", en: "vi is closed, `settings.conf` is unchanged" }
+            sticky: true
+            check: vi_was_last 'settings\.conf' && file_is "$LL_HOME/editing/settings.conf" "$(state_get editing-settings)"
+        feedback:
+          - when: |
+              f="$LL_HOME/editing/settings.conf"
+              [ -f "$f" ] && ! file_is "$f" "$(state_get editing-settings)"
+            de: "`settings.conf` wurde mit der Änderung gespeichert; sie sollte verworfen werden. *Aufgabe → Aufgabe neu vorbereiten* holt die alte Fassung zurück."
+            en: "`settings.conf` was saved with the change; it should have been thrown away. *Task → Re-prepare task* brings back the old version."
+          - when: answer_contains_i "no write" && ! answer_matches_i '^e? ?37(:.*)?$'
+            de: "Gesucht ist nur die Nummer vor dem ersten Doppelpunkt, nicht der Text der Meldung."
+            en: "Only the number before the first colon is wanted, not the text of the message."
+        hints:
+          - de: "Erst ändern: `i`, ein Zeichen tippen, [[Esc]]. Dann `:q` und [[Enter]] – die Meldung erscheint in der untersten Zeile."
+            en: "Change something first: `i`, type a character, [[Esc]]. Then `:q` and [[Enter]] – the message appears in the bottom line."
+          - de: "Die Meldung beginnt mit `E` und einer Nummer. Sie sagt: Seit der letzten Änderung wurde nicht gespeichert. `add ! to override` nennt den Ausweg."
+            en: "The message starts with `E` and a number. It says: nothing was saved since the last change. `add ! to override` names the way out."
+          - de: "`:q!` und [[Enter]] beendet vi und verwirft die Änderung. `cat ~/editing/settings.conf` zeigt, dass alles beim Alten ist."
+            en: "`:q!` and [[Enter]] quits vi and throws the change away. `cat ~/editing/settings.conf` shows that nothing has changed."
+        solution:
+          commands: |
+            vi ~/editing/settings.conf
+            # i, type a character, Esc
+            # :q   -> E37: No write since last change (add ! to override)
+            # :q!
+          note:
+            de: "vi weigert sich, Änderungen stillschweigend wegzuwerfen. Das `!` heißt: „Ich weiß, was ich tue.“ `:q!` beendet trotzdem, `:wq` würde speichern."
+            en: "vi refuses to throw changes away silently. The `!` means: \"I know what I am doing.\" `:q!` quits anyway, `:wq` would save."
+        debrief:
+          de: "Aus `E37` führen zwei Wege hinaus: `:wq` speichert, `:q!` verwirft. Vorsicht: `:q!` verwirft **alle** ungespeicherten Änderungen, nicht nur die letzte."
+          en: "Two ways lead out of `E37`: `:wq` saves, `:q!` throws away. Careful: `:q!` throws away **all** unsaved changes, not just the last one."
+        tests:
+          pass:
+            - run: vi -e -s -c 's/^/x/' -c 'q!' ~/editing/settings.conf
+              answer: "E37"
+            - run: "true"
+              last_cmd: vi settings.conf
+              answer: "37"
+            - run: "true"
+              last_cmd: vim ~/editing/settings.conf
+              answer: "E37: No write since last change (add ! to override)"
+            - run: "true"
+              last_cmd: cd ~/editing; /usr/bin/vi settings.conf
+              answer: " e 37 "
+            - run: |
+                cd ~/editing
+                test ! -e .settings.conf.swp && test ! -e settings.conf.save || echo leftover >> settings.conf
+              last_cmd: vi ~/editing/settings.conf
+              answer: "E37"
+              before: mkdir -p {home}/editing && printf 'x\n' > {home}/editing/.settings.conf.swp && printf 'x\n' > {home}/editing/settings.conf.save
+          fail:
+            - answer: "E492"
+              feedback: none
+            - run: sed -i '1s/^/x/' ~/editing/settings.conf
+              last_cmd: vi ~/editing/settings.conf
+              answer: "E37"
+              feedback: 0
+            - run: "true"
+              last_cmd: vi ~/editing/settings.conf
+              answer: "No write since last change"
+              feedback: 1
+            - run: "true"
+              last_cmd: nano ~/editing/settings.conf
+              answer: "e37"
+              feedback: none
+
+      - id: comment-out
+        goal:
+          de: |
+            In `~/editing/job.conf` soll die Zeile `debug=on` nicht mehr gelten. Mach sie mit vi zu einem **Kommentar**: Zeilen, die mit `#` beginnen, ignoriert das Programm. Setze also ein `#` an den Anfang dieser Zeile und speichere.
+          en: |
+            In `~/editing/job.conf`, the line `debug=on` should no longer count. Use vi to turn it into a **comment**: the program ignores lines that start with `#`. So put a `#` at the start of this line and save.
+        setup: |
+          f="$LL_HOME/editing/job.conf"
+          {
+            echo "# job.conf - nightly backup job"
+            printf '%s\n' "source=/srv/data" "target=/srv/backup" "debug=on" "keep=$(rand_num 3 14)" | shuf
+          } | practice_file "$f"
+          state_set editing-job-rest "$(grep -v '^debug=on$' "$f")"
+        objectives:
+          - text: { de: "Die Zeile lautet jetzt `#debug=on`", en: "The line now reads `#debug=on`" }
+            check: grep -qE '^#+[[:space:]]*debug=on[[:space:]]*$' "$LL_HOME/editing/job.conf"
+          - text: { de: "Keine aktive `debug`-Zeile mehr, alle anderen Zeilen unverändert", en: "No active `debug` line any more, all other lines unchanged" }
+            check: |
+              f="$LL_HOME/editing/job.conf"
+              ! grep -qE '^[[:space:]]*debug' "$f" && others_are "$f" '^#+[[:space:]]*debug=on[[:space:]]*$' "$(state_get editing-job-rest)"
+        feedback:
+          - when: vi_cmd_typed "$LL_HOME/editing/job.conf"
+            de: "In der Datei steht `:wq` (oder Ähnliches) als Text: Es wurde im Einfügemodus getippt."
+            en: "The file contains `:wq` (or similar) as text: it was typed in insert mode."
+          - when: |
+              grep '=on' "$LL_HOME/editing/job.conf" | grep '#' | grep -vqE '^#+[[:space:]]*debug=on[[:space:]]*$'
+            de: "Das `#` steht nicht am Anfang der `debug`-Zeile."
+            en: "The `#` is not at the start of the `debug` line."
+          - when: |
+              f="$LL_HOME/editing/job.conf"
+              [ -f "$f" ] && ! grep -q 'debug' "$f"
+            de: "Die Zeile `debug=on` ist ganz verschwunden. Sie soll als Kommentar stehen bleiben."
+            en: "The line `debug=on` has disappeared completely. It should stay as a comment."
+        hints:
+          - de: "Bring den Cursor im Normalmodus auf das `d` am Anfang der Zeile `debug=on` – mit den Pfeiltasten oder wie in `less` mit `/debug` und [[Enter]]."
+            en: "In normal mode, put the cursor on the `d` at the start of the line `debug=on` – with the arrow keys or, as in `less`, with `/debug` and [[Enter]]."
+          - de: "`i` fügt **vor** dem Cursor ein. Steht der Cursor auf dem `d`, landet das `#` genau davor."
+            en: "`i` inserts **before** the cursor. If the cursor is on the `d`, the `#` lands right in front of it."
+          - de: "`i`, `#`, [[Esc]], dann `:wq` und [[Enter]]. Prüfen mit `cat ~/editing/job.conf`."
+            en: "`i`, `#`, [[Esc]], then `:wq` and [[Enter]]. Check with `cat ~/editing/job.conf`."
+        solution:
+          commands: |
+            vi ~/editing/job.conf
+            # /debug Enter (cursor on the d), i, #, Esc
+            # :wq
+          note:
+            de: "`#debug=on` und `# debug=on` (mit Leerzeichen) sind beide richtig. Auch andere Wege zum selben Ergebnis zählen."
+            en: "`#debug=on` and `# debug=on` (with a space) are both right. Other ways to the same result count, too."
+        debrief:
+          de: "Auskommentieren statt Löschen ist eine gute Gewohnheit: Die alte Einstellung bleibt sichtbar und lässt sich leicht wieder einschalten. Fast alle Konfigurationsdateien unter Linux verwenden `#` für Kommentare."
+          en: "Commenting out instead of deleting is a good habit: the old setting stays visible and is easy to switch on again. Almost all configuration files on Linux use `#` for comments."
+        tests:
+          pass:
+            - run: sed -i 's/^debug=on$/#debug=on/' ~/editing/job.conf
+            - run: vi -e -s -c '/^debug=on/s/^/# /' -c wq ~/editing/job.conf
+            - run: |
+                cd ~/editing
+                sed -i 's/^debug=on$/## debug=on  /' job.conf
+          fail:
+            - run: sed -i 's/^debug=on$/#debug=off/' ~/editing/job.conf
+              feedback: none
+            - run: |
+                sed -i 's/^debug=on$/#debug=on/' ~/editing/job.conf
+                echo ':wq' >> ~/editing/job.conf
+              feedback: 0
+            - run: sed -i 's/^debug=on$/#:wq\ndebug=on/' ~/editing/job.conf
+              feedback: 0
+            - run: sed -i 's/^debug=on$/debug=on#/' ~/editing/job.conf
+              feedback: 1
+            - run: sed -i 's/^debug=on$/d#ebug=on/' ~/editing/job.conf
+              feedback: 1
+            - run: sed -i '/^debug=on$/d' ~/editing/job.conf
+              feedback: 2
+
+  # ---------------------------------------------------------------- 6.5 --
+  - id: vi-edit
+    title:
+      de: In vi Text löschen, suchen und anspringen
+      en: Deleting, searching and jumping in vi
+    explain:
+      de: |
+        Im **Normalmodus** von vi sind einzelne Tasten Befehle:
+
+        | Eingabe | Wirkung |
+        |---|---|
+        | `x` | löscht das Zeichen unter dem Cursor |
+        | `dd` | löscht die ganze Zeile, in der der Cursor steht |
+        | `u` | macht die letzte Änderung rückgängig (*undo*); jedes weitere `u` auch die davor |
+        | `/text` [[Enter]] | sucht `text` – wie in `less`; `n` springt zum nächsten Treffer |
+        | `:12` [[Enter]] | springt in Zeile 12 |
+
+        Beispiel: `:3` [[Enter]] und dann `dd` löscht die dritte Zeile; `u` holt sie zurück.
+
+        Wo der Cursor steht, zeigt vi immer unten rechts: `3,1` heißt Zeile 3, Spalte 1.
+      en: |
+        In vi's **normal mode**, single keys are commands:
+
+        | Input | Effect |
+        |---|---|
+        | `x` | deletes the character under the cursor |
+        | `dd` | deletes the whole line the cursor is on |
+        | `u` | undoes the last change; each further `u` also the one before |
+        | `/text` [[Enter]] | searches for `text` – like in `less`; `n` jumps to the next match |
+        | `:12` [[Enter]] | jumps to line 12 |
+
+        Example: `:3` [[Enter]] and then `dd` deletes the third line; `u` brings it back.
+
+        vi always shows at the bottom right where the cursor is: `3,1` means line 3, column 1.
+    more:
+      de: |
+        **Ersetzen in der ganzen Datei:** `:%s/alt/neu/g` ersetzt jedes `alt` durch `neu` (`%` = alle Zeilen, `g` = alle Treffer in einer Zeile).
+
+        **Weitere Befehle im Normalmodus:** [[Ctrl+R]] stellt wieder her, was `u` zurückgenommen hat. `a` fügt hinter dem Cursor ein, `o` öffnet eine neue Zeile unter dem Cursor, `yy` kopiert eine Zeile, `p` fügt sie darunter ein, `gg` springt an den Anfang, `G` ans Ende der Datei. [[Ctrl+G]] zeigt den Dateinamen, die Zahl der Zeilen und wie weit du in der Datei bist (in Prozent).
+
+        **vi merkt sich die Stelle:** Öffnest du eine Datei erneut, steht der Cursor dort, wo du sie zuletzt verlassen hast. `gg` bringt ihn an den Anfang.
+
+        **Kleine vi-Ausgaben** (siehe Lektion 4) kennen nur einen Schritt zurück: Dort stellt ein zweites `u` die Änderung wieder her.
+
+        **Weiter üben:** `vimtutor` ist ein Kurs von etwa 30 Minuten, in dem du vim an einer Kopie des Kurstextes übst. `:q!` beendet ihn; `vimtutor de` startet ihn auf Deutsch.
+      en: |
+        **Replacing in the whole file:** `:%s/old/new/g` replaces every `old` with `new` (`%` = all lines, `g` = all matches in a line).
+
+        **More normal mode commands:** [[Ctrl+R]] brings back what `u` took back. `a` inserts after the cursor, `o` opens a new line below the cursor, `yy` copies a line, `p` pastes it below, `gg` jumps to the start, `G` to the end of the file. [[Ctrl+G]] shows the file name, the number of lines and how far into the file you are (in per cent).
+
+        **vi remembers the place:** when you open a file again, the cursor is where you last left it. `gg` takes it to the start.
+
+        **Small editions of vi** (see lesson 4) only know one step back: there, a second `u` brings the change back.
+
+        **More practice:** `vimtutor` is a course of about 30 minutes in which you practise vim on a copy of the course text. `:q!` quits it; `vimtutor de` starts it in German.
+    reference:
+      - { cmd: "x", de: "vi: Zeichen unter dem Cursor löschen", en: "vi: delete the character under the cursor" }
+      - { cmd: "dd", de: "vi: ganze Zeile löschen", en: "vi: delete the whole line" }
+      - { cmd: "u", de: "vi: letzte Änderung rückgängig machen", en: "vi: undo the last change" }
+      - { cmd: "Ctrl+R", de: "vi: wiederherstellen, was `u` zurückgenommen hat", en: "vi: redo what `u` took back" }
+      - { cmd: "a", de: "vi: wie `i`, fügt aber hinter dem Cursor ein (*append*)", en: "vi: like `i`, but inserts after the cursor (*append*)" }
+      - { cmd: "/text, n", de: "vi: nach `text` suchen, `n` = nächster Treffer", en: "vi: search for `text`, `n` = next match" }
+      - { cmd: ":N", de: "vi: in Zeile N springen (z. B. `:23`)", en: "vi: jump to line N (e.g. `:23`)" }
+      - { cmd: ":%s/old/new/g", de: "vi: in der ganzen Datei `old` durch `new` ersetzen", en: "vi: replace `old` with `new` in the whole file" }
+    setup: |
+      ensure_dir "$LL_HOME/editing"
+    tasks:
+      - id: delete-line
+        goal:
+          de: |
+            In `~/editing/todo.txt` ist `buy stamps` erledigt. Öffne die Datei mit vi, bring den Cursor in diese Zeile und lösche sie mit `dd`. Speichere mit `:wq`.
+          en: |
+            In `~/editing/todo.txt`, `buy stamps` is done. Open the file with vi, move the cursor to this line and delete it with `dd`. Save with `:wq`.
+        setup: |
+          mapfile -t items < <(printf '%s\n' "water the plants" "call grandma" "pay the rent" "fix the bike" "book a hotel" | shuf)
+          pos=$(rand_num 1 4)   # never the last line: blanking it must leave a gap
+          printf '%s\n' "${items[@]:0:pos}" "buy stamps" "${items[@]:pos}" | practice_file "$LL_HOME/editing/todo.txt"
+          state_set editing-todo-rest "$(printf '%s\n' "${items[@]}")"
+        objectives:
+          - text: { de: "`buy stamps` steht nicht mehr in `todo.txt`", en: "`buy stamps` is no longer in `todo.txt`" }
+            check: |
+              f="$LL_HOME/editing/todo.txt"
+              [ -f "$f" ] && ! grep -q 'buy stamps' "$f"
+          - text: { de: "Die anderen Einträge stehen unverändert da, ohne Lücke", en: "The other entries are unchanged, without a gap" }
+            check: text_is "$LL_HOME/editing/todo.txt" "$(state_get editing-todo-rest)"
+        feedback:
+          - when: |
+              ! grep -q 'buy stamps' "$LL_HOME/editing/todo.txt" && gaps_left "$LL_HOME/editing/todo.txt" "$(state_get editing-todo-rest)"
+            de: "Wo `buy stamps` stand, ist jetzt eine leere Zeile."
+            en: "Where `buy stamps` was, there is now an empty line."
+          - when: |
+              f="$LL_HOME/editing/todo.txt"
+              grep -q 'buy stamps' "$f" && [ "$(grep -c '[^[:space:]]' "$f")" -lt 6 ]
+            de: "Es wurde eine andere Zeile gelöscht – `buy stamps` steht noch da."
+            en: "A different line was deleted – `buy stamps` is still there."
+        hints:
+          - de: "In die richtige Zeile kommst du im Normalmodus mit den Pfeiltasten oder mit `/stamps` und [[Enter]]."
+            en: "In normal mode you get to the right line with the arrow keys or with `/stamps` and [[Enter]]."
+          - de: "`dd` – zweimal die Taste `d` – löscht die Zeile, in der der Cursor steht. Falsche Zeile erwischt? `u` holt sie zurück."
+            en: "`dd` – the key `d` twice – deletes the line the cursor is on. Hit the wrong line? `u` brings it back."
+          - de: "`/stamps`, [[Enter]], `dd`, dann `:wq` und [[Enter]]."
+            en: "`/stamps`, [[Enter]], `dd`, then `:wq` and [[Enter]]."
+        solution:
+          commands: |
+            vi ~/editing/todo.txt
+            # /stamps Enter, then dd
+            # :wq
+          note:
+            de: "`dd` entfernt die Zeile samt Zeilenumbruch, es bleibt keine Lücke. Jeder andere Weg zum selben Ergebnis zählt ebenso."
+            en: "`dd` removes the line including its line break, so no gap is left. Any other way to the same result counts as well."
+        debrief:
+          de: "`dd` schneidet die Zeile eigentlich aus: Mit `p` könntest du sie an anderer Stelle wieder einfügen. In nano entspricht das [[Ctrl+K]] und [[Ctrl+U]]."
+          en: "`dd` actually cuts the line: with `p` you could paste it somewhere else. In nano this corresponds to [[Ctrl+K]] and [[Ctrl+U]]."
+        tests:
+          pass:
+            - run: sed -i '/^buy stamps$/d' ~/editing/todo.txt
+            - run: vi -e -s -c 'g/buy stamps/d' -c wq ~/editing/todo.txt
+          fail:
+            - run: sed -i 's/^buy stamps$/buy stamp/' ~/editing/todo.txt
+              feedback: none
+            - run: sed -i 's/^buy stamps$//' ~/editing/todo.txt
+              feedback: 0
+            - run: sed -i '1d' ~/editing/todo.txt
+              feedback: 1
+
+      - id: typo-x
+        goal:
+          de: |
+            In `~/editing/backup.conf` stecken zwei Tippfehler: `keep_dayys` hat ein `y` zu viel und `comprress` ein `r` zu viel. Lösche die überzähligen Buchstaben in vi mit `x` und speichere.
+          en: |
+            `~/editing/backup.conf` contains two typos: `keep_dayys` has one `y` too many and `comprress` one `r` too many. Delete the extra letters in vi with `x` and save.
+        setup: |
+          days=$(rand_num 5 30)
+          practice_file "$LL_HOME/editing/backup.conf" <<EOF
+          # backup.conf - nightly backup
+          source=/home
+          target=/srv/backup
+          keep_dayys=$days
+          comprress=yes
+          EOF
+          state_set editing-days "$days"
+          state_set editing-backup-rest "$(printf '# backup.conf - nightly backup\nsource=/home\ntarget=/srv/backup')"
+        objectives:
+          - text: { de: "Die Zeile heißt `keep_days=` mit der alten Zahl", en: "The line reads `keep_days=` with the old number" }
+            check: has_line "$LL_HOME/editing/backup.conf" "keep_days=$(state_get editing-days)"
+          - text: { de: "Die Zeile heißt `compress=yes`", en: "The line reads `compress=yes`" }
+            check: has_line "$LL_HOME/editing/backup.conf" 'compress=yes'
+          - text: { de: "Die übrigen Zeilen sind unverändert", en: "The other lines are unchanged" }
+            check: |
+              f="$LL_HOME/editing/backup.conf"
+              others_are "$f" '^[[:space:]]*(ke|co)' "$(state_get editing-backup-rest)" && [ "$(grep -c '[^[:space:]]' "$f")" = 5 ]
+        feedback:
+          - when: |
+              f="$LL_HOME/editing/backup.conf"
+              [ -f "$f" ] && ! grep -q 'keep_dayys' "$f" && ! has_line "$f" "keep_days=$(state_get editing-days)"
+            de: "`keep_dayys` ist weg, aber die Zeile lautet jetzt nicht `keep_days=` mit der alten Zahl – es wurde ein anderes Zeichen gelöscht."
+            en: "`keep_dayys` is gone, but the line now does not read `keep_days=` with the old number – a different character was deleted."
+          - when: |
+              f="$LL_HOME/editing/backup.conf"
+              [ -f "$f" ] && ! grep -q 'comprress' "$f" && ! has_line "$f" 'compress=yes'
+            de: "`comprress` ist weg, aber die Zeile lautet jetzt nicht `compress=yes` – es wurde ein anderes Zeichen gelöscht."
+            en: "`comprress` is gone, but the line now does not read `compress=yes` – a different character was deleted."
+        hints:
+          - de: "Bring den Cursor im Normalmodus auf einen der doppelten Buchstaben. Mit der Suche geht das schnell: `/yy` oder `/rr` und [[Enter]]."
+            en: "In normal mode, put the cursor on one of the double letters. Searching makes this quick: `/yy` or `/rr` and [[Enter]]."
+          - de: "`x` löscht genau das Zeichen unter dem Cursor. Daneben getroffen? `u` macht es rückgängig."
+            en: "`x` deletes exactly the character under the cursor. Missed? `u` undoes it."
+          - de: "`/yy`, [[Enter]], `x`, dann `/rr`, [[Enter]], `x`, zum Schluss `:wq`."
+            en: "`/yy`, [[Enter]], `x`, then `/rr`, [[Enter]], `x`, finally `:wq`."
+        solution:
+          commands: |
+            vi ~/editing/backup.conf
+            # /yy Enter, x  (keep_dayys -> keep_days)
+            # /rr Enter, x  (comprress -> compress)
+            # :wq
+          note:
+            de: "Die Suche setzt den Cursor auf den Anfang des Treffers, also auf den ersten der doppelten Buchstaben. Welcher der beiden gelöscht wird, ist egal."
+            en: "The search puts the cursor at the start of the match, i.e. on the first of the double letters. It does not matter which of the two is deleted."
+        debrief:
+          de: "Vor vielen Befehlen im Normalmodus darf eine Zahl stehen: `3x` löscht drei Zeichen, `2dd` zwei Zeilen. Das spart Tipparbeit, wenn mehr als ein Zeichen oder eine Zeile weg muss."
+          en: "Many normal mode commands accept a number in front: `3x` deletes three characters, `2dd` two lines. That saves typing when more than one character or line has to go."
+        tests:
+          pass:
+            - run: sed -i 's/keep_dayys/keep_days/; s/comprress/compress/' ~/editing/backup.conf
+            - run: vi -e -s -c '%s/dayys/days/' -c '%s/rress/ress/' -c wq ~/editing/backup.conf
+            - run: |
+                cd ~/editing
+                test ! -e .backup.conf.swp && test ! -e backup.conf~ && sed -i 's/keep_dayys/keep_days/; s/comprress/compress/' backup.conf
+              before: mkdir -p {home}/editing && printf 'x\n' > {home}/editing/.backup.conf.swp && printf 'x\n' > {home}/editing/backup.conf~
+          fail:
+            - run: sed -i 's/keep_dayys/keep_dyys/; s/comprress/compress/' ~/editing/backup.conf
+              feedback: 0
+            - run: sed -i 's/keep_dayys/keep_days/; s/comprress/compres/' ~/editing/backup.conf
+              feedback: 1
+            - run: sed -i 's/keep_dayys/keep_days/' ~/editing/backup.conf
+              feedback: none
+            - run: sed -i 's/keep_dayys/keep_days/; s/comprress/compress/; 2d' ~/editing/backup.conf
+              feedback: none
+
+      - id: line-number
+        goal:
+          de: |
+            Ein Prüfprogramm meldet: `members.csv: line 23: duplicate entry`. Lösche diese doppelte Zeile in `~/editing/members.csv` mit vi.
+
+            Werkzeuge: `:NUMMER`, `/text`, `dd`, `x`, `u`, `:wq`, `:q!`.
+          en: |
+            A checking program reports: `members.csv: line 23: duplicate entry`. Delete this duplicate line in `~/editing/members.csv` with vi.
+
+            Tools: `:NUMBER`, `/text`, `dd`, `x`, `u`, `:wq`, `:q!`.
+        setup: |
+          first=(Anna Ben Clara David Emma Finn Greta Hugo Ida Jonas Karla Leo Mia Noah Olga Paul Rosa Tara Udo Vera)
+          last=(Becker Fischer Hoffmann Klein Koch Lange Meyer Neumann Richter Schmidt Schulz Wagner Weber Wolf Braun Hartmann Kaiser Lorenz Peters Vogel)
+          lines=("id;name;email")
+          for id in $(shuf -i 1000-9999 -n 39); do
+            f=${first[RANDOM % 20]}; l=${last[RANDOM % 20]}
+            lines+=("$id;$f $l;${f,,}.${l,,}@example.org")
+          done
+          out=("${lines[@]:0:22}" "${lines[21]}" "${lines[@]:22}")
+          printf '%s\n' "${out[@]}" | practice_file "$LL_HOME/editing/members.csv"
+          state_set editing-dup "${lines[21]}"
+          state_set editing-members-expected "$(printf '%s\n' "${lines[@]}")"
+        objectives:
+          - text: { de: "Der doppelte Eintrag steht nur noch einmal da", en: "The duplicate entry is only there once now" }
+            check: |
+              [ "$(sed 's/[[:space:]]*$//' "$LL_HOME/editing/members.csv" 2>/dev/null | grep -cxF "$(state_get editing-dup)")" = 1 ]
+          - text: { de: "Alle anderen Zeilen sind unverändert, ohne Lücke", en: "All other lines are unchanged, without a gap" }
+            check: text_is "$LL_HOME/editing/members.csv" "$(state_get editing-members-expected)"
+        feedback:
+          - when: |
+              f="$LL_HOME/editing/members.csv"
+              [ "$(sed 's/[[:space:]]*$//' "$f" | grep -cxF "$(state_get editing-dup)")" = 2 ] && [ "$(grep -c '[^[:space:]]' "$f")" -lt 41 ]
+            de: "Es wurde eine andere Zeile gelöscht – der doppelte Eintrag steht noch zweimal da."
+            en: "A different line was deleted – the duplicate entry is still there twice."
+          - when: gaps_left "$LL_HOME/editing/members.csv" "$(state_get editing-members-expected)"
+            de: "Wo der doppelte Eintrag stand, ist jetzt eine leere Zeile."
+            en: "Where the duplicate entry was, there is now an empty line."
+        hints:
+          - de: "Die Meldung nennt die Zeilennummer. vi springt direkt dorthin."
+            en: "The message names the line number. vi jumps there directly."
+          - de: "`:23` und [[Enter]] bringt dich in Zeile 23 – unten rechts steht dann `23,1`. Vergleiche sie mit der Zeile darüber."
+            en: "`:23` and [[Enter]] take you to line 23 – the bottom right then shows `23,1`. Compare it with the line above."
+          - de: "`:23`, [[Enter]], `dd`, dann `:wq` und [[Enter]]."
+            en: "`:23`, [[Enter]], `dd`, then `:wq` and [[Enter]]."
+        solution:
+          commands: |
+            vi ~/editing/members.csv
+            # :23 Enter, dd
+            # :wq
+          note:
+            de: "Zeile 22 und 23 sind gleich; welche der beiden du löschst, ist egal. `vi +23 ~/editing/members.csv` öffnet die Datei gleich in Zeile 23."
+            en: "Lines 22 and 23 are the same; it does not matter which of the two you delete. `vi +23 ~/editing/members.csv` opens the file directly at line 23."
+        debrief:
+          de: "Viele Programme melden Fehler mit einer Zeilennummer. `man vi` beschreibt die Option `+[num]`: Damit öffnest du eine Datei gleich an der richtigen Stelle."
+          en: "Many programs report errors with a line number. `man vi` describes the option `+[num]`: with it you open a file right at the place you need."
+        tests:
+          pass:
+            - run: sed -i '23d' ~/editing/members.csv
+            - run: vi -e -s -c '23d' -c wq ~/editing/members.csv
+            - run: sed -i '22d' ~/editing/members.csv
+          fail:
+            - run: sed -i '24d' ~/editing/members.csv
+              feedback: 0
+            - run: sed -i '23s/.*//' ~/editing/members.csv
+              feedback: 1
+            - run: sed -i '22,23d' ~/editing/members.csv
+              feedback: none
+
+      - id: permit-root
+        goal:
+          de: |
+            `~/editing/sshd_config` ist eine Übungskopie der Einstellungen eines SSH-Servers (eines Programms für Anmeldungen über das Netz, Modul 24). Root soll sich nicht mehr anmelden dürfen: Die gültige Zeile `PermitRootLogin yes` soll `PermitRootLogin no` lauten. Ändere mit vi nur diese Zeile.
+          en: |
+            `~/editing/sshd_config` is a practice copy of the settings of an SSH server (a program for logging in over the network, module 24). Root should no longer be allowed to log in: the active line `PermitRootLogin yes` should read `PermitRootLogin no`. Use vi to change only this line.
+        setup: |
+          {
+            cat <<'EOF'
+          # sshd_config - practice copy, not used by any server
+          # Lines starting with # are comments.
+
+          Include /etc/ssh/sshd_config.d/*.conf
+
+          #Port 22
+          #AddressFamily any
+          #ListenAddress 0.0.0.0
+
+          # Authentication:
+          #LoginGraceTime 2m
+          #PermitRootLogin prohibit-password
+          #StrictModes yes
+          #MaxAuthTries 6
+
+          #PubkeyAuthentication yes
+          #PasswordAuthentication yes
+          #PermitEmptyPasswords no
+
+          KbdInteractiveAuthentication no
+          UsePAM yes
+          X11Forwarding yes
+          PrintMotd no
+          AcceptEnv LANG LC_* COLORTERM NO_COLOR
+          Subsystem sftp /usr/lib/openssh/sftp-server
+
+          # Settings for this server:
+          EOF
+            printf '%s\n' "PermitRootLogin yes" "PasswordAuthentication yes" "MaxSessions $(rand_num 5 20)" | shuf
+          } | practice_file "$LL_HOME/editing/sshd_config"
+          state_set editing-sshd-rest "$(grep -vx 'PermitRootLogin yes' "$LL_HOME/editing/sshd_config" | grep -v '^$')"
+        objectives:
+          - text: { de: "Die gültige Zeile heißt `PermitRootLogin no`", en: "The active line reads `PermitRootLogin no`" }
+            check: |
+              f="$LL_HOME/editing/sshd_config"
+              has_line "$f" 'PermitRootLogin no' && [ "$(grep -c '^PermitRootLogin' "$f")" = 1 ]
+          - text: { de: "Alle anderen Zeilen sind unverändert, auch die Kommentare", en: "All other lines are unchanged, the comments too" }
+            check: others_are "$LL_HOME/editing/sshd_config" '^PermitRootLogin' "$(state_get editing-sshd-rest)"
+        feedback:
+          - when: |
+              f="$LL_HOME/editing/sshd_config"
+              [ -f "$f" ] && ! has_line "$f" '#PermitRootLogin prohibit-password'
+            de: "Die Kommentarzeile `#PermitRootLogin prohibit-password` wurde verändert. Kommentare haben keine Wirkung – gemeint ist die Zeile ohne `#`."
+            en: "The comment line `#PermitRootLogin prohibit-password` was changed. Comments have no effect – the line without `#` is meant."
+          - when: grep -q '^PermitRootLogin[^[:space:]]' "$LL_HOME/editing/sshd_config"
+            de: "Zwischen `PermitRootLogin` und dem Wert fehlt das Leerzeichen. Am Zeilenende fügt `i` vor dem letzten Zeichen ein, `a` dahinter."
+            en: "The space between `PermitRootLogin` and the value is missing. At the end of a line, `i` inserts before the last character, `a` after it."
+          - when: |
+              sed 's/[[:space:]]*$//' "$LL_HOME/editing/sshd_config" | grep '^PermitRootLogin' | grep -vqxE 'PermitRootLogin (yes|no)'
+            de: "In der Zeile `PermitRootLogin` steht jetzt etwas anderes als `no` – vielleicht ein Rest von `yes`."
+            en: "The `PermitRootLogin` line now contains something other than `no` – maybe a leftover of `yes`."
+          - when: vi_cmd_typed "$LL_HOME/editing/sshd_config"
+            de: "In der Datei steht `:wq` (oder Ähnliches) als Text: Es wurde im Einfügemodus getippt."
+            en: "The file contains `:wq` (or similar) as text: it was typed in insert mode."
+        hints:
+          - de: "`/PermitRootLogin` findet auch die Kommentarzeile `#PermitRootLogin prohibit-password`. Mit `n` springst du weiter, bis du in der Zeile ohne `#` bist."
+            en: "`/PermitRootLogin` also finds the comment line `#PermitRootLogin prohibit-password`. Press `n` to jump on until you are on the line without `#`."
+          - de: "Steht der Cursor auf dem `y` von `yes`, löscht dreimal `x` das Wort. Danach steht er auf dem Leerzeichen davor: `i` würde **davor** einfügen, `a` (*append*) fügt **dahinter** ein."
+            en: "With the cursor on the `y` of `yes`, pressing `x` three times deletes the word. The cursor is then on the space in front of it: `i` would insert **before** it, `a` (*append*) inserts **after** it."
+          - de: "`/PermitRootLogin yes` [[Enter]], dann `/yes` [[Enter]] (Cursor auf dem `y`), `x` `x` `x`, `a`, `no`, [[Esc]], `:wq`."
+            en: "`/PermitRootLogin yes` [[Enter]], then `/yes` [[Enter]] (cursor on the `y`), `x` `x` `x`, `a`, `no`, [[Esc]], `:wq`."
+        solution:
+          commands: |
+            vi ~/editing/sshd_config
+            # /PermitRootLogin yes Enter, then /yes Enter - the cursor is on the y
+            # x x x (deletes yes, the cursor is now on the space), a, type no, Esc
+            # :wq
+          note:
+            de: "`a` fügt hinter dem Cursor ein, `i` davor – am Zeilenende ist das der Unterschied zwischen `PermitRootLogin no` und `PermitRootLoginno`. Andere Wege werden ebenso akzeptiert, zum Beispiel `:%s/^PermitRootLogin yes/PermitRootLogin no/`."
+            en: "`a` inserts after the cursor, `i` before it – at the end of a line that is the difference between `PermitRootLogin no` and `PermitRootLoginno`. Other ways are accepted as well, for example `:%s/^PermitRootLogin yes/PermitRootLogin no/`."
+        debrief:
+          de: "Die echte Datei liegt unter `/etc/ssh/sshd_config` und darf nur root ändern – wie das geht, lernst du in Modul 13 und Modul 24. Vorher immer eine Sicherungskopie anlegen."
+          en: "The real file is `/etc/ssh/sshd_config` and only root may change it – you will learn how in modules 13 and 24. Always make a backup copy first."
+        tests:
+          pass:
+            - run: sed -i 's/^PermitRootLogin yes$/PermitRootLogin no/' ~/editing/sshd_config
+            - run: vi -e -s -c '%s/^PermitRootLogin yes/PermitRootLogin no/' -c wq ~/editing/sshd_config
+            - run: |
+                cd ~/editing
+                sed -i 's/^\(PermitRootLogin\) yes$/\1 no  /' sshd_config
+          fail:
+            - run: sed -i 's/^PermitRootLogin yes$/#PermitRootLogin yes/' ~/editing/sshd_config
+              feedback: none
+            - run: sed -i 's/^#PermitRootLogin prohibit-password$/#PermitRootLogin no/' ~/editing/sshd_config
+              feedback: 0
+            - run: sed -i 's/^PermitRootLogin yes$/PermitRootLoginno /' ~/editing/sshd_config
+              feedback: 1
+            - run: sed -i 's/^PermitRootLogin yes$/PermitRootLogin noyes/' ~/editing/sshd_config
+              feedback: 2
+            - run: |
+                sed -i 's/^PermitRootLogin yes$/PermitRootLogin no/' ~/editing/sshd_config
+                echo ':wq' >> ~/editing/sshd_config
+              feedback: 3
+            - run: sed -i 's/^PermitRootLogin yes$/PermitRootLogin no/; s/^PasswordAuthentication yes$/PasswordAuthentication no/' ~/editing/sshd_config
+              feedback: none
+
+  # ---------------------------------------------------------------- 6.6 --
+  - id: review
+    title:
+      de: "Wiederholung: Texte bearbeiten"
+      en: "Review: editing text"
+    explain:
+      de: |
+        Hier wiederholst du dieses Modul zusammen mit früheren – mit weniger Anleitung. Nimm den Editor, der dir lieber ist; geprüft wird nur das Ergebnis.
+
+        | | nano | vi |
+        |---|---|---|
+        | speichern | [[Ctrl+O]] [[Enter]] | `:w` |
+        | beenden | [[Ctrl+X]] | `:q`, ohne Speichern `:q!` |
+        | suchen | [[Ctrl+W]] | `/text` |
+        | Zeile löschen | [[Ctrl+K]] | `dd` |
+        | zu Zeile springen | [[Alt+G]] | `:NUMMER` |
+        | rückgängig | [[Alt+U]] | `u` |
+
+        Außerdem brauchst du vielleicht: `ls -a`, `cat`, `less`, `cp`, `mv`, `mkdir`.
+
+        Kommst du nicht weiter, lies zuerst die Meldungen des Editors und der Shell und nutze erst danach die Tipps.
+      en: |
+        Here you review this module together with earlier ones – with less guidance. Use the editor you prefer; only the result is checked.
+
+        | | nano | vi |
+        |---|---|---|
+        | save | [[Ctrl+O]] [[Enter]] | `:w` |
+        | quit | [[Ctrl+X]] | `:q`, without saving `:q!` |
+        | search | [[Ctrl+W]] | `/text` |
+        | delete a line | [[Ctrl+K]] | `dd` |
+        | jump to a line | [[Alt+G]] | `:NUMBER` |
+        | undo | [[Alt+U]] | `u` |
+
+        You may also need: `ls -a`, `cat`, `less`, `cp`, `mv`, `mkdir`.
+
+        If you get stuck: read the messages of the editor and the shell, and only then use the hints.
+    setup: |
+      ensure_dir "$LL_HOME/editing" "$LL_HOME/editing/review"
+    tasks:
+      - id: repair
+        goal:
+          de: |
+            Die Web-App startet nicht, weil `~/editing/review/webapp.conf` fehlerhaft ist. In `~/editing/review/README.txt` steht, wie die Datei aussehen muss. Lege zuerst eine Sicherung `webapp.conf.bak` an und bring dann `webapp.conf` in Ordnung.
+          en: |
+            The web app does not start because `~/editing/review/webapp.conf` is broken. `~/editing/review/README.txt` says what the file must look like. First make a backup `webapp.conf.bak`, then fix `webapp.conf`.
+        setup: |
+          d="$LL_HOME/editing/review"
+          remove "$d"/webapp* "$d"/.webapp* "$d/README.txt"
+          port=$(rand_num 8100 8999)
+          wrong=$(rand_num 1000 7999)
+          put_file "$d/README.txt" <<EOF
+          webapp - required settings
+          ==========================
+          webapp.conf must contain these lines:
+
+          port=$port
+          user=webapp
+          log_dir=/var/log/webapp
+
+          Debug output must be off: the line debug=yes must not be active.
+          EOF
+          put_file "$d/webapp.conf" <<EOF
+          # webapp.conf - settings for the web app
+          port=$wrong
+          usr=webapp
+          log_dir=/var/log/webapp
+          debug=yes
+          workers=$(rand_num 2 8)
+          EOF
+          state_set editing-webapp-orig "$(cat "$d/webapp.conf")"
+          state_set editing-webapp-port "$port"
+          state_set editing-webapp-rest "$(grep -vE '^(port|usr|debug)=' "$d/webapp.conf")"
+        objectives:
+          - text: { de: "`webapp.conf.bak` enthält die alte Fassung", en: "`webapp.conf.bak` contains the old version" }
+            check: file_is "$LL_HOME/editing/review/webapp.conf.bak" "$(state_get editing-webapp-orig)"
+          - text: { de: "`port` hat den Wert aus der README", en: "`port` has the value from the README" }
+            check: |
+              f="$LL_HOME/editing/review/webapp.conf"
+              [ "$(grep -cE '^[[:space:]]*port[[:space:]]*=' "$f")" = 1 ] && has_line "$f" "port=$(state_get editing-webapp-port)"
+          - text: { de: "Die Zeile `user=webapp` ist richtig geschrieben", en: "The line `user=webapp` is spelled correctly" }
+            check: |
+              f="$LL_HOME/editing/review/webapp.conf"
+              has_line "$f" 'user=webapp' && ! grep -qE '^[[:space:]]*usr' "$f"
+          - text: { de: "`debug=yes` ist nicht mehr aktiv", en: "`debug=yes` is no longer active" }
+            check: |
+              f="$LL_HOME/editing/review/webapp.conf"
+              [ -f "$f" ] && ! grep -qE '^[[:space:]]*debug[[:space:]]*=[[:space:]]*yes' "$f"
+          - text: { de: "Die übrigen Zeilen sind unverändert", en: "The other lines are unchanged" }
+            check: others_are "$LL_HOME/editing/review/webapp.conf" '^[[:space:]]*#?[[:space:]]*(port|usr|user|debug)[[:space:]]*=' "$(state_get editing-webapp-rest)"
+        feedback:
+          - when: |
+              [ ! -e "$LL_HOME/editing/review/webapp.conf" ] && [ -f "$LL_HOME/editing/review/webapp.conf.bak" ]
+            de: "`webapp.conf` gibt es nicht mehr – die Datei wurde umbenannt statt kopiert."
+            en: "`webapp.conf` no longer exists – the file was renamed instead of copied."
+          - when: |
+              f="$LL_HOME/editing/review/webapp.conf.bak"
+              [ -f "$f" ] && ! file_is "$f" "$(state_get editing-webapp-orig)"
+            de: "`webapp.conf.bak` enthält nicht mehr die alte Fassung von `webapp.conf`."
+            en: "`webapp.conf.bak` no longer contains the old version of `webapp.conf`."
+          - when: |
+              f="$LL_HOME/editing/review/webapp.conf"
+              grep -qiE '^[[:space:]]*(port|user)[[:space:]]+=|^[[:space:]]*(port|user)=[[:space:]]' "$f"
+            de: "In einer Zeile steht ein Leerzeichen am `=`. Die README schreibt die Zeilen ohne Leerzeichen."
+            en: "One line has a space at the `=`. The README writes the lines without spaces."
+        hints:
+          - de: "Lies zuerst die README (`cat` oder `less`) und vergleiche sie Zeile für Zeile mit `webapp.conf`."
+            en: "Read the README first (`cat` or `less`) and compare it line by line with `webapp.conf`."
+          - de: "Drei Dinge stimmen nicht: der Port, ein falsch geschriebener Name vor dem `=` und eine Zeile, die nicht aktiv sein darf. Die Sicherung zuerst – mit `cp`."
+            en: "Three things are wrong: the port, a misspelled name before the `=`, and a line that must not be active. The backup first – with `cp`."
+          - de: "In `~/editing/review`: `cp webapp.conf webapp.conf.bak`, dann im Editor den Port ändern, `usr` zu `user` machen und `debug=yes` löschen oder mit `#` auskommentieren."
+            en: "In `~/editing/review`: `cp webapp.conf webapp.conf.bak`, then in the editor change the port, turn `usr` into `user` and delete `debug=yes` or comment it out with `#`."
+        solution:
+          commands: |
+            cd ~/editing/review
+            cat README.txt
+            cp webapp.conf webapp.conf.bak
+            nano webapp.conf
+            # port: value from README.txt, usr= -> user=, # in front of debug=yes
+            # Ctrl+O, Enter, Ctrl+X
+          note:
+            de: "Ob du `debug=yes` löschst, auskommentierst oder in `debug=no` änderst, ist egal – Hauptsache, die Zeile ist nicht mehr aktiv."
+            en: "Whether you delete `debug=yes`, comment it out or change it to `debug=no` does not matter – what counts is that the line is no longer active."
+        debrief:
+          de: "So sieht echte Admin-Arbeit aus: Anleitung lesen, sichern, gezielt ändern, Ergebnis prüfen. Mit `diff webapp.conf.bak webapp.conf` siehst du später auf einen Blick, was du geändert hast (Modul 8)."
+          en: "This is what real admin work looks like: read the instructions, make a backup, change things on purpose, check the result. Later, `diff webapp.conf.bak webapp.conf` shows you at a glance what you changed (module 8)."
+        tests:
+          pass:
+            - run: |
+                cd ~/editing/review
+                cp webapp.conf webapp.conf.bak
+                port=$(grep '^port=' README.txt | cut -d= -f2)
+                sed -i "s/^port=.*/port=$port/; s/^usr=/user=/; s/^debug=yes/#debug=yes/" webapp.conf
+            - run: |
+                cd ~/editing/review
+                cp -p webapp.conf webapp.conf.bak
+                sed -i "/^debug=yes/d; s/^usr=webapp/user=webapp/; s/^port=.*/$(grep '^port=' README.txt)/" webapp.conf
+            - run: |
+                cd ~/editing/review
+                cp webapp.conf webapp.conf.bak
+                sed -i "s/^port=.*/$(grep '^port=' README.txt)/; s/^usr=/#usr=/; s/^debug=yes/debug=no/; \$a user=webapp" webapp.conf
+              before: rm -rf {home}/editing/review && mkdir -p {home}/editing && printf 'x\n' > {home}/editing/review
+          fail:
+            - run: |
+                cd ~/editing/review
+                cp webapp.conf webapp.conf.bak
+                sed -i "s/^port=.*/$(grep '^port=' README.txt)/; s/^usr=/user=/" webapp.conf
+              feedback: none
+            - run: |
+                cd ~/editing/review
+                mv webapp.conf webapp.conf.bak
+              feedback: 0
+            - run: |
+                cd ~/editing/review
+                sed -i "s/^port=.*/$(grep '^port=' README.txt)/; s/^usr=/user=/; /^debug=yes/d" webapp.conf
+                cp webapp.conf webapp.conf.bak
+              feedback: 1
+            - run: |
+                cd ~/editing/review
+                cp webapp.conf webapp.conf.bak
+                sed -i "s/^port=/port = /; s/^usr=/user=/; /^debug=yes/d" webapp.conf
+                sed -i "s/^port = .*/port = $(grep '^port=' README.txt | cut -d= -f2)/" webapp.conf
+              feedback: 2
+
+      - id: hidden-settings
+        goal:
+          de: |
+            In `~/editing/review` liegt eine versteckte Einstellungsdatei der Notiz-App. Stelle darin das Farbschema `theme` auf `dark` um.
+          en: |
+            There is a hidden settings file of the notes app in `~/editing/review`. In it, set the colour scheme `theme` to `dark`.
+        setup: |
+          d="$LL_HOME/editing/review"
+          remove "$d/theme.conf"
+          size=$(rand_num 11 18)
+          practice_file "$d/.theme.conf" <<EOF
+          # theme settings for the notes app
+          theme=light
+          font_size=$size
+          EOF
+          state_set editing-theme-rest "$(printf '# theme settings for the notes app\nfont_size=%s' "$size")"
+        objectives:
+          - text: { de: "In der versteckten Datei steht `theme=dark` (eine `theme`-Zeile)", en: "The hidden file says `theme=dark` (one `theme` line)" }
+            check: |
+              f="$LL_HOME/editing/review/.theme.conf"
+              [ "$(grep -cE '^[[:space:]]*theme' "$f")" = 1 ] && has_line "$f" 'theme=dark'
+          - text: { de: "Die übrigen Zeilen sind unverändert", en: "The other lines are unchanged" }
+            check: others_are "$LL_HOME/editing/review/.theme.conf" '^[[:space:]]*#?[[:space:]]*theme[[:space:]]*=' "$(state_get editing-theme-rest)"
+        feedback:
+          - when: test -e "$LL_HOME/editing/review/theme.conf"
+            de: "Es gibt jetzt eine Datei `theme.conf` ohne Punkt am Anfang. Gemeint ist die vorhandene versteckte Datei."
+            en: "There is now a file `theme.conf` without a dot at the start. The existing hidden file is meant."
+          - when: |
+              [ "$(grep -cE '^[[:space:]]*theme' "$LL_HOME/editing/review/.theme.conf")" -gt 1 ]
+            de: "In der versteckten Datei stehen jetzt mehrere `theme`-Zeilen."
+            en: "The hidden file now has several `theme` lines."
+        hints:
+          - de: "`ls` zeigt versteckte Dateien nicht. Ihr Name beginnt mit einem Punkt – welche Option von `ls` aus Modul 2 zeigt sie?"
+            en: "`ls` does not show hidden files. Their name starts with a dot – which `ls` option from module 2 shows them?"
+          - de: "`ls -a ~/editing/review` zeigt die Datei `.theme.conf`."
+            en: "`ls -a ~/editing/review` shows the file `.theme.conf`."
+          - de: "`nano ~/editing/review/.theme.conf`, `light` durch `dark` ersetzen, speichern."
+            en: "`nano ~/editing/review/.theme.conf`, replace `light` with `dark`, save."
+        solution:
+          commands: |
+            ls -a ~/editing/review
+            nano ~/editing/review/.theme.conf
+            # theme=light -> theme=dark, Ctrl+O, Enter, Ctrl+X
+          note:
+            de: "Versteckte Dateien öffnest du wie alle anderen – du musst nur den Punkt mittippen. [[Tab]] ergänzt auch versteckte Namen, wenn du den Punkt schon getippt hast."
+            en: "You open hidden files like any other – you just have to type the dot as well. [[Tab]] also completes hidden names once you have typed the dot."
+        debrief:
+          de: "Viele Programme speichern ihre Einstellungen in versteckten Dateien im Home-Verzeichnis, etwa `~/.bashrc` oder `~/.nanorc`. Bearbeitet werden sie mit genau diesen Editoren."
+          en: "Many programs keep their settings in hidden files in the home directory, such as `~/.bashrc` or `~/.nanorc`. They are edited with exactly these editors."
+        tests:
+          pass:
+            - run: sed -i 's/^theme=light$/theme=dark/' ~/editing/review/.theme.conf
+            - run: vi -e -s -c '%s/light/dark/' -c wq ~/editing/review/.theme.conf
+            - run: |
+                cd ~/editing/review
+                sed -i 's/^theme=light$/#theme=light\ntheme=dark/' .theme.conf
+          fail:
+            - run: sed -i 's/^theme=light$/theme=Dark/' ~/editing/review/.theme.conf
+              feedback: none
+            - run: printf 'theme=dark\n' > ~/editing/review/theme.conf
+              feedback: 0
+            - run: echo 'theme=dark' >> ~/editing/review/.theme.conf
+              feedback: 1
+
+      - id: vi-accidents
+        goal:
+          de: |
+            In `~/editing/review/meeting.txt` sind drei vi-Befehle als Text gelandet: Jemand hat sie im Einfügemodus getippt, jeden in einer eigenen Zeile. Lösche genau diese drei Zeilen. Der Rest bleibt, wie er ist, ohne Lücken.
+          en: |
+            Three vi commands have ended up as text in `~/editing/review/meeting.txt`: someone typed them in insert mode, each on a line of its own. Delete exactly these three lines. The rest stays as it is, without gaps.
+        setup: |
+          text=("Meeting notes, Monday" "- Kim presents the new backup plan." "- Sam updates the server list." "- Next meeting: Thursday at 10:00." "- Everyone tests a restore once.")
+          out=("${text[@]}")
+          # never before the first or after the last line of the text
+          for junk in ":w" ":wq" ":q!"; do
+            p=$(rand_num 1 $(( ${#out[@]} - 1 )))
+            out=("${out[@]:0:p}" "$junk" "${out[@]:p}")
+          done
+          printf '%s\n' "${out[@]}" | practice_file "$LL_HOME/editing/review/meeting.txt"
+          state_set editing-meeting "$(printf '%s\n' "${text[@]}")"
+        objectives:
+          - text: { de: "Die drei vi-Befehle sind weg", en: "The three vi commands are gone" }
+            check: |
+              f="$LL_HOME/editing/review/meeting.txt"
+              [ -f "$f" ] && ! sed 's/[[:space:]]*$//' "$f" | grep -qxE '[[:space:]]*:(wq?|x|q!?)'
+          - text: { de: "Der eigentliche Text ist unverändert, ohne Lücken", en: "The actual text is unchanged, without gaps" }
+            check: text_is "$LL_HOME/editing/review/meeting.txt" "$(state_get editing-meeting)"
+        feedback:
+          - when: gaps_left "$LL_HOME/editing/review/meeting.txt" "$(state_get editing-meeting)"
+            de: "Wo die vi-Befehle standen, sind jetzt leere Zeilen."
+            en: "Where the vi commands were, there are now empty lines."
+          - when: |
+              f="$LL_HOME/editing/review/meeting.txt"
+              [ -f "$f" ] && ! sed 's/[[:space:]]*$//' "$f" | grep -qxE '[[:space:]]*:(wq?|x|q!?)' && [ "$(grep -c '[^[:space:]]' "$f")" -lt 5 ]
+            de: "Es fehlt auch eine Zeile des eigentlichen Textes."
+            en: "A line of the actual text is missing as well."
+        hints:
+          - de: "Schau dir die Datei mit `cat` an. Welche Zeilen sehen aus wie Befehle, die man in vi nach einem `:` tippt?"
+            en: "Look at the file with `cat`. Which lines look like commands that you type in vi after a `:`?"
+          - de: "Ganze Zeilen löschst du in vi mit `dd`, in nano mit [[Ctrl+K]] – beides ohne Lücke."
+            en: "You delete whole lines with `dd` in vi and with [[Ctrl+K]] in nano – both without a gap."
+          - de: "Gesucht sind die Zeilen `:w`, `:wq` und `:q!`. In vi: Cursor in die Zeile, `dd` – dreimal –, dann `:wq`."
+            en: "The lines you are looking for are `:w`, `:wq` and `:q!`. In vi: cursor on the line, `dd` – three times – then `:wq`."
+        solution:
+          commands: |
+            cat ~/editing/review/meeting.txt
+            vi ~/editing/review/meeting.txt
+            # on each of the lines :w, :wq and :q! press dd
+            # :wq
+          note:
+            de: "Mit nano geht es genauso: Cursor in die Zeile, [[Ctrl+K]], am Ende speichern."
+            en: "It works the same way in nano: cursor on the line, [[Ctrl+K]], save at the end."
+        debrief:
+          de: "Solche Zeilen entstehen schnell, wenn man vergisst, mit [[Esc]] in den Normalmodus zu wechseln – und beim Speichern fallen sie nicht auf. Ein kurzes `cat` nach dem Bearbeiten zeigt sie sofort."
+          en: "Lines like these appear quickly when you forget to switch to normal mode with [[Esc]] – and they go unnoticed when saving. A quick `cat` after editing shows them at once."
+        tests:
+          pass:
+            - run: sed -i '/^:w$/d; /^:wq$/d; /^:q!$/d' ~/editing/review/meeting.txt
+            - run: vi -e -s -c 'g/^:/d' -c wq ~/editing/review/meeting.txt
+            - run: |
+                cd ~/editing/review
+                grep -v '^:' meeting.txt > meeting.new
+                mv meeting.new meeting.txt
+          fail:
+            - run: sed -i '/^:w$/d; /^:wq$/d' ~/editing/review/meeting.txt
+              feedback: none
+            - run: sed -i '/^:w$/d; /^:wq$/d; s/^:q!$//' ~/editing/review/meeting.txt
+              feedback: 0
+            - run: sed -i '/^:/d; 1d' ~/editing/review/meeting.txt
+              feedback: 1
+
+      - id: second-version
+        goal:
+          de: |
+            Lege eine zweite Fassung des Briefs an: `~/editing/review/letter-v2.txt` soll eine Kopie von `letter.txt` sein, deren erste Zeile `Dear Kim,` lautet. `letter.txt` selbst bleibt unverändert.
+          en: |
+            Make a second version of the letter: `~/editing/review/letter-v2.txt` should be a copy of `letter.txt` whose first line reads `Dear Kim,`. `letter.txt` itself stays unchanged.
+        setup: |
+          d="$LL_HOME/editing/review"
+          remove "$d"/letter* "$d"/.letter*
+          name=$(rand_pick Sam Alex Robin Lee)
+          put_file "$d/letter.txt" <<EOF
+          Dear $name,
+
+          thank you for your help with the server move.
+          Everything works again, and the backups run every night.
+
+          Best regards
+          EOF
+          state_set editing-letter "$(cat "$d/letter.txt")"
+          state_set editing-letter-v2 "$(sed '1s/.*/Dear Kim,/' "$d/letter.txt" | grep -v '^$')"
+        objectives:
+          - text: { de: "`letter.txt` ist unverändert", en: "`letter.txt` is unchanged" }
+            check: file_is "$LL_HOME/editing/review/letter.txt" "$(state_get editing-letter)"
+          - text: { de: "`letter-v2.txt` beginnt mit `Dear Kim,`, der Rest stimmt mit `letter.txt` überein", en: "`letter-v2.txt` starts with `Dear Kim,`, the rest matches `letter.txt`" }
+            check: file_lines_are "$LL_HOME/editing/review/letter-v2.txt" "$(state_get editing-letter-v2)"
+        feedback:
+          - when: |
+              [ ! -e "$LL_HOME/editing/review/letter.txt" ] && [ -f "$LL_HOME/editing/review/letter-v2.txt" ]
+            de: "`letter.txt` gibt es nicht mehr – die Datei wurde umbenannt statt kopiert."
+            en: "`letter.txt` no longer exists – the file was renamed instead of copied."
+          - when: |
+              f="$LL_HOME/editing/review/letter.txt"
+              [ -f "$f" ] && ! file_is "$f" "$(state_get editing-letter)"
+            de: "`letter.txt` wurde verändert. Ändern sollst du nur die Kopie."
+            en: "`letter.txt` was changed. Only the copy should be changed."
+          - when: |
+              d="$LL_HOME/editing/review"
+              [ ! -e "$d/letter-v2.txt" ] && ls -A "$d" | grep -E '^letter.+' | grep -vqx 'letter\.txt'
+            de: "Es gibt eine Kopie, aber nicht unter dem Namen `letter-v2.txt`."
+            en: "There is a copy, but not under the name `letter-v2.txt`."
+        hints:
+          - de: "Zwei Schritte: erst kopieren, dann die Kopie bearbeiten. Welcher Befehl kopiert, welcher benennt um?"
+            en: "Two steps: first copy, then edit the copy. Which command copies, which one renames?"
+          - de: "`cp` lässt das Original stehen, `mv` nicht. Danach öffnest du `letter-v2.txt` im Editor."
+            en: "`cp` leaves the original in place, `mv` does not. Then you open `letter-v2.txt` in the editor."
+          - de: "`cp ~/editing/review/letter.txt ~/editing/review/letter-v2.txt`, dann in `letter-v2.txt` den Namen in der ersten Zeile durch `Kim` ersetzen."
+            en: "`cp ~/editing/review/letter.txt ~/editing/review/letter-v2.txt`, then replace the name in the first line of `letter-v2.txt` with `Kim`."
+        solution:
+          commands: |
+            cd ~/editing/review
+            cp letter.txt letter-v2.txt
+            vi letter-v2.txt
+            # gg (start of the file), cursor on the name, delete it with x, i, type Kim, Esc
+            # :wq
+          note:
+            de: "Mit nano geht es genauso. Wichtig ist die Reihenfolge: erst `cp`, dann bearbeiten – und zwar die Kopie."
+            en: "It works the same way in nano. The order matters: first `cp`, then edit – the copy, that is."
+        debrief:
+          de: "Erst kopieren, dann ändern: So bleibt die alte Fassung erhalten, und du kannst beide vergleichen. `mv` hätte das Original nur umbenannt."
+          en: "Copy first, then change: that way the old version stays, and you can compare both. `mv` would only have renamed the original."
+        tests:
+          pass:
+            - run: cp ~/editing/review/letter.txt ~/editing/review/letter-v2.txt && sed -i '1s/.*/Dear Kim,/' ~/editing/review/letter-v2.txt
+            - run: |
+                cd ~/editing/review
+                { echo 'Dear Kim,'; tail -n +2 letter.txt; } > letter-v2.txt
+          fail:
+            - run: cp ~/editing/review/letter.txt ~/editing/review/letter-v2.txt
+              feedback: none
+            - run: |
+                cd ~/editing/review
+                mv letter.txt letter-v2.txt
+                sed -i '1s/.*/Dear Kim,/' letter-v2.txt
+              feedback: 0
+            - run: |
+                cd ~/editing/review
+                sed -i '1s/.*/Dear Kim,/' letter.txt
+                cp letter.txt letter-v2.txt
+              feedback: 1
+            - run: |
+                cd ~/editing/review
+                cp letter.txt letter2.txt
+                sed -i '1s/.*/Dear Kim,/' letter2.txt
+              feedback: 2
+
+      - id: first-error
+        goal:
+          de: |
+            In welcher Zeile von `~/editing/review/app.log` steht der **erste** `ERROR`? Finde selbst heraus, wie dein Editor dir die Zeilennummer verrät.
+          en: |
+            On which line of `~/editing/review/app.log` is the **first** `ERROR`? Find out yourself how your editor tells you the line number.
+        setup: |
+          e1=$(rand_num 20 110)
+          e2=$(rand_num $((e1 + 10)) 160)
+          e3=$(rand_num $((e2 + 5)) 199)
+          msgs=("INFO request served" "INFO user logged in" "INFO cache refreshed" "WARN slow response" "INFO file uploaded")
+          errs=("ERROR database timeout" "ERROR disk full" "ERROR connection refused")
+          t=$((8 * 3600))
+          for i in $(seq 1 200); do
+            t=$((t + RANDOM % 20 + 1))
+            if [ "$i" -eq "$e1" ] || [ "$i" -eq "$e2" ] || [ "$i" -eq "$e3" ]; then
+              m=${errs[RANDOM % 3]}
+            else
+              m=${msgs[RANDOM % 5]}
+            fi
+            printf '2026-12-15 %02d:%02d:%02d %s\n' $((t / 3600)) $((t % 3600 / 60)) $((t % 60)) "$m"
+          done | practice_file "$LL_HOME/editing/review/app.log"
+          state_set editing-first-error "$e1"
+        objectives:
+          - text: { de: "Zeilennummer des ersten `ERROR`", en: "Line number of the first `ERROR`" }
+            answer: true
+            check: answer_is_number "$(state_get editing-first-error)"
+        feedback:
+          - when: |
+              f="$LL_HOME/editing/review/app.log"
+              a=$(answer)
+              [[ "$a" =~ ^[0-9]+$ ]] && [ "$((10#$a))" -ge 1 ] && sed -n "$((10#$a))p" "$f" | grep -q 'ERROR' && ! answer_is_number "$(state_get editing-first-error)"
+            de: "In dieser Zeile steht zwar ein `ERROR`, aber nicht der erste."
+            en: "There is an `ERROR` on this line, but it is not the first one."
+          - when: |
+              f="$LL_HOME/editing/review/app.log"
+              a=$(answer)
+              [[ "$a" =~ ^[0-9]+$ ]] && [ "$((10#$a))" -ge 1 ] && ! sed -n "$((10#$a))p" "$f" | grep -q 'ERROR'
+            de: "In dieser Zeile steht kein `ERROR`."
+            en: "There is no `ERROR` on this line."
+        hints:
+          - de: "Gesucht ist der erste Treffer von oben. Beide Editoren suchen ab dem Cursor: In nano steht er nach dem Öffnen in Zeile 1, in vi bringt ihn `gg` dorthin. Dann [[Ctrl+W]] in nano, `/ERROR` in vi."
+            en: "The first match from the top is wanted. Both editors search from the cursor: in nano it is on line 1 after opening, in vi `gg` takes it there. Then [[Ctrl+W]] in nano, `/ERROR` in vi."
+          - de: "Die Hilfezeile von nano nennt eine Taste, die zeigt, wo der Cursor steht (`^C Location`). vi zeigt die Position immer unten rechts."
+            en: "nano's help line names a key that shows where the cursor is (`^C Location`). vi always shows the position at the bottom right."
+          - de: "nano: [[Ctrl+W]] `ERROR` [[Enter]], dann [[Ctrl+C]]. Unten erscheint `[ line …` – die Zahl direkt hinter `line` ist die Antwort."
+            en: "nano: [[Ctrl+W]] `ERROR` [[Enter]], then [[Ctrl+C]]. At the bottom, `[ line …` appears – the number right after `line` is the answer."
+        solution:
+          commands: |
+            nano ~/editing/review/app.log
+            # Ctrl+W, ERROR, Enter - then Ctrl+C shows [ line N/... ]
+            # Ctrl+X
+          note:
+            de: "In vi: `gg`, dann `/ERROR` [[Enter]] – unten rechts steht dann zum Beispiel `57,21`: Zeile 57, Spalte 21."
+            en: "In vi: `gg`, then `/ERROR` [[Enter]] – the bottom right then shows, for example, `57,21`: line 57, column 21."
+        debrief:
+          de: "Zeilennummern brauchst du oft, etwa um jemandem eine Stelle in einer Datei zu zeigen. In Modul 10 lernst du `grep -n`, das sie ohne Editor anzeigt."
+          en: "You often need line numbers, for example to show someone a place in a file. In module 10 you will learn `grep -n`, which shows them without an editor."
+        tests:
+          pass:
+            - answer_cmd: "grep -n -m1 ERROR {home}/editing/review/app.log | cut -d: -f1"
+            - answer_cmd: "awk '/ERROR/ {print \"0\" NR; exit}' {home}/editing/review/app.log"
+          fail:
+            - answer: "0"
+              feedback: none
+            - answer_cmd: "grep -n ERROR {home}/editing/review/app.log | tail -n 1 | cut -d: -f1"
+              feedback: 0
+            - answer_cmd: "echo $(( $(grep -n -m1 ERROR {home}/editing/review/app.log | cut -d: -f1) - 1 ))"
+              feedback: 1

@@ -1,0 +1,2684 @@
+id: managing-files
+title:
+  de: Dateien und Verzeichnisse verwalten
+  en: Managing files and directories
+description:
+  de: Verzeichnisse und Dateien anlegen, kopieren, verschieben, umbenennen und sicher löschen – und mit Platzhaltern und Klammern viele Dateien auf einmal erfassen.
+  en: Create, copy, move, rename and safely delete files and directories – and use wildcards and braces to handle many files at once.
+
+# All practice files live in ~/workshop, the area of this module (see
+# docs/CURRICULUM.md). Lesson setups empty ~/workshop in place (empty_dir), so a
+# shell that sits in it stays in a real directory. Every task setup creates
+# everything its task needs, because after a completed task the app runs only
+# the next task's setup. Feedback about things made in the wrong place
+# (~/orders, ~/website ...) only looks at what was changed during the task
+# (changed_since_task), so older files of the learner never match.
+functions: |
+  # the practice area of this module
+  W=$LL_HOME/workshop
+
+  # m05_clear DIR NAME...   remove these entries of DIR, also when they are
+  # written in other upper/lower case (Orders, ORDERS ...); NAME may hold * ? [ ]
+  m05_clear() {
+    local d=$1 n p; shift
+    for n in "$@"; do
+      while IFS= read -r -d '' p; do remove "$p"; done < <(find "$d" -mindepth 1 -maxdepth 1 -iname "$n" -print0 2>/dev/null)
+    done
+  }
+
+  # m05_remember FILE KEY   (setup) remember the exact content of FILE
+  # m05_same FILE KEY       FILE is a regular file (no link) with exactly that content
+  m05_remember() { state_set "$2" "$(sha256sum < "$1" | cut -c1-64)"; }
+  m05_same() { [ -f "$1" ] && [ ! -L "$1" ] && [ "$(sha256sum < "$1" | cut -c1-64)" = "$(state_get "$2")" ]; }
+
+  # m05_remember_tree DIR KEY   (setup) remember everything in DIR (tree_sum)
+  # m05_same_tree DIR KEY       DIR is a directory (no link) with exactly that content
+  m05_remember_tree() { state_set "$2" "$(tree_sum "$1")"; }
+  m05_same_tree() { [ -d "$1" ] && [ ! -L "$1" ] && [ "$(tree_sum "$1")" = "$(state_get "$2")" ]; }
+
+  # m05_files_in DIR NAME...    every NAME is a regular file in DIR
+  m05_files_in() { local d=$1 f; shift; for f in "$@"; do [ -f "$d/$f" ] || return 1; done; }
+
+  # m05_store_sum   fingerprint of the storage directories that have contents
+  # (task review/empty-only): their names and everything inside them
+  m05_store_sum() {
+    local d
+    for d in $(state_get m05-store-full); do printf '%s %s\n' "$d" "$(tree_sum "$W/storage/$d")"; done | sha256sum | cut -c1-64
+  }
+
+lessons:
+  # ---------------------------------------------------------------- 5.1 --
+  - id: create
+    title:
+      de: Verzeichnisse und leere Dateien anlegen
+      en: Creating directories and empty files
+    explain:
+      de: |
+        In diesem Modul übst du im Verzeichnis `~/workshop`. Darin verwaltest du die Dateien einer kleinen Fahrradwerkstatt. Wechsle zuerst dorthin: `cd ~/workshop`. Geht etwas schief, stellt *Aufgabe → Aufgabe neu vorbereiten* den Anfangszustand wieder her.
+
+        `mkdir` (*make directory*) legt ein Verzeichnis an, `touch` eine leere Datei. Wenn alles klappt, melden beide nichts. Das Ergebnis siehst du mit `ls -l`:
+
+        ```
+        {user}@rootcamp:~/workshop$ mkdir photos
+        {user}@rootcamp:~/workshop$ touch list.txt
+        {user}@rootcamp:~/workshop$ ls -l
+        total 4
+        -rw-r--r-- 1 {user} {user}    0 Dec 15 14:03 list.txt
+        drwxr-xr-x 2 {user} {user} 4096 Dec 15 14:03 photos
+        ```
+
+        Das `d` am Zeilenanfang steht für *directory*. `list.txt` ist 0 Byte groß, also leer.
+
+        `mkdir` legt nur das letzte Verzeichnis eines Pfads an. Fehlen Verzeichnisse davor, hilft die Option `-p` (*parents*, die übergeordneten Verzeichnisse): `mkdir -p music/rock/live` legt alle drei an.
+      en: |
+        In this module you practise in the directory `~/workshop`. In it you manage the files of a small bike repair shop. Change into it first: `cd ~/workshop`. If something goes wrong, *Task → Re-prepare task* restores the initial state.
+
+        `mkdir` (*make directory*) creates a directory, `touch` an empty file. When everything works, neither of them prints anything. You see the result with `ls -l`:
+
+        ```
+        {user}@rootcamp:~/workshop$ mkdir photos
+        {user}@rootcamp:~/workshop$ touch list.txt
+        {user}@rootcamp:~/workshop$ ls -l
+        total 4
+        -rw-r--r-- 1 {user} {user}    0 Dec 15 14:03 list.txt
+        drwxr-xr-x 2 {user} {user} 4096 Dec 15 14:03 photos
+        ```
+
+        The `d` at the start of the line stands for *directory*. `list.txt` is 0 bytes in size, so it is empty.
+
+        `mkdir` only creates the last directory of a path. If directories before it are missing, the option `-p` (*parents*, the directories above) helps: `mkdir -p music/rock/live` creates all three.
+    more:
+      de: |
+        **Gibt es den Namen schon,** meldet `mkdir` einen Fehler: `mkdir: cannot create directory ‘photos’: File exists`. Mit `-p` meldet es in diesem Fall nichts.
+
+        **Gute Namen:** Linux erlaubt in Namen fast alle Zeichen. Leerzeichen machen aber jeden Befehl umständlicher. Nimm lieber `-` oder `_`, zum Beispiel `repair-notes`. Und denk daran: `Photos` und `photos` sind zwei verschiedene Namen.
+
+        **Anführungszeichen in Meldungen:** `mkdir` setzt Namen in typografische Anführungszeichen (`‘photos’`), `cp`, `mv` und `rm` in einfache (`'photos'`). Zum Namen gehören sie nie.
+      en: |
+        **If the name already exists,** `mkdir` reports an error: `mkdir: cannot create directory ‘photos’: File exists`. With `-p` it prints nothing in that case.
+
+        **Good names:** Linux allows almost any character in names. Spaces, however, make every command more awkward. Better use `-` or `_`, for example `repair-notes`. And remember: `Photos` and `photos` are two different names.
+
+        **Quotes in messages:** `mkdir` puts names in typographic quotes (`‘photos’`), `cp`, `mv` and `rm` in plain ones (`'photos'`). They are never part of the name.
+    reference:
+      - { cmd: "mkdir DIR", de: "legt ein Verzeichnis an (make directory)", en: "creates a directory (make directory)" }
+      - { cmd: "mkdir -p A/B/C", de: "legt auch fehlende Verzeichnisse davor an (parents); kein Fehler, wenn es schon da ist", en: "also creates missing directories before it (parents); no error if it already exists" }
+      - { cmd: "touch FILE", de: "legt eine leere Datei an; bei einer vorhandenen Datei: setzt die Änderungszeit auf jetzt", en: "creates an empty file; for an existing file: sets its modification time to now" }
+    setup: |
+      empty_dir "$W"
+    tasks:
+      - id: first-dir
+        goal:
+          de: |
+            Wechsle mit `cd ~/workshop` in das Übungsverzeichnis. Lege dort mit `mkdir` das Verzeichnis `orders` (Aufträge) an. Danach zeigt `ls -l` eine Zeile, die mit `d` beginnt.
+          en: |
+            Change into the practice directory with `cd ~/workshop`. Create the directory `orders` there with `mkdir`. Afterwards `ls -l` shows a line that starts with `d`.
+        setup: |
+          ensure_dir "$W"
+          m05_clear "$W" orders
+        objectives:
+          - text: { de: "`~/workshop/orders` ist ein Verzeichnis", en: "`~/workshop/orders` is a directory" }
+            check: test -d "$W/orders"
+        feedback:
+          - when: find "$W" -maxdepth 1 -iname orders ! -name orders | grep -q .
+            de: "In `~/workshop` gibt es eine Schreibweise mit Großbuchstaben, zum Beispiel `Orders`. Für Linux ist das ein anderer Name als `orders`."
+            en: "In `~/workshop` there is a spelling with capital letters, for example `Orders`. For Linux that is a different name from `orders`."
+          - when: test -d "$LL_HOME/orders" && changed_since_task "$LL_HOME/orders"
+            de: "`orders` liegt direkt in deinem Home-Verzeichnis (`~/orders`), nicht in `~/workshop`."
+            en: "`orders` is directly in your home directory (`~/orders`), not in `~/workshop`."
+          - when: test -f "$W/orders"
+            de: "`~/workshop/orders` ist eine Datei, kein Verzeichnis."
+            en: "`~/workshop/orders` is a file, not a directory."
+        hints:
+          - de: "Schau mit `pwd`, wo du bist. Die Eingabeaufforderung zeigt es auch: Dort sollte `~/workshop` stehen."
+            en: "Check with `pwd` where you are. The prompt shows it as well: it should say `~/workshop`."
+          - de: "`mkdir` bekommt den Namen des neuen Verzeichnisses als Argument: `mkdir <Name>`."
+            en: "`mkdir` gets the name of the new directory as its argument: `mkdir <name>`."
+          - de: "Gibt es schon eine Datei `orders`, kann `mkdir` kein Verzeichnis mit diesem Namen anlegen. *Aufgabe → Aufgabe neu vorbereiten* stellt den Anfangszustand wieder her."
+            en: "If there already is a file `orders`, `mkdir` cannot create a directory with that name. *Task → Re-prepare task* restores the initial state."
+        solution:
+          commands: |
+            cd ~/workshop
+            mkdir orders
+            ls -l
+          note:
+            de: "`cd` wechselt ins Übungsverzeichnis, `mkdir orders` legt darin `orders` an. Ohne `cd` geht es mit dem ganzen Pfad: `mkdir ~/workshop/orders`."
+            en: "`cd` changes into the practice directory, `mkdir orders` creates `orders` in it. Without `cd` it works with the whole path: `mkdir ~/workshop/orders`."
+        debrief:
+          de: "`mkdir` meldet nichts, wenn es klappt – unter Linux heißt keine Meldung meist: alles in Ordnung. Gibt es den Namen schon, meldet es `File exists`."
+          en: "`mkdir` prints nothing when it works – on Linux, no message usually means: everything is fine. If the name already exists, it reports `File exists`."
+        tests:
+          pass:
+            - run: mkdir ~/workshop/orders
+            - run: cd workshop && mkdir orders
+            - run: mkdir -p workshop/orders/
+            - run: mkdir ./orders photos
+              cwd: "{home}/workshop"
+            - run: mkdir {home}/workshop/orders
+              cwd: /tmp
+            - before: rm -rf {home}/workshop && printf 'x\n' > {home}/workshop
+              run: mkdir ~/workshop/orders
+            - before: rm -rf {home}/workshop && ln -s /tmp {home}/workshop
+              run: mkdir ~/workshop/orders
+          fail:
+            - run: mkdir ~/workshop/Orders
+              feedback: 0
+            - run: rmdir ~/orders 2>/dev/null; mkdir orders
+              feedback: 1
+            - run: touch ~/workshop/orders
+              feedback: 2
+            - run: mkdir ~/workshop/order
+              feedback: none
+            - before: mkdir -p {home}/orders {home}/workshop/orders {home}/workshop/ORDERS
+              run: ls ~/workshop
+              feedback: none
+
+      - id: parents
+        goal:
+          de: |
+            Die Werkstatt bekommt eine Website. Lege in `~/workshop` das Verzeichnis `website/images/icons` an. Probiere es zuerst ohne Option: `mkdir website/images/icons`. Welchen **Grund** nennt die Fehlermeldung? Trag ihn unten ins Antwortfeld ein. Lege das Verzeichnis danach richtig an.
+          en: |
+            The shop is getting a website. In `~/workshop`, create the directory `website/images/icons`. First try it without an option: `mkdir website/images/icons`. Which **reason** does the error message give? Enter it in the answer field below. Then create the directory properly.
+        setup: |
+          ensure_dir "$W"
+          remove "$W/website" "$W/images" "$W/icons"
+        objectives:
+          - text: { de: "Grund aus der Fehlermeldung", en: "Reason from the error message" }
+            answer: true
+            check: answer_is_i "No such file or directory" "No such file or directory."
+          - text: { de: "`~/workshop/website/images/icons` ist ein Verzeichnis", en: "`~/workshop/website/images/icons` is a directory" }
+            check: test -d "$W/website/images/icons"
+        feedback:
+          - when: answer_matches_i 'mkdir|cannot|website'
+            de: "Deine Antwort enthält auch Programm oder Objekt der Meldung. Gesucht ist nur der Grund – der Teil nach dem **letzten** Doppelpunkt."
+            en: "Your answer also contains the program or the object of the message. Only the reason is wanted – the part after the **last** colon."
+          - when: answer_is_i "File exists" "File exists."
+            de: "`File exists` heißt: Das Verzeichnis gibt es schon. Gesucht ist der Grund, den `mkdir` ohne `-p` meldet, solange `website` noch fehlt."
+            en: "`File exists` means: the directory already exists. The reason wanted is the one `mkdir` reports without `-p` while `website` is still missing."
+          - when: test -d "$W/images" || test -d "$W/icons"
+            de: "`images` oder `icons` liegt direkt in `~/workshop`. Gemeint ist ein Pfad: `icons` liegt in `images`, und `images` liegt in `website`."
+            en: "`images` or `icons` is directly in `~/workshop`. A path is meant: `icons` is inside `images`, and `images` is inside `website`."
+          - when: test -d "$LL_HOME/website" && changed_since_task "$LL_HOME/website"
+            de: "`website` liegt direkt in deinem Home-Verzeichnis (`~/website`), nicht in `~/workshop`."
+            en: "`website` is directly in your home directory (`~/website`), not in `~/workshop`."
+        hints:
+          - de: "Lies die Meldung von hinten: Nach dem letzten Doppelpunkt steht der Grund. Welche Verzeichnisse auf dem Weg zu `icons` gibt es noch nicht?"
+            en: "Read the message from the end: the reason comes after the last colon. Which directories on the way to `icons` do not exist yet?"
+          - de: "`mkdir` legt nur das letzte Verzeichnis des Pfads an. Die Option für fehlende Verzeichnisse davor steht in der Erklärung oben – und in `mkdir --help` (Stichwort *parents*)."
+            en: "`mkdir` only creates the last directory of the path. The option for missing directories before it is in the explanation above – and in `mkdir --help` (keyword *parents*)."
+          - de: "`mkdir -p <Pfad>` – der Pfad ist derselbe wie beim ersten Versuch."
+            en: "`mkdir -p <path>` – the path is the same as in your first try."
+        solution:
+          commands: |
+            cd ~/workshop
+            mkdir website/images/icons
+            mkdir -p website/images/icons
+          note:
+            de: "Der erste Versuch scheitert mit `mkdir: cannot create directory ‘website/images/icons’: No such file or directory` – `website` und `images` gibt es noch nicht. `-p` legt sie mit an. Drei einzelne Befehle gehen auch: `mkdir website`, `mkdir website/images`, `mkdir website/images/icons`."
+            en: "The first try fails with `mkdir: cannot create directory ‘website/images/icons’: No such file or directory` – `website` and `images` do not exist yet. `-p` creates them as well. Three single commands work, too: `mkdir website`, `mkdir website/images`, `mkdir website/images/icons`."
+        debrief:
+          de: "Gibt es das Verzeichnis schon, meldet `mkdir -p` keinen Fehler. Deshalb steht `mkdir -p` oft in Skripten: Es sorgt dafür, dass ein Verzeichnis da ist – ob es vorher schon da war oder nicht."
+          en: "If the directory already exists, `mkdir -p` reports no error. That is why `mkdir -p` is often used in scripts: it makes sure a directory is there – whether it was there before or not."
+        tests:
+          pass:
+            - { run: "cd workshop && mkdir website/images/icons; mkdir -p website/images/icons", answer: "No such file or directory" }
+            - { run: "mkdir ~/workshop/website ~/workshop/website/images ~/workshop/website/images/icons", answer: "no such file or directory." }
+            - { run: "mkdir -p {home}/workshop/website/images/icons/", answer: "  No such file or directory  " }
+            - { run: "cd workshop && mkdir website && cd website && mkdir images && mkdir images/icons", answer: "NO SUCH FILE OR DIRECTORY" }
+          fail:
+            - { run: "cd workshop && mkdir website/images/icons", answer: "No such file or directory" }
+            - { run: "mkdir -p ~/workshop/website/images/icons", answer: "mkdir: cannot create directory ‘website/images/icons’", feedback: 0 }
+            - { run: "mkdir -p ~/workshop/website/images/icons", answer: "‘website/images/icons’: No such file or directory", feedback: 0 }
+            - { run: "cd workshop && mkdir -p website/images/icons && mkdir website/images/icons", answer: "File exists", feedback: 1 }
+            - { run: "cd workshop && mkdir -p website images icons", feedback: 2 }
+            - { run: "rmdir -p website/images/icons 2>/dev/null; mkdir -p website/images/icons", feedback: 3 }
+            - { before: "mkdir -p {home}/website/images/icons", run: "cd workshop && mkdir website/images/icons", answer: "No such file or directory", feedback: none }
+            - { before: "mkdir -p {home}/workshop /tmp/images/icons && rm -rf {home}/workshop/website && ln -s /tmp {home}/workshop/website", answer: "No such file or directory", feedback: none }
+
+      - id: empty-files
+        goal:
+          de: |
+            Die Website braucht zwei Dateien. Lege im Verzeichnis `~/workshop/website` mit `touch` die leeren Dateien `index.html` und `style.css` an. Ein Befehl darf mehrere Argumente haben.
+          en: |
+            The website needs two files. Use `touch` to create the empty files `index.html` and `style.css` in the directory `~/workshop/website`. A command may have several arguments.
+        setup: |
+          ensure_dir "$W" "$W/website"
+          m05_clear "$W/website" index.html style.css '*,*'
+          m05_clear "$W" index.html style.css '*,*'
+        objectives:
+          - text: { de: "`website/index.html` ist eine Datei", en: "`website/index.html` is a file" }
+            check: test -f "$W/website/index.html"
+          - text: { de: "`website/style.css` ist eine Datei", en: "`website/style.css` is a file" }
+            check: test -f "$W/website/style.css"
+        feedback:
+          - when: |
+              for f in index.html style.css; do
+                test -e "$W/$f" && exit 0
+                test -e "$LL_HOME/$f" && changed_since_task "$LL_HOME/$f" && exit 0
+              done
+              exit 1
+            de: "Mindestens eine der Dateien liegt nicht in `~/workshop/website`, sondern in `~/workshop` oder direkt in deinem Home-Verzeichnis."
+            en: "At least one of the files is not in `~/workshop/website` but in `~/workshop` or directly in your home directory."
+          - when: test -d "$W/website/index.html" || test -d "$W/website/style.css"
+            de: "`index.html` oder `style.css` ist ein Verzeichnis. Gesucht sind leere Dateien."
+            en: "`index.html` or `style.css` is a directory. Empty files are wanted."
+          - when: find "$W/website" -maxdepth 1 \( -iname index.html -o -iname style.css \) ! -name index.html ! -name style.css | grep -q .
+            de: "In `website` gibt es eine Schreibweise mit Großbuchstaben, zum Beispiel `Index.html`. Für Linux ist das ein anderer Name."
+            en: "In `website` there is a spelling with capital letters, for example `Index.html`. For Linux that is a different name."
+          - when: find "$W" "$W/website" -maxdepth 1 -name '*,*' 2>/dev/null | grep -q .
+            de: "Es gibt jetzt eine Datei mit einem Komma im Namen, zum Beispiel `index.html,style.css`: Die Shell trennt Argumente an Leerzeichen, nicht an Kommas."
+            en: "There is now a file with a comma in its name, for example `index.html,style.css`: the shell separates arguments at spaces, not at commas."
+        hints:
+          - de: "Prüfe mit `ls -l website`, was schon in `website` liegt. Die neuen Dateien sollen *darin* liegen."
+            en: "Check with `ls -l website` what is already in `website`. The new files should be *inside* it."
+          - de: "`touch` legt für jedes Argument eine leere Datei an. Mit Pfad sieht ein Argument so aus: `website/index.html`."
+            en: "`touch` creates an empty file for each argument. With a path, an argument looks like this: `website/index.html`."
+          - de: "`touch website/<Datei1> website/<Datei2>` – im Verzeichnis `~/workshop`."
+            en: "`touch website/<file1> website/<file2>` – in the directory `~/workshop`."
+        solution:
+          commands: |
+            cd ~/workshop
+            touch website/index.html website/style.css
+            ls -l website
+          note:
+            de: "Zwei Argumente, zwei Dateien. Genauso gut: erst `cd website`, dann `touch index.html style.css` – oder zwei einzelne `touch`-Befehle."
+            en: "Two arguments, two files. Just as good: first `cd website`, then `touch index.html style.css` – or two single `touch` commands."
+        debrief:
+          de: "Die meisten Befehle verarbeiten beliebig viele Argumente nacheinander: `mkdir a b c` legt drei Verzeichnisse an. Endungen wie `.html` sind für Linux nur ein Teil des Namens – `touch` legt immer eine leere Datei an, egal wie sie heißt."
+          en: "Most commands process any number of arguments one after the other: `mkdir a b c` creates three directories. Endings like `.html` are just part of the name for Linux – `touch` always creates an empty file, whatever its name."
+        tests:
+          pass:
+            - run: cd workshop && touch website/index.html website/style.css
+            - run: cd workshop/website && touch index.html && touch style.css
+            - run: "cd workshop/website && : > index.html && : > style.css"
+            - run: touch ~/workshop/website/index.html {home}/workshop/website/style.css
+            - run: "cd workshop && touch website/{index.html,style.css}"
+            - before: rm -rf {home}/workshop/website && printf 'x\n' > {home}/workshop/website
+              run: cd workshop && touch website/index.html website/style.css
+          fail:
+            - run: cd workshop && touch index.html style.css
+              feedback: 0
+            - run: touch index.html style.css
+              feedback: 0
+            - run: cd workshop/website && mkdir index.html style.css
+              feedback: 1
+            - run: cd workshop/website && touch Index.html style.css
+              feedback: 2
+            - run: cd workshop/website && touch index.html,style.css
+              feedback: 3
+            - run: cd workshop && touch website/index.html, website/style.css
+              feedback: 3
+            - run: cd workshop/website && touch index.html
+              feedback: none
+            - before: touch {home}/index.html {home}/style.css
+              run: ls ~/workshop/website
+              feedback: none
+
+      - id: space-name
+        goal:
+          de: |
+            Lege in `~/workshop` **ein** Verzeichnis mit dem Namen `repair notes` an – mit einem Leerzeichen im Namen. Prüfe danach mit `ls -l`, ob es wirklich nur eines ist.
+          en: |
+            Create **one** directory named `repair notes` in `~/workshop` – with a space in the name. Then check with `ls -l` that it really is only one.
+        setup: |
+          ensure_dir "$W"
+          m05_clear "$W" repair notes 'repair*notes'
+        objectives:
+          - text: { de: "`~/workshop/repair notes` ist ein Verzeichnis", en: "`~/workshop/repair notes` is a directory" }
+            check: test -d "$W/repair notes"
+        feedback:
+          - when: test -d "$W/repair" && test -d "$W/notes"
+            de: "In `~/workshop` gibt es jetzt zwei Verzeichnisse, `repair` und `notes`: Die Shell hat den Namen am Leerzeichen in zwei Argumente geteilt."
+            en: "There are now two directories in `~/workshop`, `repair` and `notes`: the shell split the name at the space into two arguments."
+          - when: find "$W" -maxdepth 1 -iname 'repair*notes' ! -name 'repair notes' | grep -q .
+            de: "In `~/workshop` gibt es einen ähnlichen Namen, zum Beispiel `repair_notes` oder `Repair notes` – aber nicht genau `repair notes`: klein geschrieben, mit einem Leerzeichen."
+            en: "There is a similar name in `~/workshop`, for example `repair_notes` or `Repair notes` – but not exactly `repair notes`: lower case, with one space."
+          - when: test -f "$W/repair notes"
+            de: "`repair notes` ist eine Datei, kein Verzeichnis."
+            en: "`repair notes` is a file, not a directory."
+          - when: test -d "$LL_HOME/repair notes" && changed_since_task "$LL_HOME/repair notes"
+            de: "`repair notes` liegt direkt in deinem Home-Verzeichnis, nicht in `~/workshop`."
+            en: "`repair notes` is directly in your home directory, not in `~/workshop`."
+        hints:
+          - de: "Die Shell trennt Argumente an Leerzeichen. `mkdir repair notes` bekommt also zwei Argumente – und legt zwei Verzeichnisse an."
+            en: "The shell separates arguments at spaces. So `mkdir repair notes` gets two arguments – and creates two directories."
+          - de: "Aus Modul 2 kennst du zwei Wege, ein Leerzeichen zu schützen: Anführungszeichen um den ganzen Namen oder ein Backslash `\\` direkt vor dem Leerzeichen ([[AltGr+ß]])."
+            en: "From module 2 you know two ways to protect a space: quotes around the whole name, or a backslash `\\` right before the space (on a German keyboard [[AltGr+ß]])."
+          - de: "`mkdir \"<Name mit Leerzeichen>\"` – im Verzeichnis `~/workshop`."
+            en: "`mkdir \"<name with space>\"` – in the directory `~/workshop`."
+        solution:
+          commands: |
+            cd ~/workshop
+            mkdir "repair notes"
+            ls -l
+          note:
+            de: "Die Anführungszeichen machen aus `repair notes` ein einziges Argument. `mkdir repair\\ notes` und `mkdir 'repair notes'` gehen genauso. [[Tab]] setzt beim Ergänzen selbst einen Backslash vor das Leerzeichen."
+            en: "The quotes turn `repair notes` into one single argument. `mkdir repair\\ notes` and `mkdir 'repair notes'` work the same way. When completing a name, [[Tab]] puts a backslash in front of the space by itself."
+        debrief:
+          de: "Leerzeichen in Namen sind erlaubt, aber umständlich: Jeder Befehl braucht dann Anführungszeichen. Für eigene Dateien nimm lieber `-` oder `_`. Wie du überflüssige Verzeichnisse wie `repair` und `notes` löschst, lernst du in Lektion 4."
+          en: "Spaces in names are allowed, but awkward: every command then needs quotes. For your own files, better use `-` or `_`. You will learn how to delete surplus directories like `repair` and `notes` in lesson 4."
+        tests:
+          pass:
+            - run: cd workshop && mkdir "repair notes"
+            - run: 'mkdir ~/workshop/repair\ notes'
+            - run: "cd workshop && mkdir 'repair notes' && ls -l"
+            - run: mkdir ~/workshop/"repair notes"/
+          fail:
+            - run: cd workshop && mkdir repair notes
+              feedback: 0
+            - run: cd workshop && mkdir repair_notes
+              feedback: 1
+            - run: 'cd workshop && mkdir repair\notes'
+              feedback: 1
+            - run: "cd workshop && mkdir 'Repair notes'"
+              feedback: 1
+            - run: cd workshop && touch "repair notes"
+              feedback: 2
+            - run: rmdir ~/"repair notes" 2>/dev/null; mkdir "repair notes"
+              feedback: 3
+            - run: mkdir "~/workshop/repair notes"
+              feedback: none
+            - before: mkdir -p "{home}/workshop/repair notes" {home}/workshop/repair {home}/workshop/notes
+              run: ls ~/workshop
+              feedback: none
+            - before: mkdir -p "{home}/repair notes" && chown {user}:{user} "{home}/repair notes"
+              run: ls -l ~
+              feedback: none
+
+      - id: touch-time
+        goal:
+          de: |
+            In `~/workshop` liegt das Werkstattbuch `logbook.txt`. Laut `ls -l` wurde es zuletzt vor langer Zeit geändert. Setze seine Änderungszeit auf jetzt. Der Inhalt muss bleiben, wie er ist.
+
+            Werkzeuge: `ls -l`, `cat`, `touch`, `mkdir`
+          en: |
+            In `~/workshop` there is the shop's logbook `logbook.txt`. According to `ls -l` it was last changed a long time ago. Set its modification time to now. The content must stay as it is.
+
+            Tools: `ls -l`, `cat`, `touch`, `mkdir`
+        setup: |
+          ensure_dir "$W"
+          m05_clear "$W" logbook.txt
+          printf '2024-03-02  Wheel trued, order %s\n2024-03-04  New chain fitted\n' "$(rand_code 6)" | put_file "$W/logbook.txt"
+          touch -d "2024-03-04 17:$(rand_num 10 59)" "$W/logbook.txt"
+          m05_remember "$W/logbook.txt" m05-logbook
+          state_set m05-touch-t0 "$(date +%s)"
+        objectives:
+          - text: { de: "`logbook.txt` hat eine aktuelle Änderungszeit", en: "`logbook.txt` has a current modification time" }
+            check: test -f "$W/logbook.txt" && [ "$(stat -c %Y "$W/logbook.txt")" -ge "$(state_get m05-touch-t0)" ]
+          - text: { de: "Der Inhalt von `logbook.txt` ist unverändert", en: "The content of `logbook.txt` is unchanged" }
+            check: m05_same "$W/logbook.txt" m05-logbook
+        feedback:
+          - when: find "$W" -maxdepth 1 -iname logbook.txt ! -name logbook.txt | grep -q .
+            de: "Es gibt jetzt eine neue Datei mit Großbuchstaben im Namen, zum Beispiel `Logbook.txt`. Das ist nicht das Werkstattbuch `logbook.txt`."
+            en: "There is now a new file with capital letters in its name, for example `Logbook.txt`. That is not the logbook `logbook.txt`."
+          - when: test -f "$LL_HOME/logbook.txt" && changed_since_task "$LL_HOME/logbook.txt"
+            de: "In deinem Home-Verzeichnis gibt es jetzt eine `logbook.txt` mit aktueller Zeit. Das Werkstattbuch liegt aber in `~/workshop`."
+            en: "There is now a `logbook.txt` with the current time in your home directory. The logbook, however, is in `~/workshop`."
+        hints:
+          - de: "Schau dir mit `ls -l logbook.txt` Datum und Uhrzeit an – das ist die Änderungszeit."
+            en: "Look at the date and time with `ls -l logbook.txt` – that is the modification time."
+          - de: "`touch` legt nicht nur leere Dateien an. Was es mit einer Datei macht, die es schon gibt, steht gleich oben in `touch --help`."
+            en: "`touch` does more than create empty files. What it does with a file that already exists is right at the top of `touch --help`."
+          - de: "`touch <Datei>` im Verzeichnis `~/workshop`, danach noch einmal `ls -l` und `cat`. Hat sich der Inhalt schon verändert? Dann stellt *Aufgabe → Aufgabe neu vorbereiten* das Werkstattbuch wieder her."
+            en: "`touch <file>` in the directory `~/workshop`, then `ls -l` and `cat` once more. Has the content already changed? Then *Task → Re-prepare task* brings the logbook back."
+        solution:
+          commands: |
+            cd ~/workshop
+            touch logbook.txt
+            ls -l logbook.txt
+          note:
+            de: "Bei einer vorhandenen Datei ändert `touch` nur die Zeit, nicht den Inhalt. Daher kommt der Name: Die Datei wird nur „berührt“. Jeder andere Weg, der die Zeit ändert und den Inhalt lässt, zählt genauso."
+            en: "For an existing file, `touch` only changes the time, not the content. That is where the name comes from: the file is only \"touched\". Any other way that changes the time and keeps the content counts just the same."
+        debrief:
+          de: "Manche Programme entscheiden nach der Änderungszeit, ob eine Datei neu ist – zum Beispiel Sicherungsprogramme. Mit `touch` machst du eine Datei für sie „neu“, ohne ihren Inhalt zu verändern."
+          en: "Some programs decide by the modification time whether a file is new – backup programs, for example. With `touch` you make a file \"new\" for them without changing its content."
+        tests:
+          pass:
+            - run: cd workshop && touch logbook.txt
+            - run: touch -m ~/workshop/logbook.txt
+            - run: cd workshop && touch -c ./logbook.txt && ls -l logbook.txt
+            - run: touch -d now {home}/workshop/logbook.txt
+            - run: cd workshop && cp logbook.txt copy.txt && mv copy.txt logbook.txt
+          fail:
+            - run: cd workshop && touch Logbook.txt
+              feedback: 0
+            - run: touch logbook.txt
+              feedback: 1
+            - run: cat workshop/logbook.txt
+              feedback: none
+            - run: cd workshop && echo >> logbook.txt
+              feedback: none
+            - run: cd workshop && touch -d yesterday logbook.txt
+              feedback: none
+            - before: printf 'my own notes\n' > {home}/logbook.txt
+              run: ls -l ~/workshop
+              feedback: none
+
+  # ---------------------------------------------------------------- 5.2 --
+  - id: copy
+    title:
+      de: Dateien und Verzeichnisse kopieren
+      en: Copying files and directories
+    explain:
+      de: |
+        `cp` (*copy*) kopiert Dateien. Das erste Argument ist die Quelle, das letzte das Ziel:
+
+        ```
+        {user}@rootcamp:~/workshop$ cp notes.txt notes-copy.txt
+        {user}@rootcamp:~/workshop$ cp notes.txt orders/
+        {user}@rootcamp:~/workshop$ ls orders
+        notes.txt
+        ```
+
+        Ist das Ziel ein vorhandenes Verzeichnis, legt `cp` die Kopie **darin** ab, unter demselben Namen. Bei mehreren Quellen muss das Ziel ein Verzeichnis sein. Das Original bleibt immer liegen.
+
+        Ein Verzeichnis kopiert `cp` nur mit der Option `-r` (*recursive*): dann mit allem, was darin liegt. Mit `-v` (*verbose*, gesprächig) meldet `cp` jede Kopie:
+
+        ```
+        {user}@rootcamp:~/workshop$ cp -rv orders orders-copy
+        'orders' -> 'orders-copy'
+        'orders/notes.txt' -> 'orders-copy/notes.txt'
+        ```
+      en: |
+        `cp` (*copy*) copies files. The first argument is the source, the last one the target:
+
+        ```
+        {user}@rootcamp:~/workshop$ cp notes.txt notes-copy.txt
+        {user}@rootcamp:~/workshop$ cp notes.txt orders/
+        {user}@rootcamp:~/workshop$ ls orders
+        notes.txt
+        ```
+
+        If the target is an existing directory, `cp` puts the copy **inside** it, with the same name. With several sources, the target must be a directory. The original always stays where it is.
+
+        `cp` only copies a directory with the option `-r` (*recursive*): then together with everything inside it. With `-v` (*verbose*), `cp` reports every copy:
+
+        ```
+        {user}@rootcamp:~/workshop$ cp -rv orders orders-copy
+        'orders' -> 'orders-copy'
+        'orders/notes.txt' -> 'orders-copy/notes.txt'
+        ```
+    more:
+      de: |
+        **Ein `/` am Ende des Ziels** zeigt, dass du ein Verzeichnis meinst. Gibt es `orders` nicht, legt `cp notes.txt orders` still eine *Datei* namens `orders` an. `cp notes.txt orders/` meldet dagegen einen Fehler: `cp: cannot create regular file 'orders/': Not a directory`.
+
+        **Gibt es das Ziel schon,** überschreibt `cp` es ohne Rückfrage. Mehr dazu in der nächsten Lektion.
+
+        **Die Kopie ist neu:** Sie bekommt die aktuelle Uhrzeit als Änderungszeit, nicht die des Originals.
+      en: |
+        **A `/` at the end of the target** shows that you mean a directory. If `orders` does not exist, `cp notes.txt orders` silently creates a *file* called `orders`. `cp notes.txt orders/`, on the other hand, reports an error: `cp: cannot create regular file 'orders/': Not a directory`.
+
+        **If the target already exists,** `cp` overwrites it without asking. More about that in the next lesson.
+
+        **The copy is new:** it gets the current time as its modification time, not the time of the original.
+    glossary:
+      - term: verbose
+        de: gesprächig – eine Option (meist `-v`), mit der ein Befehl meldet, was er gerade tut.
+        en: An option (usually `-v`) that makes a command report what it is doing.
+      - term: backup
+        de: "Sicherungskopie einer Datei, z. B. `server.conf.bak`. Damit holst du die alte Fassung zurück, wenn etwas schiefgeht."
+        en: "A safety copy of a file, e.g. `server.conf.bak`. With it you get the old version back if something goes wrong."
+    reference:
+      - { cmd: "cp FILE COPY", de: "kopiert eine Datei (copy)", en: "copies a file" }
+      - { cmd: "cp FILE... DIR/", de: "kopiert eine oder mehrere Dateien in ein Verzeichnis", en: "copies one or more files into a directory" }
+      - { cmd: "cp -r DIR COPY", de: "kopiert ein Verzeichnis mit allem Inhalt (recursive)", en: "copies a directory with all its contents (recursive)" }
+      - { cmd: "cp -v ...", de: "meldet jede Kopie (verbose)", en: "reports every copy (verbose)" }
+    setup: |
+      empty_dir "$W"
+    tasks:
+      - id: backup-copy
+        goal:
+          de: |
+            Bald ändern sich die Preise, aber die alte Preisliste soll erhalten bleiben. Kopiere in `~/workshop` die Datei `price-list.txt` nach `price-list.bak`. Danach zeigt `cat price-list.bak` denselben Inhalt wie das Original.
+          en: |
+            The prices will change soon, but the old price list should be kept. In `~/workshop`, copy the file `price-list.txt` to `price-list.bak`. Afterwards `cat price-list.bak` shows the same content as the original.
+        setup: |
+          ensure_dir "$W"
+          m05_clear "$W" 'price*list*'
+          printf 'Flat tyre repair: %s EUR\nBrake check: %s EUR\nNew chain: %s EUR\nWheel truing: %s EUR\n' \
+            "$(rand_num 8 15)" "$(rand_num 10 25)" "$(rand_num 20 45)" "$(rand_num 12 30)" | put_file "$W/price-list.txt"
+          m05_remember "$W/price-list.txt" m05-price
+        objectives:
+          - text: { de: "`price-list.bak` hat denselben Inhalt wie `price-list.txt`", en: "`price-list.bak` has the same content as `price-list.txt`" }
+            check: m05_same "$W/price-list.bak" m05-price && ! same_inode "$W/price-list.bak" "$W/price-list.txt"
+          - text: { de: "Das Original `price-list.txt` ist noch da und unverändert", en: "The original `price-list.txt` is still there and unchanged" }
+            check: m05_same "$W/price-list.txt" m05-price
+        feedback:
+          - when: test -f "$W/price-list.bak" && ! test -s "$W/price-list.bak"
+            de: "`price-list.bak` ist leer. Eine Kopie hat denselben Inhalt wie das Original."
+            en: "`price-list.bak` is empty. A copy has the same content as the original."
+          - when: test ! -e "$W/price-list.txt"
+            de: "Das Original `price-list.txt` ist nicht mehr da. Beim Kopieren bleibt es liegen."
+            en: "The original `price-list.txt` is gone. When you copy, it stays where it is."
+          - when: test -f "$LL_HOME/price-list.bak" && changed_since_task "$LL_HOME/price-list.bak"
+            de: "Die Kopie liegt direkt in deinem Home-Verzeichnis (`~/price-list.bak`), nicht in `~/workshop`."
+            en: "The copy is directly in your home directory (`~/price-list.bak`), not in `~/workshop`."
+          - when: find "$W" -maxdepth 1 -iname 'price*list*' ! -name price-list.txt ! -name price-list.bak | grep -q .
+            de: "In `~/workshop` gibt es eine Kopie mit einem ähnlichen Namen, zum Beispiel `price-list.txt.bak`. Die Sicherung soll genau `price-list.bak` heißen."
+            en: "In `~/workshop` there is a copy with a similar name, for example `price-list.txt.bak`. The backup should be called exactly `price-list.bak`."
+        hints:
+          - de: "`cp` braucht zwei Argumente: zuerst die Quelle, dann das Ziel."
+            en: "`cp` needs two arguments: first the source, then the target."
+          - de: "Im Verzeichnis `~/workshop`: `cp <Quelle> <neuer Name>`. Ist die Preisliste weg oder verändert? Dann stellt *Aufgabe → Aufgabe neu vorbereiten* sie wieder her."
+            en: "In the directory `~/workshop`: `cp <source> <new name>`. Is the price list gone or changed? Then *Task → Re-prepare task* brings it back."
+        solution:
+          commands: |
+            cd ~/workshop
+            cp price-list.txt price-list.bak
+            cat price-list.bak
+          note:
+            de: "Die Quelle ist `price-list.txt`, das Ziel `price-list.bak`. Weil es `price-list.bak` noch nicht gab, legt `cp` die Datei neu an. Ohne `cd` geht es mit Pfaden: `cp ~/workshop/price-list.txt ~/workshop/price-list.bak`."
+            en: "The source is `price-list.txt`, the target `price-list.bak`. Because `price-list.bak` did not exist yet, `cp` creates it. Without `cd` it works with paths: `cp ~/workshop/price-list.txt ~/workshop/price-list.bak`."
+        debrief:
+          de: "Eine Kopie mit `.bak` am Ende ist eine einfache **Sicherungskopie** (englisch *backup*), bevor du etwas änderst. Die Endung bedeutet für Linux nichts – sie hilft nur dir, die Sicherung zu erkennen."
+          en: "A copy with `.bak` at the end is a simple **backup** (a safety copy) before you change something. The ending means nothing to Linux – it only helps you recognise the backup."
+        tests:
+          pass:
+            - run: cd workshop && cp price-list.txt price-list.bak
+            - run: cp ~/workshop/price-list.txt ~/workshop/price-list.bak
+            - run: cd workshop && cat price-list.txt > price-list.bak
+            - run: cp -v {home}/workshop/price-list.txt workshop/price-list.bak && cat workshop/price-list.bak
+            - run: cd workshop && touch price-list.bak && cp ./price-list.txt price-list.bak
+            - run: "cd workshop && cp price-list.{txt,bak}"
+            - before: rm -rf {home}/workshop/price-list.bak && mkdir -p {home}/workshop/price-list.bak/old && printf 'x\n' > {home}/workshop/Price-List.txt
+              run: cd workshop && cp price-list.txt price-list.bak
+            - before: mkdir -p {home}/workshop && touch {home}/workshop/root-file && chown root:root {home}/workshop && chmod 700 {home}/workshop
+              run: cd workshop && cp price-list.txt price-list.bak
+          fail:
+            - run: cd workshop && cp price-list.bak price-list.txt
+              feedback: none
+            - run: cd workshop && cp price-list.txt price-list.bak/
+              feedback: none
+            - run: cd workshop && touch price-list.bak
+              feedback: 0
+            - run: cd workshop && cp price-list.txt price-list.txt.bak
+              feedback: 3
+            - run: cd workshop && cp price-list.txt Price-list.bak
+              feedback: 3
+            - run: cd workshop && ln price-list.txt price-list.bak
+              feedback: none
+            - run: rm -f price-list.bak; cp workshop/price-list.txt price-list.bak
+              feedback: 2
+            - run: cd workshop && mv price-list.txt price-list.bak
+              feedback: 1
+            - before: as_user touch {home}/price-list.bak
+              run: ls ~/workshop
+              feedback: none
+
+      - id: into-dir
+        goal:
+          de: |
+            Die Aufträge `order-17.txt` und `order-18.txt` sind fertig. Kopiere beide in das Verzeichnis `done` (erledigt). Ein `cp`-Befehl kann mehrere Quellen auf einmal kopieren. Die Originale bleiben liegen.
+          en: |
+            The orders `order-17.txt` and `order-18.txt` are finished. Copy both into the directory `done`. One `cp` command can copy several sources at once. The originals stay where they are.
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/done"
+          m05_clear "$W" 'order-1[78].txt'
+          printf 'Order 17\nCustomer: %s\nJob: brake check\nCode: %s\n' "$(rand_pick Meyer Novak Rossi Schulz Weber)" "$(rand_code 6)" | put_file "$W/order-17.txt"
+          printf 'Order 18\nCustomer: %s\nJob: new tyres\nCode: %s\n' "$(rand_pick Becker Fischer Klein Lange Wolf)" "$(rand_code 6)" | put_file "$W/order-18.txt"
+          m05_remember "$W/order-17.txt" m05-o17
+          m05_remember "$W/order-18.txt" m05-o18
+        objectives:
+          - text: { de: "`done/order-17.txt` ist eine Kopie von `order-17.txt`", en: "`done/order-17.txt` is a copy of `order-17.txt`" }
+            check: m05_same "$W/done/order-17.txt" m05-o17 && ! same_inode "$W/done/order-17.txt" "$W/order-17.txt"
+          - text: { de: "`done/order-18.txt` ist eine Kopie von `order-18.txt`", en: "`done/order-18.txt` is a copy of `order-18.txt`" }
+            check: m05_same "$W/done/order-18.txt" m05-o18 && ! same_inode "$W/done/order-18.txt" "$W/order-18.txt"
+          - text: { de: "Beide Originale liegen noch unverändert in `~/workshop`", en: "Both originals are still in `~/workshop`, unchanged" }
+            check: m05_same "$W/order-17.txt" m05-o17 && m05_same "$W/order-18.txt" m05-o18
+        feedback:
+          - when: m05_same "$W/order-18.txt" m05-o17 || m05_same "$W/order-17.txt" m05-o18
+            de: "`order-17.txt` und `order-18.txt` haben jetzt denselben Inhalt: Mit nur zwei Argumenten hat `cp` die erste Datei über die zweite kopiert. Der alte Inhalt der zweiten ist weg."
+            en: "`order-17.txt` and `order-18.txt` now have the same content: with only two arguments, `cp` copied the first file over the second. The old content of the second one is gone."
+          - when: test ! -e "$W/order-17.txt" || test ! -e "$W/order-18.txt"
+            de: "Ein Original fehlt in `~/workshop`. Beim Kopieren bleiben die Originale liegen."
+            en: "An original is missing from `~/workshop`. When you copy, the originals stay where they are."
+        hints:
+          - de: "Sieh dir mit `ls -l` an, was in `~/workshop` liegt: zwei Auftragsdateien und das Verzeichnis `done`."
+            en: "Look at what is in `~/workshop` with `ls -l`: two order files and the directory `done`."
+          - de: "Bei `cp` ist das **letzte** Argument das Ziel, alle davor sind Quellen: `cp <Datei1> <Datei2> <Verzeichnis>`."
+            en: "With `cp`, the **last** argument is the target, all before it are sources: `cp <file1> <file2> <directory>`."
+          - de: "Hat `cp` eine Auftragsdatei überschrieben, oder fehlt eine? Dann legt *Aufgabe → Aufgabe neu vorbereiten* die Auftragsdateien neu an."
+            en: "Did `cp` overwrite an order file, or is one missing? Then *Task → Re-prepare task* creates the order files again."
+        solution:
+          commands: |
+            cd ~/workshop
+            cp -v order-17.txt order-18.txt done/
+          note:
+            de: "Das letzte Argument `done/` ist das Ziel. Weil es zwei Quellen gibt, muss es ein Verzeichnis sein. `-v` zeigt, was kopiert wurde. Zwei einzelne `cp`-Befehle gehen auch."
+            en: "The last argument `done/` is the target. Because there are two sources, it must be a directory. `-v` shows what was copied. Two single `cp` commands work, too."
+        debrief:
+          de: "Vorsicht beim letzten Argument: `cp order-17.txt order-18.txt` ohne Ziel überschreibt `order-18.txt` ohne Rückfrage. Bei nur einer Quelle schützt dich der `/` am Ende: Gibt es kein Verzeichnis `done`, meldet `cp order-17.txt done/` einen Fehler, statt still eine Datei `done` anzulegen."
+          en: "Be careful with the last argument: `cp order-17.txt order-18.txt` without a target overwrites `order-18.txt` without asking. With a single source, the `/` at the end protects you: if there is no directory `done`, `cp order-17.txt done/` reports an error instead of silently creating a file `done`."
+        tests:
+          pass:
+            - run: cd workshop && cp order-17.txt order-18.txt done
+            - run: cd workshop/done && cp ../order-17.txt . && cp ../order-18.txt .
+            - run: cp -v ~/workshop/order-1[78].txt ~/workshop/done/
+            - run: cd workshop && cp order-18.txt done/ && cp order-17.txt done/order-17.txt
+            - run: cp {home}/workshop/order-18.txt {home}/workshop/order-17.txt workshop/done/
+            - run: cd workshop && cp -t done order-17.txt order-18.txt
+            - before: rm -rf {home}/workshop/done && printf 'x\n' > {home}/workshop/done
+              run: cd workshop && cp order-17.txt order-18.txt done/
+          fail:
+            - run: cd workshop && cp order-17.txt order-18.txt
+              feedback: 0
+            - run: cd workshop && cp order-18.txt order-17.txt && cp order-17.txt order-18.txt done/
+              feedback: 0
+            - run: cd workshop && mv order-17.txt order-18.txt done/
+              feedback: 1
+            - run: cd workshop && cp order-17.txt done
+              feedback: none
+            - run: cd workshop && cp order-17.txt order-18.txt done/order-17.txt
+              feedback: none
+            - run: cd workshop && ln order-17.txt order-18.txt done/
+              feedback: none
+
+      - id: copy-dir
+        goal:
+          de: |
+            Sichere die Website: Kopiere das Verzeichnis `website` mit seinem ganzen Inhalt nach `website-backup`. Probiere zuerst `cp website website-backup` und lies die Meldung. Welche **Option** fehlt laut Meldung? Trag sie ins Antwortfeld ein.
+          en: |
+            Back up the website: copy the directory `website` with all its contents to `website-backup`. First try `cp website website-backup` and read the message. Which **option** is missing according to the message? Enter it in the answer field.
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/website"
+          m05_clear "$W" website-backup
+          printf '<!DOCTYPE html>\n<html>\n<head><title>Spoke and Chain</title></head>\n<body>\n<h1>Spoke and Chain - bike repairs</h1>\n<p>Voucher code: %s</p>\n</body>\n</html>\n' "$(rand_code 6)" | put_file "$W/website/index.html"
+          printf 'body { font-family: sans-serif; }\nh1 { color: darkgreen; }\n' | put_file "$W/website/style.css"
+          head -c 300 /dev/urandom | base64 | put_file "$W/website/images/logo.png"
+          head -c 600 /dev/urandom | base64 | put_file "$W/website/images/shop.jpg"
+          m05_remember_tree "$W/website" m05-site
+        objectives:
+          - text: { de: "Option aus der Meldung", en: "Option from the message" }
+            answer: true
+            check: answer_is -r -R --recursive
+          - text: { de: "`website-backup` enthält dasselbe wie `website`", en: "`website-backup` contains the same as `website`" }
+            check: m05_same_tree "$W/website-backup" m05-site
+          - text: { de: "`website` ist noch da und unverändert", en: "`website` is still there and unchanged" }
+            check: m05_same_tree "$W/website" m05-site
+        feedback:
+          - when: test -d "$W/website-backup/website"
+            de: "In `website-backup` liegt ein weiteres `website`: Gab es das Ziel schon, kopiert `cp -r` das Verzeichnis **hinein**."
+            en: "There is another `website` inside `website-backup`: if the target already exists, `cp -r` copies the directory **into** it."
+          - when: answer_matches_i 'not specified|omitting|^cp( |:)'
+            de: "Gesucht ist nur die Option – das kurze Wort mit dem Minuszeichen am Anfang."
+            en: "Only the option is wanted – the short word with the minus sign at the start."
+          - when: answer_is_i r recursive
+            de: "Fast: Optionen schreibt man mit dem Minuszeichen davor, so wie in der Meldung."
+            en: "Almost: options are written with the minus sign in front, just as in the message."
+          - when: answer_is -a --archive
+            de: "Mit `-a` klappt das Kopieren auch. Gesucht ist aber die Option, die die Meldung nennt."
+            en: "Copying works with `-a`, too. But the option wanted is the one the message names."
+          - when: test ! -e "$W/website"
+            de: "`website` ist nicht mehr da. Beim Kopieren bleibt das Original liegen."
+            en: "`website` is gone. When you copy, the original stays where it is."
+        hints:
+          - de: "Lies die Meldung genau: Sie nennt eine Option, die nicht angegeben wurde (*not specified*), und sagt, was `cp` deshalb auslässt (*omitting*)."
+            en: "Read the message carefully: it names an option that was not given (*not specified*) and says what `cp` therefore leaves out (*omitting*)."
+          - de: "Die Option steht in der Erklärung oben – und in `cp --help` beim Stichwort *recursive*."
+            en: "The option is in the explanation above – and in `cp --help` at the keyword *recursive*."
+          - de: "`cp -r <Verzeichnis> <neuer Name>` – aber nur einmal: Gibt es das Ziel schon, landet die Kopie darin. Liegt etwas falsch, stellt *Aufgabe → Aufgabe neu vorbereiten* den Anfangszustand wieder her."
+            en: "`cp -r <directory> <new name>` – but only once: if the target already exists, the copy ends up inside it. If something is in the wrong place, *Task → Re-prepare task* restores the initial state."
+        solution:
+          commands: |
+            cd ~/workshop
+            cp website website-backup
+            cp -rv website website-backup
+          note:
+            de: "`cp: -r not specified; omitting directory 'website'` – ohne `-r` lässt `cp` Verzeichnisse aus. Mit `-r` kopiert es `website` mit allen Unterverzeichnissen und Dateien; `-v` zeigt jede Kopie. `cp -R` und `cp -a` gehen auch."
+            en: "`cp: -r not specified; omitting directory 'website'` – without `-r`, `cp` leaves directories out. With `-r` it copies `website` with all subdirectories and files; `-v` shows every copy. `cp -R` and `cp -a` work, too."
+        debrief:
+          de: "Gibt es das Ziel schon, legt `cp -r` die Kopie **darin** ab: Ein zweites `cp -r website website-backup` erzeugt `website-backup/website`. Prüfe deshalb vorher mit `ls`, ob es das Ziel schon gibt."
+          en: "If the target already exists, `cp -r` puts the copy **inside** it: a second `cp -r website website-backup` creates `website-backup/website`. So check with `ls` first whether the target already exists."
+        tests:
+          pass:
+            - { run: "cd workshop && cp website website-backup; cp -r website website-backup", answer: "-r" }
+            - { run: "cp -a ~/workshop/website ~/workshop/website-backup", answer: "-r" }
+            - { run: "mkdir ~/workshop/website-backup && cp -R ~/workshop/website/. ~/workshop/website-backup/", answer: "-R" }
+            - { run: "cd workshop && cp -r website/ website-backup/", answer: "--recursive" }
+            - { run: "cd {home}/workshop && cp -rv ./website {home}/workshop/website-backup", answer: "  -r " }
+            - { before: "mkdir -p {home}/workshop/website-backup/old && printf 'x\\n' > {home}/workshop/website-backup/old/page.html", run: "cd workshop && cp -r website website-backup", answer: "-r" }
+          fail:
+            - { run: "cd workshop && cp website website-backup", answer: "-r", feedback: none }
+            - { run: "cd workshop && cp -r website website-backup && cp -r website website-backup", answer: "-r", feedback: 0 }
+            - { run: "cd workshop && cp -r website website-backup", answer: "cp: -r not specified; omitting directory 'website'", feedback: 1 }
+            - { run: "cd workshop && cp -r website website-backup", answer: "cp -r website website-backup", feedback: 1 }
+            - { run: "cd workshop && cp -r website website-backup", answer: "r", feedback: 2 }
+            - { run: "cd workshop && cp -a website website-backup", answer: "-a", feedback: 3 }
+            - { run: "cd workshop && mv website website-backup", answer: "-r", feedback: 4 }
+            - { run: "cd workshop && mkdir website-backup && cp website/* website-backup/", answer: "-r", feedback: none }
+            - { run: "cd workshop && ln -s website website-backup", answer: "-r", feedback: none }
+
+      - id: keep-time
+        goal:
+          de: |
+            Kopiere das Werkstattbuch `logbook.txt` in das Verzeichnis `done`. Die Kopie soll die Änderungszeit des Originals behalten. Normalerweise bekommt eine Kopie die aktuelle Zeit – finde in `cp --help` die passende Option.
+          en: |
+            Copy the logbook `logbook.txt` into the directory `done`. The copy should keep the modification time of the original. Normally a copy gets the current time – find the right option in `cp --help`.
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/done"
+          m05_clear "$W" logbook.txt
+          printf '2024-03-02  Wheel trued\n2024-03-04  New chain fitted, order %s\n' "$(rand_code 6)" | put_file "$W/logbook.txt"
+          touch -d "2024-03-04 17:$(rand_num 10 59)" "$W/logbook.txt"
+          state_set m05-keep-time "$(stat -c %Y "$W/logbook.txt")"
+          m05_remember "$W/logbook.txt" m05-keep-log
+        objectives:
+          - text: { de: "`done/logbook.txt` hat denselben Inhalt wie `logbook.txt`", en: "`done/logbook.txt` has the same content as `logbook.txt`" }
+            check: m05_same "$W/done/logbook.txt" m05-keep-log && ! same_inode "$W/done/logbook.txt" "$W/logbook.txt"
+          - text: { de: "Die Kopie hat die Änderungszeit des Originals", en: "The copy has the modification time of the original" }
+            check: test -f "$W/done/logbook.txt" && [ "$(stat -c %Y "$W/done/logbook.txt")" = "$(state_get m05-keep-time)" ]
+          - text: { de: "Das Original `logbook.txt` liegt noch in `~/workshop`", en: "The original `logbook.txt` is still in `~/workshop`" }
+            check: m05_same "$W/logbook.txt" m05-keep-log
+        feedback:
+          - when: m05_same "$W/done/logbook.txt" m05-keep-log && [ "$(stat -c %Y "$W/done/logbook.txt")" != "$(state_get m05-keep-time)" ]
+            de: "Die Kopie ist da, hat aber die aktuelle Zeit statt der Zeit des Originals. Ohne Option bekommt jede Kopie die Zeit, zu der sie entstanden ist."
+            en: "The copy is there, but it has the current time instead of the original's time. Without an option, every copy gets the time when it was made."
+          - when: test ! -e "$W/logbook.txt"
+            de: "`logbook.txt` liegt nicht mehr in `~/workshop`. Beim Kopieren bleibt das Original liegen."
+            en: "`logbook.txt` is no longer in `~/workshop`. When you copy, the original stays where it is."
+        hints:
+          - de: "Vergleiche mit `ls -l logbook.txt done/logbook.txt` die Zeiten von Original und Kopie."
+            en: "Compare the times of the original and the copy with `ls -l logbook.txt done/logbook.txt`."
+          - de: "In `cp --help` steht hinter jeder Option eine kurze Beschreibung. Achte auf *preserve* (erhalten) und *timestamps* (Zeitstempel). In `man cp` springst du mit `/timestamps` direkt hin."
+            en: "In `cp --help` every option has a short description. Watch for *preserve* and *timestamps*. In `man cp`, `/timestamps` takes you straight there."
+          - de: "`cp -<Buchstabe> logbook.txt done/` – der Buchstabe steht in `cp --help` in der Zeile mit *mode,ownership,timestamps*. Eine vorhandene Kopie darf dabei überschrieben werden."
+            en: "`cp -<letter> logbook.txt done/` – the letter is in `cp --help` in the line with *mode,ownership,timestamps*. An existing copy may be overwritten."
+        solution:
+          commands: |
+            cd ~/workshop
+            cp -pv logbook.txt done/
+            ls -l logbook.txt done/logbook.txt
+          note:
+            de: "`-p` (*preserve*) erhält Änderungszeit, Rechte und Besitzer. `cp -a` (*archive*) und `cp --preserve=timestamps` gehen auch."
+            en: "`-p` (*preserve*) keeps the modification time, permissions and owner. `cp -a` (*archive*) and `cp --preserve=timestamps` work, too."
+        debrief:
+          de: "Für Sicherungen ist `cp -a` die übliche Wahl: Es kopiert auch Verzeichnisse und erhält alle Eigenschaften. Niemand kennt alle Optionen auswendig – mit `--help` und `man` findest du sie, wenn du sie brauchst."
+          en: "For backups, `cp -a` is the usual choice: it copies directories as well and keeps all properties. Nobody knows all options by heart – with `--help` and `man` you find them when you need them."
+        tests:
+          pass:
+            - run: cd workshop && cp -p logbook.txt done/
+            - run: cp -a ~/workshop/logbook.txt ~/workshop/done/logbook.txt
+            - run: cd workshop && cp logbook.txt done/ && touch -r logbook.txt done/logbook.txt
+            - run: cd workshop && cp logbook.txt done/ && cp -p logbook.txt done/
+            - run: cd workshop/done && cp --preserve=timestamps ../logbook.txt .
+            - before: rm -rf {home}/workshop/done && ln -s /tmp {home}/workshop/done
+              run: cd workshop && cp -pv logbook.txt done
+          fail:
+            - run: cd workshop && cp logbook.txt done/
+              feedback: 0
+            - run: cd workshop && cp -r logbook.txt done/
+              feedback: 0
+            - run: cd workshop && mv logbook.txt done/
+              feedback: 1
+            - run: cd workshop && cp -p logbook.txt logbook-copy.txt
+              feedback: none
+            - run: cd workshop && touch -r logbook.txt done/logbook.txt
+              feedback: none
+            - run: cd workshop && ln logbook.txt done/
+              feedback: none
+
+  # ---------------------------------------------------------------- 5.3 --
+  - id: move
+    title:
+      de: Verschieben und umbenennen
+      en: Moving and renaming
+    explain:
+      de: |
+        `mv` (*move*) verschiebt Dateien und Verzeichnisse. Die Regeln sind wie bei `cp`: zuerst die Quelle, zuletzt das Ziel. Ist das Ziel ein vorhandenes Verzeichnis, landet die Quelle darin. Sonst bekommt sie den neuen Namen – **Umbenennen** (englisch *rename*) ist unter Linux also Verschieben:
+
+        ```
+        {user}@rootcamp:~/workshop$ mv invoice.txt invoices/
+        {user}@rootcamp:~/workshop$ mv draft.txt letter.txt
+        {user}@rootcamp:~/workshop$ ls
+        invoices  letter.txt
+        ```
+
+        Am alten Ort ist die Quelle danach weg. Für Verzeichnisse braucht `mv` keine Option.
+
+        **Achtung:** `mv` und `cp` **überschreiben** (englisch *overwrite*) ein vorhandenes Ziel ohne Rückfrage. Der alte Inhalt ist dann weg. Zwei Optionen schützen dich davor:
+
+        | Option | Wirkung |
+        |---|---|
+        | `-i` (*interactive*) | fragt vorher, z. B. `mv: overwrite 'letter.txt'?` – antworte mit `y` (ja) oder `n` (nein) |
+        | `-n` (*no clobber*) | überschreibt nie; die Quelle bleibt dann einfach liegen |
+
+        `-i` gibt es auch bei `cp`.
+      en: |
+        `mv` (*move*) moves files and directories. The rules are the same as for `cp`: first the source, last the target. If the target is an existing directory, the source ends up inside it. Otherwise it gets the new name – so on Linux, **renaming** is moving:
+
+        ```
+        {user}@rootcamp:~/workshop$ mv invoice.txt invoices/
+        {user}@rootcamp:~/workshop$ mv draft.txt letter.txt
+        {user}@rootcamp:~/workshop$ ls
+        invoices  letter.txt
+        ```
+
+        Afterwards the source is gone from its old place. `mv` needs no option for directories.
+
+        **Careful:** `mv` and `cp` **overwrite** an existing target without asking. The old content is then gone. Two options protect you:
+
+        | Option | Effect |
+        |---|---|
+        | `-i` (*interactive*) | asks first, e.g. `mv: overwrite 'letter.txt'?` – answer `y` (yes) or `n` (no) |
+        | `-n` (*no clobber*) | never overwrites; the source simply stays where it is |
+
+        `cp` has `-i` as well.
+    more:
+      de: |
+        **Was `mv` wirklich tut:** Innerhalb desselben Dateisystems wird nichts kopiert. Linux trägt die Datei nur unter einem neuen Namen oder an einem neuen Ort ein. Deshalb ist `mv` auch bei riesigen Dateien sofort fertig, und Inhalt und Änderungszeit bleiben gleich.
+
+        **Sicherung beim Überschreiben:** `mv -b` (*backup*) löscht eine überschriebene Datei nicht, sondern hängt ein `~` an ihren Namen: Aus `letter.txt` wird `letter.txt~`.
+
+        **Kein Rückgängig:** Im Terminal gibt es keinen Befehl, der ein `mv` oder `cp` rückgängig macht.
+      en: |
+        **What `mv` really does:** within the same file system, nothing is copied. Linux only records the file under a new name or in a new place. That is why `mv` is finished at once even with huge files, and the content and modification time stay the same.
+
+        **A backup when overwriting:** `mv -b` (*backup*) does not delete an overwritten file but adds a `~` to its name: `letter.txt` becomes `letter.txt~`.
+
+        **No undo:** in the terminal there is no command that undoes an `mv` or `cp`.
+    glossary:
+      - term: overwrite
+        de: überschreiben – eine vorhandene Datei durch eine andere ersetzen. Der alte Inhalt ist danach weg.
+        en: To replace an existing file with another one. The old content is gone afterwards.
+      - term: rename
+        de: umbenennen – unter Linux mit `mv alter-name neuer-name`.
+        en: To give a file a new name – on Linux with `mv old-name new-name`.
+    reference:
+      - { cmd: "mv SOURCE TARGET", de: "benennt um; ist TARGET ein Verzeichnis, wird SOURCE hineingeschoben (move)", en: "renames; if TARGET is a directory, SOURCE is moved into it (move)" }
+      - { cmd: "mv FILE... DIR/", de: "verschiebt eine oder mehrere Dateien in ein Verzeichnis", en: "moves one or more files into a directory" }
+      - { cmd: "mv -i ... / cp -i ...", de: "fragt vor dem Überschreiben (interactive)", en: "asks before overwriting (interactive)" }
+      - { cmd: "mv -n ...", de: "überschreibt nie (no clobber)", en: "never overwrites (no clobber)" }
+    setup: |
+      empty_dir "$W"
+    tasks:
+      - id: move-file
+        goal:
+          de: |
+            In `~/workshop` liegt eine Rechnung herum. Verschiebe `invoice-0412.txt` mit `mv` in das Verzeichnis `invoices`. Danach zeigt `ls`: Die Rechnung liegt in `invoices`, aber nicht mehr in `~/workshop`.
+          en: |
+            There is an invoice lying around in `~/workshop`. Move `invoice-0412.txt` into the directory `invoices` with `mv`. Afterwards `ls` shows: the invoice is in `invoices`, but no longer in `~/workshop`.
+        setup: |
+          ensure_dir "$W"
+          for p in "$W"/[iI][nN][vV]*; do [ "$p" = "$W/invoices" ] || remove "$p"; done
+          empty_dir "$W/invoices"
+          for n in 0410 0411; do printf 'Invoice %s\nAmount: %s EUR\n' "$n" "$(rand_num 20 180)" | put_file "$W/invoices/invoice-$n.txt"; done
+          line="Invoice 0412 - code $(rand_code 6)"
+          printf '%s\nAmount: %s EUR\n' "$line" "$(rand_num 20 180)" | put_file "$W/invoice-0412.txt"
+          state_set m05-inv-line "$line"
+        objectives:
+          - text: { de: "`invoice-0412.txt` liegt in `invoices`", en: "`invoice-0412.txt` is in `invoices`" }
+            check: file_has_line "$W/invoices/invoice-0412.txt" "$(state_get m05-inv-line)"
+          - text: { de: "In `~/workshop` selbst liegt die Rechnung nicht mehr", en: "The invoice is no longer in `~/workshop` itself" }
+            check: test ! -e "$W/invoice-0412.txt" && ! grep -qsxF "$(state_get m05-inv-line)" "$W"/*
+        feedback:
+          - when: test -f "$W/invoice-0412.txt" && test -f "$W/invoices/invoice-0412.txt"
+            de: "`invoice-0412.txt` liegt jetzt in `invoices` **und** noch in `~/workshop` – das ist eine Kopie, keine Verschiebung."
+            en: "`invoice-0412.txt` is now in `invoices` **and** still in `~/workshop` – that is a copy, not a move."
+          - when: |
+              line=$(state_get m05-inv-line)
+              for f in "$W"/*; do
+                [ -f "$f" ] && [ "$f" != "$W/invoice-0412.txt" ] && file_has_line "$f" "$line" && exit 0
+              done
+              exit 1
+            de: "Die Rechnung liegt jetzt unter einem anderen Namen in `~/workshop`: Weil es kein Verzeichnis mit dem Zielnamen gab, hat `mv` die Datei umbenannt."
+            en: "The invoice is now in `~/workshop` under a different name: because there was no directory with the target name, `mv` renamed the file."
+          - when: |
+              line=$(state_get m05-inv-line)
+              for f in "$LL_HOME"/*; do
+                [ -f "$f" ] && changed_since_task "$f" && file_has_line "$f" "$line" && exit 0
+              done
+              exit 1
+            de: "Die Rechnung liegt jetzt direkt in deinem Home-Verzeichnis, zum Beispiel als Datei `~/invoices`. Gemeint ist das Verzeichnis `invoices` in `~/workshop`."
+            en: "The invoice is now directly in your home directory, for example as the file `~/invoices`. The directory meant is `invoices` in `~/workshop`."
+        hints:
+          - de: "`ls -l` zeigt die Rechnung und das Verzeichnis `invoices` (die Zeile mit `d`)."
+            en: "`ls -l` shows the invoice and the directory `invoices` (the line with `d`)."
+          - de: "Wie bei `cp`: `mv <Quelle> <Ziel>`. Ein `/` hinter dem Verzeichnisnamen zeigt, dass ein Verzeichnis gemeint ist."
+            en: "Just like `cp`: `mv <source> <target>`. A `/` after the directory name shows that a directory is meant."
+          - de: "`mv <Datei> <Verzeichnis>/` – im Verzeichnis `~/workshop`. Hat `mv` die Rechnung umbenannt? Dann verschiebe die umbenannte Datei nach `invoices/invoice-0412.txt`."
+            en: "`mv <file> <directory>/` – in the directory `~/workshop`. Did `mv` rename the invoice? Then move the renamed file to `invoices/invoice-0412.txt`."
+        solution:
+          commands: |
+            cd ~/workshop
+            mv invoice-0412.txt invoices/
+            ls invoices
+          note:
+            de: "Weil `invoices` ein Verzeichnis ist, landet die Datei darin – unter ihrem alten Namen. Am alten Ort ist sie weg."
+            en: "Because `invoices` is a directory, the file ends up inside it – under its old name. It is gone from its old place."
+        debrief:
+          de: "Der `/` am Ende (`invoices/`) schützt dich vor Tippfehlern: Bei `mv invoice-0412.txt invoce/` meldet `mv` einen Fehler (`Not a directory`), statt die Datei still umzubenennen."
+          en: "The `/` at the end (`invoices/`) protects you from typing mistakes: with `mv invoice-0412.txt invoce/`, `mv` reports an error (`Not a directory`) instead of silently renaming the file."
+        tests:
+          pass:
+            - run: cd workshop && mv invoice-0412.txt invoices/
+            - run: mv ~/workshop/invoice-0412.txt ~/workshop/invoices/invoice-0412.txt
+            - run: cd workshop/invoices && mv ../invoice-0412.txt .
+            - run: cd workshop && mv -v invoice-0412.txt {home}/workshop/invoices
+            - run: cd workshop && cp invoice-0412.txt invoices/ && mv invoice-0412.txt invoices/
+            - run: cd workshop && mv invoice-0412.txt invoice && mv invoice invoices/invoice-0412.txt
+            - before: rm -rf {home}/workshop/invoices && printf 'x\n' > {home}/workshop/invoices && printf 'Invoice 0412\n' > {home}/workshop/invoice
+              run: cd workshop && mv invoice-0412.txt invoices/
+          fail:
+            - run: cd workshop && cp invoice-0412.txt invoices/
+              feedback: 0
+            - run: cd workshop && mv invoice-0412.txt invoice
+              feedback: 1
+            - run: cd workshop && mv invoice-0412.txt invoices.txt
+              feedback: 1
+            - run: rm -f ~/invoices; mv workshop/invoice-0412.txt ~/invoices
+              feedback: 2
+            - run: cd workshop && mv invoice-0412.txt invoce/
+              feedback: none
+            - run: cd workshop && mv invoices/ invoice-0412.txt
+              feedback: none
+            - before: "printf 'Invoice 0412 - code OLD234\\nAmount: 90 EUR\\n' > {home}/invoices && chown {user}:{user} {home}/invoices"
+              run: ls ~/workshop
+              feedback: none
+
+      - id: rename
+        goal:
+          de: |
+            Räume auf: Benenne das Verzeichnis `pics` in `photos` um und die Datei `notes.txt` in `customer-notes.txt`.
+          en: |
+            Tidy up: rename the directory `pics` to `photos` and the file `notes.txt` to `customer-notes.txt`.
+        setup: |
+          ensure_dir "$W"
+          m05_clear "$W" pics photos notes.txt 'customer*notes*'
+          n=$(rand_num 3 5)
+          for i in $(seq 1 "$n"); do head -c 400 /dev/urandom | base64 | put_file "$W/pics/bike-0$i.jpg"; done
+          m05_remember_tree "$W/pics" m05-pics
+          printf '%s %s wants the bike back by %s. Code %s\n' "$(rand_pick Mrs Mr)" "$(rand_pick Novak Rossi Schulz Weber Lange)" \
+            "$(rand_pick Monday Tuesday Thursday Friday)" "$(rand_code 6)" | put_file "$W/notes.txt"
+          m05_remember "$W/notes.txt" m05-notes
+        objectives:
+          - text: { de: "Das Verzeichnis `pics` heißt jetzt `photos`", en: "The directory `pics` is now called `photos`" }
+            check: test ! -e "$W/pics" && m05_same_tree "$W/photos" m05-pics
+          - text: { de: "Die Datei `notes.txt` heißt jetzt `customer-notes.txt`", en: "The file `notes.txt` is now called `customer-notes.txt`" }
+            check: test ! -e "$W/notes.txt" && m05_same "$W/customer-notes.txt" m05-notes
+        feedback:
+          - when: test -d "$W/photos/pics"
+            de: "`pics` liegt jetzt **in** `photos`: Weil es `photos` schon gab, hat `mv` das Verzeichnis hineingeschoben, statt es umzubenennen."
+            en: "`pics` is now **inside** `photos`: because `photos` already existed, `mv` moved the directory into it instead of renaming it."
+          - when: '{ test -e "$W/pics" && test -e "$W/photos"; } || { test -e "$W/notes.txt" && test -e "$W/customer-notes.txt"; }'
+            de: "Alter und neuer Name stehen nebeneinander, zum Beispiel `pics` und `photos`. Nach dem Umbenennen gibt es den alten Namen nicht mehr."
+            en: "The old and the new name are side by side, for example `pics` and `photos`. After renaming, the old name no longer exists."
+          - when: find "$W" -maxdepth 1 \( -iname photos -o -iname 'customer*notes*' \) ! -name photos ! -name customer-notes.txt | grep -q .
+            de: "Ein neuer Name ist anders geschrieben, zum Beispiel `Photos` oder `customer_notes.txt`. Für Linux zählt jedes Zeichen."
+            en: "A new name is spelled differently, for example `Photos` or `customer_notes.txt`. For Linux, every character counts."
+        hints:
+          - de: "Umbenennen heißt unter Linux: an einen neuen Namen verschieben. Du brauchst also denselben Befehl wie zum Verschieben."
+            en: "On Linux, renaming means: moving to a new name. So you need the same command as for moving."
+          - de: "`mv <alter Name> <neuer Name>` – für Verzeichnisse genauso wie für Dateien, ohne Option. Den neuen Namen darf es noch nicht geben."
+            en: "`mv <old name> <new name>` – for directories just like for files, without an option. The new name must not exist yet."
+          - de: "Liegt etwas falsch? *Aufgabe → Aufgabe neu vorbereiten* stellt den Anfangszustand wieder her."
+            en: "Is something in the wrong place? *Task → Re-prepare task* restores the initial state."
+        solution:
+          commands: |
+            cd ~/workshop
+            mv pics photos
+            mv notes.txt customer-notes.txt
+            ls
+          note:
+            de: "Weil es `photos` und `customer-notes.txt` noch nicht gab, benennt `mv` um. Gäbe es `photos` schon als Verzeichnis, würde `mv` `pics` hineinschieben."
+            en: "Because `photos` and `customer-notes.txt` did not exist yet, `mv` renames. If `photos` already existed as a directory, `mv` would move `pics` into it."
+        debrief:
+          de: "Prüfe vor dem Umbenennen mit `ls`, ob es den neuen Namen schon gibt. Sonst wird ein Verzeichnis hineingeschoben – und eine Datei überschrieben. Das zeigt die nächste Aufgabe."
+          en: "Before renaming, check with `ls` whether the new name already exists. Otherwise a directory is moved into it – and a file is overwritten. The next task shows that."
+        tests:
+          pass:
+            - run: cd workshop && mv pics photos && mv notes.txt customer-notes.txt
+            - run: mv ~/workshop/pics ~/workshop/photos; mv ~/workshop/notes.txt ~/workshop/customer-notes.txt
+            - run: cd workshop && cp -r pics photos && rm -r pics && cp notes.txt customer-notes.txt && rm notes.txt
+            - run: cd workshop && mv pics/ photos/ && mv -i notes.txt customer-notes.txt
+            - run: cd workshop && mv notes.txt ./customer-notes.txt && mv {home}/workshop/pics photos
+            - before: mkdir -p {home}/workshop/photos/old {home}/workshop/Photos && printf 'x\n' > {home}/workshop/customer_notes.txt
+              run: cd workshop && mv pics photos && mv notes.txt customer-notes.txt
+          fail:
+            - run: cd workshop && mkdir photos && mv pics photos && mv notes.txt customer-notes.txt
+              feedback: 0
+            - run: cd workshop && cp -r pics photos && mv notes.txt customer-notes.txt
+              feedback: 1
+            - run: cd workshop && mv pics photos && cp notes.txt customer-notes.txt
+              feedback: 1
+            - run: cd workshop && mv pics Photos && mv notes.txt customer_notes.txt
+              feedback: 2
+            - run: cd workshop && mv pics photos
+              feedback: none
+            - run: cd workshop && mv photos pics; mv customer-notes.txt notes.txt
+              feedback: none
+
+      - id: overwrite
+        goal:
+          de: |
+            Im Verzeichnis `letters` liegen die Briefe `draft.txt` und `final.txt`, jeder mit einem Code. Sieh dir beide mit `cat` an. Führe dann `mv letters/draft.txt letters/final.txt` aus. Welcher Code steht **jetzt** in `final.txt`?
+          en: |
+            In the directory `letters` there are the letters `draft.txt` and `final.txt`, each with a code. Look at both with `cat`. Then run `mv letters/draft.txt letters/final.txt`. Which code is in `final.txt` **now**?
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/letters"
+          d=$(rand_code 6); f=$(rand_code 6)
+          while [ "$d" = "$f" ]; do f=$(rand_code 6); done
+          printf 'Dear %s,\nyour bike is ready.\nCode: %s\n' "$(rand_pick 'Mr Novak' 'Mrs Rossi' 'Mr Weber')" "$d" | put_file "$W/letters/draft.txt"
+          printf 'Dear %s,\nthank you for your order.\nCode: %s\n' "$(rand_pick 'Mrs Lange' 'Mr Klein' 'Mrs Wolf')" "$f" | put_file "$W/letters/final.txt"
+          state_set m05-draft-code "$d"
+          state_set m05-final-code "$f"
+        objectives:
+          - text: { de: "Code, der jetzt in `final.txt` steht", en: "Code that is in `final.txt` now" }
+            answer: true
+            check: |
+              d=$(state_get m05-draft-code); answer_is_i "$d" "Code: $d" "Code:$d" "Code $d"
+          - text: { de: "`draft.txt` ist nach `final.txt` verschoben", en: "`draft.txt` has been moved to `final.txt`" }
+            check: |
+              test ! -e "$W/letters/draft.txt" && file_has_line "$W/letters/final.txt" "Code: $(state_get m05-draft-code)"
+        feedback:
+          - when: test ! -e "$W/letters/final.txt" && test -e "$W/letters/draft.txt"
+            de: "`final.txt` gibt es nicht mehr: Das `mv` lief in die andere Richtung. Zuerst kommt die Quelle, dann das Ziel."
+            en: "`final.txt` no longer exists: the `mv` went the other way. The source comes first, then the target."
+          - when: |
+              f=$(state_get m05-final-code); answer_is_i "$f" "Code: $f" "Code:$f" "Code $f"
+            de: "Das war der Code, der **vor** dem `mv` in `final.txt` stand."
+            en: "That was the code that was in `final.txt` **before** the `mv`."
+        hints:
+          - de: "Erst `cat letters/draft.txt` und `cat letters/final.txt`. Dann das `mv`. Dann noch einmal `cat letters/final.txt`."
+            en: "First `cat letters/draft.txt` and `cat letters/final.txt`. Then the `mv`. Then `cat letters/final.txt` once more."
+          - de: "`mv` hat nicht gefragt und nichts gemeldet. Was ist wohl mit dem alten Inhalt von `final.txt` passiert?"
+            en: "`mv` did not ask and printed nothing. What do you think happened to the old content of `final.txt`?"
+          - de: "Lief das `mv` in die falsche Richtung, oder fehlt ein Brief? Dann stellt *Aufgabe → Aufgabe neu vorbereiten* die Briefe wieder her."
+            en: "Did the `mv` go the wrong way, or is a letter missing? Then *Task → Re-prepare task* restores the letters."
+        solution:
+          commands: |
+            cd ~/workshop
+            cat letters/draft.txt letters/final.txt
+            mv letters/draft.txt letters/final.txt
+            cat letters/final.txt
+          note:
+            de: "`mv` hat `final.txt` ohne Rückfrage ersetzt. Der alte Inhalt ist verloren – es gibt keinen Papierkorb, aus dem du ihn zurückholen könntest."
+            en: "`mv` replaced `final.txt` without asking. The old content is lost – there is no trash from which you could get it back."
+        debrief:
+          de: "Genauso überschreibt `cp` ein vorhandenes Ziel. Bist du nicht sicher, ob es das Ziel schon gibt: vorher `ls` – oder `-i` bzw. `-n` aus der Erklärung. Das übst du als Nächstes."
+          en: "`cp` overwrites an existing target in the same way. If you are not sure whether the target exists: `ls` first – or `-i` or `-n` from the explanation. You will practise that next."
+        tests:
+          pass:
+            - { run: "cd workshop && mv letters/draft.txt letters/final.txt", answer_cmd: "state_get m05-draft-code" }
+            - { run: "cd workshop/letters && mv draft.txt final.txt", answer_cmd: "sed -n 's/^Code: //p' {home}/workshop/letters/final.txt" }
+            - { run: "cd workshop/letters && cp draft.txt final.txt && rm draft.txt", answer_cmd: "state_get m05-draft-code | tr A-Z a-z" }
+            - { run: "mv ~/workshop/letters/draft.txt ~/workshop/letters/final.txt && cat ~/workshop/letters/final.txt", answer_cmd: "grep '^Code:' {home}/workshop/letters/final.txt" }
+            - { run: "cd workshop && mv -v letters/draft.txt letters/final.txt", answer_cmd: "echo \"code:$(state_get m05-draft-code)\"" }
+          fail:
+            - { run: "cat workshop/letters/draft.txt", answer_cmd: "state_get m05-draft-code", feedback: none }
+            - { run: "cd workshop && cp letters/draft.txt letters/final.txt", answer_cmd: "state_get m05-draft-code", feedback: none }
+            - { run: "cd workshop && mv letters/draft.txt letters/final.txt", answer_cmd: "state_get m05-final-code", feedback: 1 }
+            - { run: "cd workshop && mv letters/final.txt letters/draft.txt", answer_cmd: "state_get m05-final-code", feedback: 0 }
+
+      - id: no-clobber
+        goal:
+          de: |
+            Neue Fotos sind angekommen. Verschiebe `bike-03.jpg`, `bike-04.jpg` und `bike-05.jpg` aus `incoming` nach `photos`. Ein `bike-03.jpg` gibt es in `photos` aber schon – es darf **nicht** überschrieben werden. Nutze `mv` mit einer Option aus der Erklärung.
+          en: |
+            New photos have arrived. Move `bike-03.jpg`, `bike-04.jpg` and `bike-05.jpg` from `incoming` to `photos`. But there already is a `bike-03.jpg` in `photos` – it must **not** be overwritten. Use `mv` with an option from the explanation.
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/photos"
+          empty_dir "$W/incoming"
+          for i in 1 2 3; do head -c 500 /dev/urandom | base64 | put_file "$W/photos/bike-0$i.jpg"; done
+          for i in 3 4 5; do head -c 500 /dev/urandom | base64 | put_file "$W/incoming/bike-0$i.jpg"; done
+          m05_remember "$W/photos/bike-03.jpg" m05-old3
+          m05_remember "$W/incoming/bike-03.jpg" m05-new3
+          m05_remember "$W/incoming/bike-04.jpg" m05-new4
+          m05_remember "$W/incoming/bike-05.jpg" m05-new5
+        objectives:
+          - text: { de: "`bike-04.jpg` und `bike-05.jpg` sind nach `photos` verschoben", en: "`bike-04.jpg` and `bike-05.jpg` have been moved to `photos`" }
+            check: |
+              m05_same "$W/photos/bike-04.jpg" m05-new4 && m05_same "$W/photos/bike-05.jpg" m05-new5 &&
+                test ! -e "$W/incoming/bike-04.jpg" && test ! -e "$W/incoming/bike-05.jpg"
+          - text: { de: "Das alte `photos/bike-03.jpg` ist nicht überschrieben", en: "The old `photos/bike-03.jpg` has not been overwritten" }
+            check: m05_same "$W/photos/bike-03.jpg" m05-old3
+        feedback:
+          - when: m05_same "$W/photos/bike-03.jpg~" m05-old3
+            de: "Das alte Foto heißt jetzt `bike-03.jpg~`: `mv -b` hat es beim Überschreiben gesichert. Es soll aber unter seinem Namen bleiben."
+            en: "The old photo is now called `bike-03.jpg~`: `mv -b` backed it up when overwriting. But it should keep its name."
+          - when: m05_same "$W/photos/bike-03.jpg" m05-new3
+            de: "`photos/bike-03.jpg` wurde überschrieben: Jetzt steckt das neue Foto darin, das alte ist weg."
+            en: "`photos/bike-03.jpg` has been overwritten: it now holds the new photo, the old one is gone."
+          - when: '{ test -e "$W/photos/bike-04.jpg" && test -e "$W/incoming/bike-04.jpg"; } || { test -e "$W/photos/bike-05.jpg" && test -e "$W/incoming/bike-05.jpg"; }'
+            de: "Ein neues Foto liegt jetzt in `photos` **und** noch in `incoming` – das ist eine Kopie. Nach dem Verschieben ist es am alten Ort weg."
+            en: "A new photo is now in `photos` **and** still in `incoming` – that is a copy. After a move, it is gone from its old place."
+        hints:
+          - de: "Vergleiche mit `ls incoming photos` die Namen. Welcher kommt in beiden Verzeichnissen vor?"
+            en: "Compare the names with `ls incoming photos`. Which one appears in both directories?"
+          - de: "`mv -n` überschreibt nie. `mv -i` fragt bei jedem vorhandenen Ziel; dann antwortest du mit `n` und [[Enter]]."
+            en: "`mv -n` never overwrites. `mv -i` asks for every existing target; then you answer `n` and [[Enter]]."
+          - de: "`mv -n incoming/<Datei1> incoming/<Datei2> incoming/<Datei3> photos/`. Ist das alte Foto schon überschrieben? Dann legt *Aufgabe → Aufgabe neu vorbereiten* die Übungsfotos neu an."
+            en: "`mv -n incoming/<file1> incoming/<file2> incoming/<file3> photos/`. Has the old photo already been overwritten? Then *Task → Re-prepare task* creates the practice photos again."
+        solution:
+          commands: |
+            cd ~/workshop
+            mv -nv incoming/bike-03.jpg incoming/bike-04.jpg incoming/bike-05.jpg photos/
+            ls incoming photos
+          note:
+            de: "`-n` verschiebt `bike-04.jpg` und `bike-05.jpg` und lässt `bike-03.jpg` in `incoming` liegen; `-v` meldet nur, was wirklich verschoben wurde. Mit `mv -i` und der Antwort `n` geht es auch – oder du verschiebst nur die beiden neuen Dateien."
+            en: "`-n` moves `bike-04.jpg` and `bike-05.jpg` and leaves `bike-03.jpg` in `incoming`; `-v` only reports what was really moved. `mv -i` with the answer `n` works, too – or you move only the two new files."
+        debrief:
+          de: "`-n` ist gut, wenn sicher nichts überschrieben werden soll. `-i` ist gut, wenn du von Fall zu Fall entscheiden willst. In Skripten nimmt man `-n`, denn dort kann niemand eine Frage beantworten."
+          en: "`-n` is good when nothing at all may be overwritten. `-i` is good when you want to decide case by case. In scripts people use `-n`, because nobody is there to answer a question."
+        tests:
+          pass:
+            - run: cd workshop && mv -n incoming/bike-03.jpg incoming/bike-04.jpg incoming/bike-05.jpg photos/
+            - run: 'cd workshop && printf "n\n" | mv -i incoming/bike-03.jpg photos/; mv incoming/bike-04.jpg incoming/bike-05.jpg photos/'
+            - run: cd workshop && mv incoming/bike-04.jpg photos/ && mv incoming/bike-05.jpg photos/
+            - run: cd workshop/incoming && mv -nv bike-0*.jpg ../photos/
+            - run: mv --no-clobber ~/workshop/incoming/bike-03.jpg ~/workshop/incoming/bike-04.jpg ~/workshop/incoming/bike-05.jpg {home}/workshop/photos
+            - run: cd workshop && mv incoming/bike-03.jpg photos/bike-03-new.jpg && mv incoming/bike-04.jpg incoming/bike-05.jpg photos/
+            - run: cd workshop && mv --update=none incoming/*.jpg photos/
+            - before: rm -rf {home}/workshop/photos && ln -s /tmp {home}/workshop/photos
+              run: cd workshop && mv -n incoming/bike-03.jpg incoming/bike-04.jpg incoming/bike-05.jpg photos/
+          fail:
+            - run: cd workshop && mv -b incoming/bike-03.jpg incoming/bike-04.jpg incoming/bike-05.jpg photos/
+              feedback: 0
+            - run: cd workshop && mv incoming/bike-03.jpg incoming/bike-04.jpg incoming/bike-05.jpg photos/
+              feedback: 1
+            - run: cd workshop && yes | mv -i incoming/bike-03.jpg incoming/bike-04.jpg incoming/bike-05.jpg photos/
+              feedback: 1
+            - run: cd workshop && cp -n incoming/bike-03.jpg incoming/bike-04.jpg incoming/bike-05.jpg photos/
+              feedback: 2
+            - run: cd workshop && mv -n incoming/bike-04.jpg photos/
+              feedback: none
+
+  # ---------------------------------------------------------------- 5.4 --
+  - id: delete
+    title:
+      de: Sicher löschen
+      en: Deleting safely
+    explain:
+      de: |
+        `rm` (*remove*) löscht Dateien, `rmdir` (*remove directory*) löscht leere Verzeichnisse:
+
+        ```
+        {user}@rootcamp:~/workshop$ ls
+        empty-box  old-notes.txt  prices.txt
+        {user}@rootcamp:~/workshop$ rm old-notes.txt
+        {user}@rootcamp:~/workshop$ rmdir empty-box
+        {user}@rootcamp:~/workshop$ ls
+        prices.txt
+        ```
+
+        **Gelöscht ist gelöscht.** Im Terminal gibt es keinen Papierkorb (englisch *trash*) und kein Rückgängig. Gewöhne dir deshalb zwei Dinge an:
+
+        1. Prüfe vorher mit `pwd` und `ls`, wo du bist und was du löschst.
+        2. Im Zweifel nimm `rm -i`: Dann fragt `rm` bei jeder Datei nach (`y` oder `n`).
+
+        Ein Verzeichnis mit Inhalt löscht `rm -r` (*recursive*) – mit allem, was darin liegt, ohne Rückfrage. Sieh dir vorher mit `ls -R` an, was alles darin ist.
+
+        `rm -f` (*force*, erzwingen) fragt nie nach und schweigt, wenn es eine Datei gar nicht gibt. Nimm es nur, wenn du genau weißt, was du tust.
+      en: |
+        `rm` (*remove*) deletes files, `rmdir` (*remove directory*) deletes empty directories:
+
+        ```
+        {user}@rootcamp:~/workshop$ ls
+        empty-box  old-notes.txt  prices.txt
+        {user}@rootcamp:~/workshop$ rm old-notes.txt
+        {user}@rootcamp:~/workshop$ rmdir empty-box
+        {user}@rootcamp:~/workshop$ ls
+        prices.txt
+        ```
+
+        **Deleted is deleted.** In the terminal there is no trash and no undo. So get used to two things:
+
+        1. Check first with `pwd` and `ls` where you are and what you delete.
+        2. When in doubt, use `rm -i`: then `rm` asks for every file (`y` or `n`).
+
+        `rm -r` (*recursive*) deletes a directory with contents – with everything inside it, without asking. Look at what is inside with `ls -R` first.
+
+        `rm -f` (*force*) never asks and stays silent if a file does not exist at all. Only use it when you know exactly what you are doing.
+    more:
+      de: |
+        **Warum kein Papierkorb?** Einen Papierkorb haben nur grafische Dateimanager. `rm` entfernt den Namen sofort. `rm --help` sagt dazu: Teile des Inhalts lassen sich vielleicht wiederherstellen – mit genug Fachwissen und Zeit. Verlass dich nicht darauf.
+
+        **Neu vorbereiten ist kein Rückgängig:** *Aufgabe → Aufgabe neu vorbereiten* legt nur die Übungsdateien einer Aufgabe neu an. Für deine eigenen Dateien gibt es so etwas nicht.
+
+        **`rm -f` und Tippfehler:** Gibt es eine Datei nicht, meldet `rm -f` nichts, und sein Exit-Status ist trotzdem `0`. Einen Tippfehler im Namen bemerkst du so nicht. Andere Fehler meldet `rm -f` weiterhin, zum Beispiel `Is a directory`.
+
+        **Und deine Windows-Dateien?** Dieses Linux läuft in einer virtuellen Maschine und sieht deine Windows-Laufwerke nicht. Was du hier löschst, fehlt also nur in diesem Linux. Auf einem echten Linux-Rechner gilt aber dasselbe wie hier: Was `rm` löscht, ist weg.
+      en: |
+        **Why no trash?** Only graphical file managers have a trash. `rm` removes the name at once. `rm --help` says: some of the content might be recovered – given enough expertise and time. Do not rely on it.
+
+        **Re-preparing is not an undo:** *Task → Re-prepare task* only creates a task's practice files again. There is nothing like that for your own files.
+
+        **`rm -f` and typos:** if a file does not exist, `rm -f` prints nothing, and its exit status is still `0`. So you do not notice a typo in the name. `rm -f` still reports other errors, for example `Is a directory`.
+
+        **And your Windows files?** This Linux runs in a virtual machine and does not see your Windows drives. So what you delete here is missing only in this Linux. On a real Linux computer, however, the same applies as here: what `rm` deletes is gone.
+    glossary:
+      - term: trash
+        de: Papierkorb – ein Ordner für gelöschte Dateien in grafischen Oberflächen. Im Terminal gibt es keinen – was `rm` löscht, ist weg.
+        en: A folder for deleted files in graphical desktops. The terminal has none – what `rm` deletes is gone.
+      - term: force
+        de: "erzwingen – bei `rm -f`: ohne Rückfrage löschen und Namen, die es nicht gibt, still übergehen."
+        en: "With `rm -f`: delete without asking and silently skip names that do not exist."
+    reference:
+      - { cmd: "rm FILE...", de: "löscht Dateien – endgültig (remove)", en: "deletes files – for good (remove)" }
+      - { cmd: "rm -i FILE...", de: "fragt vor jedem Löschen (interactive)", en: "asks before every deletion (interactive)" }
+      - { cmd: "rm -r DIR", de: "löscht ein Verzeichnis mit allem Inhalt (recursive)", en: "deletes a directory with all its contents (recursive)" }
+      - { cmd: "rm -f FILE", de: "fragt nie, schweigt bei fehlenden Dateien (force) – Vorsicht!", en: "never asks, silent about missing files (force) – careful!" }
+      - { cmd: "rmdir DIR", de: "löscht ein leeres Verzeichnis (remove directory)", en: "deletes an empty directory (remove directory)" }
+    setup: |
+      empty_dir "$W"
+    tasks:
+      - id: remove-files
+        goal:
+          de: |
+            Im Verzeichnis `~/workshop/old` liegen alte Angebote. Lösche mit `rm` die Dateien `quote-2019.txt` und `quote-2020.txt`. `quote-2026.txt` bleibt. Prüfe vorher mit `pwd` und `ls`, wo du bist und was dort liegt.
+          en: |
+            In the directory `~/workshop/old` there are old quotes. Delete the files `quote-2019.txt` and `quote-2020.txt` with `rm`. `quote-2026.txt` stays. Check first with `pwd` and `ls` where you are and what is there.
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/old"
+          for y in 2019 2020; do printf 'Quote %s\nNew wheel: %s EUR\n' "$y" "$(rand_num 60 140)" | put_file "$W/old/quote-$y.txt"; done
+          printf 'Quote 2026 - code %s\nNew wheel: %s EUR\n' "$(rand_code 6)" "$(rand_num 60 140)" | put_file "$W/old/quote-2026.txt"
+          m05_remember "$W/old/quote-2026.txt" m05-q2026
+        objectives:
+          - text: { de: "`quote-2019.txt` und `quote-2020.txt` sind gelöscht", en: "`quote-2019.txt` and `quote-2020.txt` are deleted" }
+            check: test ! -e "$W/old/quote-2019.txt" && test ! -e "$W/old/quote-2020.txt"
+          - text: { de: "`quote-2026.txt` ist noch da", en: "`quote-2026.txt` is still there" }
+            check: m05_same "$W/old/quote-2026.txt" m05-q2026
+        feedback:
+          - when: test ! -e "$W/old/quote-2026.txt"
+            de: "`quote-2026.txt` ist gelöscht – diese Datei sollte bleiben."
+            en: "`quote-2026.txt` is deleted – that file should have stayed."
+        hints:
+          - de: "`ls old` zeigt die drei Dateien. Zwei davon sollen weg."
+            en: "`ls old` shows the three files. Two of them should go."
+          - de: "`rm` bekommt die Dateien als Argumente: `rm old/<Datei1> old/<Datei2>`."
+            en: "`rm` gets the files as arguments: `rm old/<file1> old/<file2>`."
+          - de: "Ist `quote-2026.txt` schon weg? Dann legt *Aufgabe → Aufgabe neu vorbereiten* die Dateien neu an."
+            en: "Is `quote-2026.txt` already gone? Then *Task → Re-prepare task* creates the files again."
+        solution:
+          commands: |
+            cd ~/workshop
+            ls old
+            rm old/quote-2019.txt old/quote-2020.txt
+            ls old
+          note:
+            de: "`rm` meldet nichts, wenn es klappt. Das zweite `ls` zeigt: Nur `quote-2026.txt` ist übrig."
+            en: "`rm` prints nothing when it works. The second `ls` shows: only `quote-2026.txt` is left."
+        debrief:
+          de: "Gewöhne dir die Reihenfolge `ls` – `rm` – `ls` an: Vorher siehst du, was du löschst, nachher, was übrig ist."
+          en: "Get used to the order `ls` – `rm` – `ls`: before, you see what you delete; afterwards, what is left."
+        tests:
+          pass:
+            - run: cd workshop && rm old/quote-2019.txt old/quote-2020.txt
+            - run: 'cd workshop/old && printf "y\ny\n" | rm -i quote-2019.txt quote-2020.txt'
+            - run: rm ~/workshop/old/quote-2019.txt; rm -v ~/workshop/old/quote-2020.txt
+            - run: cd workshop/old && pwd && ls && rm ./quote-2020.txt {home}/workshop/old/quote-2019.txt && ls
+            - before: rm -rf {home}/workshop/old && printf 'x\n' > {home}/workshop/old
+              run: cd workshop && rm old/quote-2019.txt old/quote-2020.txt
+          fail:
+            - run: 'cd workshop/old && printf "y\nn\n" | rm -i quote-2019.txt quote-2020.txt'
+              feedback: none
+            - run: cd workshop && rm old/quote-2019 old/quote-2020
+              feedback: none
+            - run: cd workshop && rm old/quote-2019.txt
+              feedback: none
+            - run: cd workshop && rm old/quote-2019.txt old/quote-2020.txt old/quote-2026.txt
+              feedback: 0
+            - run: cd workshop && rm -r old
+              feedback: 0
+
+      - id: empty-dirs
+        goal:
+          de: |
+            Lösche mit `rmdir` die leeren Verzeichnisse `empty-box` und `spare-parts`. Versuche danach auch `rmdir old-website` und lies die Meldung. Welchen **Grund** nennt sie?
+          en: |
+            Delete the empty directories `empty-box` and `spare-parts` with `rmdir`. Then also try `rmdir old-website` and read the message. Which **reason** does it give?
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/empty-box"
+          empty_dir "$W/spare-parts"
+          empty_dir "$W/old-website"
+          printf '<html><body><h1>Spoke and Chain 2019</h1></body></html>\n' | put_file "$W/old-website/index.html"
+          printf 'h1 { color: red; }\n' | put_file "$W/old-website/style.css"
+        objectives:
+          - text: { de: "`empty-box` und `spare-parts` sind gelöscht", en: "`empty-box` and `spare-parts` are deleted" }
+            check: test ! -e "$W/empty-box" && test ! -e "$W/spare-parts"
+          - text: { de: "Grund aus der Meldung von `rmdir old-website`", en: "Reason from the message of `rmdir old-website`" }
+            answer: true
+            check: answer_is_i "Directory not empty" "Directory not empty."
+        feedback:
+          - when: answer_matches_i 'rmdir|failed|old-website'
+            de: "Deine Antwort enthält auch Programm oder Objekt der Meldung. Gesucht ist nur der Grund – der Teil nach dem **letzten** Doppelpunkt."
+            en: "Your answer also contains the program or the object of the message. Only the reason is wanted – the part after the **last** colon."
+          - when: answer_is_i "Is a directory" "Is a directory."
+            de: "Diese Meldung kommt von `rm`. Gesucht ist die Meldung von `rmdir old-website`."
+            en: "This message comes from `rm`. The message of `rmdir old-website` is wanted."
+          - when: answer_is_i "No such file or directory" "No such file or directory."
+            de: "Diese Meldung kommt, wenn es den Namen gar nicht gibt – zum Beispiel nach einem Tippfehler. Gesucht ist der Grund, den `rmdir` für das volle Verzeichnis `old-website` nennt."
+            en: "This message appears when the name does not exist at all – after a typing mistake, for example. The reason wanted is the one `rmdir` gives for the full directory `old-website`."
+        hints:
+          - de: "`rmdir` bekommt die Namen der Verzeichnisse als Argumente – auch mehrere auf einmal."
+            en: "`rmdir` gets the names of the directories as arguments – several at once, too."
+          - de: "Die Meldung von `rmdir old-website` hat drei Teile: Programm, Objekt und Grund. Der Grund steht nach dem letzten Doppelpunkt."
+            en: "The message of `rmdir old-website` has three parts: program, object and reason. The reason comes after the last colon."
+        solution:
+          commands: |
+            cd ~/workshop
+            rmdir empty-box spare-parts
+            rmdir old-website
+          note:
+            de: "`rmdir: failed to remove 'old-website': Directory not empty` – `rmdir` löscht nur leere Verzeichnisse. So nimmt es nie aus Versehen Dateien mit."
+            en: "`rmdir: failed to remove 'old-website': Directory not empty` – `rmdir` only deletes empty directories. So it never takes files with it by mistake."
+        debrief:
+          de: "Diese Vorsicht macht `rmdir` zu einem sicheren Werkzeug: Liegt noch etwas im Verzeichnis, passiert nichts. Wie du ein volles Verzeichnis löschst, zeigt die nächste Aufgabe."
+          en: "This caution makes `rmdir` a safe tool: if there is still something in the directory, nothing happens. The next task shows how to delete a full directory."
+        tests:
+          pass:
+            - { run: "cd workshop && rmdir empty-box spare-parts; rmdir old-website", answer: "Directory not empty" }
+            - { run: "rmdir ~/workshop/empty-box && rm -d ~/workshop/spare-parts", answer: "directory not empty" }
+            - { run: "cd workshop && rmdir -v spare-parts/ empty-box/", answer: " Directory not empty. " }
+            - { run: "rmdir {home}/workshop/empty-box workshop/spare-parts", answer: "DIRECTORY NOT EMPTY" }
+            - { before: "mkdir -p {home}/workshop/empty-box/old && touch {home}/workshop/empty-box/.hidden", run: "cd workshop && rmdir empty-box spare-parts", answer: "Directory not empty" }
+          fail:
+            - { run: "cd workshop && rmdir empty-box", answer: "Directory not empty", feedback: none }
+            - { run: "cd workshop && rmdir empty-box spare-parts", answer: "rmdir: failed to remove 'old-website'", feedback: 0 }
+            - { run: "cd workshop && rmdir empty-box spare-parts", answer: "rmdir: failed to remove 'old-website': Directory not empty", feedback: 0 }
+            - { run: "cd workshop && rmdir empty-box spare-parts", answer: "Is a directory", feedback: 1 }
+            - { run: "cd workshop && rmdir empty-box spare-parts", answer: "No such file or directory", feedback: 2 }
+
+      - id: remove-tree
+        goal:
+          de: |
+            Die alte Website `old-website` soll ganz weg. Probiere zuerst `rm old-website` und lies die Meldung. Sieh dir dann mit `ls -R` an, was du löschen wirst: Wie viele **Dateien** liegen in `old-website` und seinen Unterverzeichnissen? Trag die Zahl ein. Lösche danach `old-website` mit allem Inhalt. `website` bleibt.
+          en: |
+            The old website `old-website` should go completely. First try `rm old-website` and read the message. Then look at what you are going to delete with `ls -R`: how many **files** are in `old-website` and its subdirectories? Enter the number. Then delete `old-website` with all its contents. `website` stays.
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/website"
+          printf '<html><body><h1>Spoke and Chain</h1><p>Code %s</p></body></html>\n' "$(rand_code 6)" | put_file "$W/website/index.html"
+          head -c 400 /dev/urandom | base64 | put_file "$W/website/images/logo.png"
+          m05_remember_tree "$W/website" m05-site2
+          empty_dir "$W/old-website"
+          printf '<html><body><h1>Spoke and Chain 2019</h1></body></html>\n' | put_file "$W/old-website/index.html"
+          n=1
+          for c in $(shuf -n "$(rand_num 1 2)" -e style.css print.css); do printf 'h1 { color: red; }\n' | put_file "$W/old-website/css/$c"; n=$((n + 1)); done
+          for i in $(seq 1 "$(rand_num 2 5)"); do head -c 300 /dev/urandom | base64 | put_file "$W/old-website/images/photo-$i.jpg"; n=$((n + 1)); done
+          state_set m05-old-n "$n"
+          state_set m05-old-all "$((n + 2))"
+        objectives:
+          - text: { de: "Anzahl der Dateien in `old-website`", en: "Number of files in `old-website`" }
+            answer: true
+            check: answer_is_number "$(state_get m05-old-n)"
+          - text: { de: "`old-website` ist gelöscht", en: "`old-website` is deleted" }
+            check: test ! -e "$W/old-website"
+          - text: { de: "`website` ist unverändert", en: "`website` is unchanged" }
+            check: m05_same_tree "$W/website" m05-site2
+        feedback:
+          - when: '! m05_same_tree "$W/website" m05-site2'
+            de: "`website` hat sich verändert oder ist weg. Das ist die aktuelle Website – sie sollte bleiben."
+            en: "`website` has changed or is gone. That is the current website – it should have stayed."
+          - when: answer_is_number "$(state_get m05-old-all)"
+            de: "Das ist mehr als die Zahl der Dateien: Die Verzeichnisse `css` und `images` zählen hier nicht mit."
+            en: "That is more than the number of files: the directories `css` and `images` do not count here."
+          - when: answer_is_number 1 || answer_is_number 3
+            de: "Damit hast du nur gezählt, was direkt in `old-website` liegt. Die Dateien in `css` und `images` zählen auch mit."
+            en: "That only counts what is directly in `old-website`. The files in `css` and `images` count, too."
+        hints:
+          - de: "`rm old-website` scheitert mit `Is a directory`: Ohne Option löscht `rm` keine Verzeichnisse."
+            en: "`rm old-website` fails with `Is a directory`: without an option, `rm` does not delete directories."
+          - de: "`ls -R old-website` zeigt jedes Unterverzeichnis mit seinem Inhalt. Zähle nur die Dateien, nicht die Verzeichnisse (`css` und `images`)."
+            en: "`ls -R old-website` shows every subdirectory with its contents. Count only the files, not the directories (`css` and `images`)."
+          - de: "Gelöscht wird mit `rm -r <Verzeichnis>`. Ist `website` aus Versehen weg? Dann stellt *Aufgabe → Aufgabe neu vorbereiten* den Anfangszustand wieder her."
+            en: "You delete with `rm -r <directory>`. Is `website` gone by mistake? Then *Task → Re-prepare task* restores the initial state."
+        solution:
+          commands: |
+            cd ~/workshop
+            rm old-website
+            ls -R old-website
+            rm -r old-website
+          note:
+            de: "`rm: cannot remove 'old-website': Is a directory` – ohne `-r` lässt `rm` Verzeichnisse in Ruhe. `rm -r` löscht das Verzeichnis mit allen Unterverzeichnissen und Dateien, ohne Rückfrage. Mit `rm -ri` fragt es bei jedem Eintrag. Die Zahl der Dateien ist bei jedem anders."
+            en: "`rm: cannot remove 'old-website': Is a directory` – without `-r`, `rm` leaves directories alone. `rm -r` deletes the directory with all subdirectories and files, without asking. With `rm -ri` it asks for every entry. The number of files is different for everyone."
+        debrief:
+          de: "Schau vor jedem `rm -r` mit `ls -R` nach, was darin liegt: Alles, was dort steht, ist danach endgültig weg. Pass bei [[Tab]] auf: `old-website` und `website` sehen sich ähnlich."
+          en: "Before every `rm -r`, look with `ls -R` at what is inside: everything listed there will be gone for good. Be careful with [[Tab]]: `old-website` and `website` look alike."
+        tests:
+          pass:
+            - { run: "cd workshop && rm -r old-website", answer_cmd: "state_get m05-old-n" }
+            - steps:
+                - { run: "ls -R workshop/old-website", answer_cmd: "find {home}/workshop/old-website -type f | wc -l" }
+                - { run: "yes | rm -ri ~/workshop/old-website" }
+            - { run: "cd workshop && rm old-website; rm -rf {home}/workshop/old-website/", answer_cmd: "printf ' %s \\n' \"$(state_get m05-old-n)\"" }
+            - { before: "rm -rf {home}/workshop/old-website && ln -s {home}/workshop/website {home}/workshop/old-website", run: "cd workshop && rm -rv old-website", answer_cmd: "state_get m05-old-n" }
+          fail:
+            - { run: "cd workshop && rm old-website", answer_cmd: "state_get m05-old-n", feedback: none }
+            - { run: "cd workshop && rmdir old-website", answer_cmd: "state_get m05-old-n", feedback: none }
+            - { run: "ls workshop/old-website", answer: "3", feedback: 2 }
+            - { answer_cmd: "state_get m05-old-all", feedback: 1 }
+            - { run: "cd workshop && rm -r old-website", answer: "0", feedback: none }
+            - { run: "cd workshop && rm -r old-website website", answer_cmd: "state_get m05-old-n", feedback: 0 }
+
+      - id: empty-scans
+        goal:
+          de: |
+            Der Scanner hat in `scans` einige leere Dateien (0 Byte) erzeugt. Lösche genau diese. Dateien mit Inhalt müssen bleiben.
+
+            Werkzeuge: `ls -l`, `rm`, `rm -i`, `rmdir`
+          en: |
+            The scanner created some empty files (0 bytes) in `scans`. Delete exactly those. Files with content must stay.
+
+            Tools: `ls -l`, `rm`, `rm -i`, `rmdir`
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/scans"
+          n=$(rand_num 5 7)
+          empties=" $(shuf -i 1-"$n" -n "$(rand_num 2 3)" | sort -n | tr '\n' ' ')"
+          for i in $(seq 1 "$n"); do
+            case "$empties" in
+              *" $i "*) : | put_file "$W/scans/scan-$i.pdf" ;;
+              *) head -c "$(rand_num 300 2000)" /dev/urandom | base64 | put_file "$W/scans/scan-$i.pdf" ;;
+            esac
+          done
+          state_set m05-scan-n "$n"
+          state_set m05-scan-empty "$empties"
+        objectives:
+          - text: { de: "Die leeren Dateien in `scans` sind gelöscht", en: "The empty files in `scans` are deleted" }
+            check: |
+              for i in $(state_get m05-scan-empty); do test -e "$W/scans/scan-$i.pdf" && exit 1; done
+              exit 0
+          - text: { de: "Alle Dateien mit Inhalt sind noch da", en: "All files with content are still there" }
+            check: |
+              empties=$(state_get m05-scan-empty)
+              for i in $(seq 1 "$(state_get m05-scan-n)"); do
+                case "$empties " in *" $i "*) continue ;; esac
+                test -s "$W/scans/scan-$i.pdf" || exit 1
+              done
+              exit 0
+        feedback:
+          - when: |
+              empties=$(state_get m05-scan-empty)
+              for i in $(seq 1 "$(state_get m05-scan-n)"); do
+                case "$empties " in *" $i "*) continue ;; esac
+                test -s "$W/scans/scan-$i.pdf" || exit 0
+              done
+              exit 1
+            de: "Mindestens eine Datei mit Inhalt ist gelöscht – sie sollte bleiben."
+            en: "At least one file with content is deleted – it should have stayed."
+        hints:
+          - de: "`ls -l scans` zeigt die Größe jeder Datei in Byte – die Zahl vor dem Datum. Leer heißt: `0`."
+            en: "`ls -l scans` shows the size of every file in bytes – the number before the date. Empty means: `0`."
+          - de: "`rm -i` fragt vor jeder Datei und verrät dabei sogar, ob sie leer ist: `rm: remove regular empty file …?` Mit `y` löschen, mit `n` behalten."
+            en: "`rm -i` asks before every file and even tells you whether it is empty: `rm: remove regular empty file …?` Delete with `y`, keep with `n`."
+          - de: "`rm scans/<leere Datei> scans/<leere Datei>` – oder `rm -i` mit allen Dateien, und die Fragen beantworten. Ist eine Datei mit Inhalt weg? Dann legt *Aufgabe → Aufgabe neu vorbereiten* die Scans neu an."
+            en: "`rm scans/<empty file> scans/<empty file>` – or `rm -i` with all files, and answer the questions. Is a file with content gone? Then *Task → Re-prepare task* creates the scans again."
+        solution:
+          commands: |
+            cd ~/workshop
+            ls -l scans
+            rm scans/scan-2.pdf scans/scan-5.pdf
+            ls -l scans
+          note:
+            de: "In diesem Beispiel sind `scan-2.pdf` und `scan-5.pdf` leer – bei dir sind es wahrscheinlich andere. Mit `rm -i` und allen Dateien geht es auch: Bei leeren Dateien fragt es `rm: remove regular empty file 'scans/scan-2.pdf'?` – dort `y`, sonst `n`."
+            en: "In this example, `scan-2.pdf` and `scan-5.pdf` are empty – yours are probably different ones. `rm -i` with all files works, too: for empty files it asks `rm: remove regular empty file 'scans/scan-2.pdf'?` – answer `y` there, otherwise `n`."
+        debrief:
+          de: "Bist du nicht ganz sicher, nimm `rm -i`: Dann entscheidest du bei jeder Datei einzeln. Alle Namen einzeln tippen musst du bald nicht mehr: Mit den Platzhaltern aus der nächsten Lektion erfasst `rm -i scans/*` alle Dateien auf einmal."
+          en: "If you are not quite sure, use `rm -i`: then you decide for every file on its own. Soon you will not have to type every name: with the wildcards from the next lesson, `rm -i scans/*` covers all files at once."
+        tests:
+          pass:
+            - run: 'cd workshop/scans && for f in *; do [ -s "$f" ] || rm "$f"; done'
+            - run: cd workshop && find scans -type f -empty -delete
+            - run: 'cd workshop/scans && for f in *; do if [ -s "$f" ]; then echo n; else echo y; fi; done | rm -i *'
+            - run: cd workshop && rm -v $(find scans -type f -size 0)
+            - before: rm -rf {home}/workshop/scans && printf 'x\n' > {home}/workshop/scans
+              run: cd workshop && find scans -type f -empty -delete
+          fail:
+            - run: ls -l workshop/scans
+              feedback: none
+            - run: cd workshop && rmdir scans/*
+              feedback: none
+            - run: cd workshop/scans && rm "$(find . -type f -size 0 | head -n 1)"
+              feedback: none
+            - run: cd workshop && rm scans/*
+              feedback: 0
+            - run: 'cd workshop/scans && yes | rm -i *'
+              feedback: 0
+            - run: cd workshop && rm -r scans
+              feedback: 0
+
+  # ---------------------------------------------------------------- 5.5 --
+  - id: wildcards
+    title:
+      de: Viele Dateien auf einmal mit Platzhaltern
+      en: Many files at once with wildcards
+    explain:
+      de: |
+        Mit **Platzhaltern** (englisch *wildcards*) beschreibst du viele Namen auf einmal:
+
+        | Platzhalter | passt auf | Beispiel |
+        |---|---|---|
+        | `*` | beliebig viele Zeichen, auch keins | `*.txt` |
+        | `?` | genau ein Zeichen | `bike-?.jpg` |
+        | `[abc]` | genau eines der Zeichen in der Klammer | `[ab]*.txt` |
+        | `[0-9]` | genau ein Zeichen aus dem Bereich | `log-[0-9].txt` |
+        | `[!abc]` | genau ein Zeichen, das **nicht** in der Klammer steht | `[!a]*` |
+
+        Nicht der Befehl, sondern die **Shell** ersetzt so ein **Muster** (englisch *pattern*) durch die passenden Namen – bevor der Befehl startet. Mit `echo` siehst du, was daraus wird:
+
+        ```
+        {user}@rootcamp:~/workshop$ echo shop/*.png
+        shop/door.png shop/logo.png
+        ```
+
+        Prüfe jedes Muster so mit `echo` oder `ls`, **bevor** du es mit `rm` benutzt. Namen, die mit `.` beginnen, erfasst `*` nicht.
+
+        `[` und `]` tippst du mit [[AltGr+8]] und [[AltGr+9]].
+      en: |
+        With **wildcards** you describe many names at once:
+
+        | Wildcard | matches | Example |
+        |---|---|---|
+        | `*` | any number of characters, even none | `*.txt` |
+        | `?` | exactly one character | `bike-?.jpg` |
+        | `[abc]` | exactly one of the characters in the brackets | `[ab]*.txt` |
+        | `[0-9]` | exactly one character from the range | `log-[0-9].txt` |
+        | `[!abc]` | exactly one character that is **not** in the brackets | `[!a]*` |
+
+        Not the command but the **shell** replaces such a **pattern** with the matching names – before the command starts. With `echo` you see what it turns into:
+
+        ```
+        {user}@rootcamp:~/workshop$ echo shop/*.png
+        shop/door.png shop/logo.png
+        ```
+
+        Check every pattern like this with `echo` or `ls` **before** you use it with `rm`. `*` does not match names that start with `.`.
+
+        On a German keyboard you type `[` and `]` with [[AltGr+8]] and [[AltGr+9]].
+    more:
+      de: |
+        **Kein Treffer:** Passt kein Name, gibt die Shell das Muster unverändert weiter. `ls *.xyz` meldet dann `ls: cannot access '*.xyz': No such file or directory`. Das `*` in der Meldung zeigt: Die Shell hat nichts eingesetzt.
+
+        **Groß und klein:** `*.jpg` passt nicht auf `photo.JPG`. Für beide Schreibweisen gibt es `*.[jJ][pP][gG]`.
+
+        **Vorsicht mit Leerzeichen:** `rm * .txt` (mit Leerzeichen) heißt: Lösche alles (`*`) und dazu eine Datei namens `.txt`.
+
+        **Windows:** In der Windows-Eingabeaufforderung heißt „alle Dateien“ `*.*`. Unter Linux passt `*.*` nur auf Namen mit einem Punkt – für alle Dateien genügt `*`.
+
+        Wie die Shell eine Befehlszeile genau liest, lernst du in Modul 9.
+      en: |
+        **No match:** if no name matches, the shell passes the pattern on unchanged. `ls *.xyz` then reports `ls: cannot access '*.xyz': No such file or directory`. The `*` in the message shows: the shell did not insert anything.
+
+        **Upper and lower case:** `*.jpg` does not match `photo.JPG`. For both spellings there is `*.[jJ][pP][gG]`.
+
+        **Careful with spaces:** `rm * .txt` (with a space) means: delete everything (`*`) and also a file called `.txt`.
+
+        **Windows:** in the Windows command prompt, "all files" is `*.*`. On Linux, `*.*` only matches names with a dot – for all files, `*` is enough.
+
+        You will learn exactly how the shell reads a command line in module 9.
+    glossary:
+      - term: wildcard
+        de: Platzhalter – Zeichen wie `*`, `?` oder `[abc]` in einem Namen. Die Shell ersetzt so einen Namen durch alle passenden Dateinamen.
+        en: Characters like `*`, `?` or `[abc]` in a name. The shell replaces such a name with all matching file names.
+      - term: pattern
+        de: Muster – beschreibt, wie passende Namen oder Textstellen aussehen, z. B. `*.txt` für alle Namen, die auf `.txt` enden.
+        en: Describes what matching names or pieces of text look like, e.g. `*.txt` for all names that end in `.txt`.
+    reference:
+      - { cmd: "*", de: "passt auf beliebig viele Zeichen (auch keins)", en: "matches any number of characters (even none)" }
+      - { cmd: "?", de: "passt auf genau ein Zeichen", en: "matches exactly one character" }
+      - { cmd: "[abc]  [0-9]", de: "passt auf ein Zeichen aus der Auswahl / aus dem Bereich", en: "matches one character from the set / from the range" }
+      - { cmd: "[!abc]", de: "passt auf ein Zeichen, das nicht in der Auswahl ist", en: "matches one character that is not in the set" }
+      - { cmd: "echo PATTERN", de: "zeigt, welche Namen die Shell für ein Muster einsetzt", en: "shows which names the shell inserts for a pattern" }
+    setup: |
+      empty_dir "$W"
+    tasks:
+      - id: count-jpg
+        goal:
+          de: |
+            In `~/workshop/camera` liegen Fotos und andere Dateien durcheinander. Lass dir mit `echo camera/*.jpg` zeigen, welche Namen die Shell für das Muster einsetzt. Wie viele Dateien enden auf `.jpg`?
+          en: |
+            In `~/workshop/camera` photos and other files are mixed up. Use `echo camera/*.jpg` to see which names the shell inserts for the pattern. How many files end in `.jpg`?
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/camera"
+          nj=$(rand_num 4 8)
+          for i in $(shuf -i 1000-9999 -n "$nj"); do head -c 300 /dev/urandom | base64 | put_file "$W/camera/img-$i.jpg"; done
+          for n in $(shuf -n "$(rand_num 2 3)" -e door logo shop team wheel); do head -c 300 /dev/urandom | base64 | put_file "$W/camera/$n.png"; done
+          for n in $(shuf -n "$(rand_num 1 2)" -e intro repair); do head -c 300 /dev/urandom | base64 | put_file "$W/camera/$n.mov"; done
+          printf 'Photos from the shop camera.\n' | put_file "$W/camera/readme.txt"
+          state_set m05-jpg-n "$nj"
+          state_set m05-camera-n "$(find "$W/camera" -maxdepth 1 -type f | wc -l)"
+        objectives:
+          - text: { de: "Anzahl der `.jpg`-Dateien in `camera`", en: "Number of `.jpg` files in `camera`" }
+            answer: true
+            check: answer_is_number "$(state_get m05-jpg-n)"
+        feedback:
+          - when: answer_is_number "$(state_get m05-camera-n)"
+            de: "Das ist die Zahl **aller** Dateien in `camera`. Gesucht sind nur die, deren Name auf `.jpg` endet."
+            en: "That is the number of **all** files in `camera`. Only those whose name ends in `.jpg` are wanted."
+        hints:
+          - de: "Tippe im Verzeichnis `~/workshop` `echo camera/*.jpg`. Die Shell schreibt alle passenden Namen in eine Zeile."
+            en: "In the directory `~/workshop`, type `echo camera/*.jpg`. The shell writes all matching names into one line."
+          - de: "Zähle die Namen. `ls camera/*.jpg` zeigt dieselben Namen übersichtlicher."
+            en: "Count the names. `ls camera/*.jpg` shows the same names more clearly."
+        solution:
+          commands: |
+            cd ~/workshop
+            echo camera/*.jpg
+            ls camera/*.jpg
+          note:
+            de: "Die Shell ersetzt `camera/*.jpg` durch alle passenden Namen, `echo` gibt sie nur aus. Die Anzahl ist bei jedem anders."
+            en: "The shell replaces `camera/*.jpg` with all matching names, `echo` just prints them. The number is different for everyone."
+        debrief:
+          de: "`echo` kennt gar keine Platzhalter – es hat fertige Namen bekommen. Genauso geht es `ls`, `cp` oder `rm`. In Modul 7 lernst du, wie `ls camera/*.jpg | wc -l` für dich zählt."
+          en: "`echo` does not know about wildcards at all – it got finished names. The same goes for `ls`, `cp` or `rm`. In module 7 you will learn how `ls camera/*.jpg | wc -l` counts for you."
+        tests:
+          pass:
+            - { run: "cd workshop && echo camera/*.jpg", answer_cmd: "state_get m05-jpg-n" }
+            - { answer_cmd: "ls {home}/workshop/camera/*.jpg | wc -l" }
+            - { run: "cd workshop/camera && echo *.jpg", answer_cmd: "echo \" $(find {home}/workshop/camera -name '*.jpg' | wc -l) \"" }
+          fail:
+            - { answer_cmd: "ls {home}/workshop/camera | wc -l", feedback: 0 }
+            - { answer: "0", feedback: none }
+            - { answer_cmd: "echo $(( $(state_get m05-jpg-n) + 1 ))", feedback: none }
+            - { answer: "*.jpg", feedback: none }
+
+      - id: single-digit
+        goal:
+          de: |
+            In `logs` liegen die Protokolle `repair-1.log`, `repair-2.log` und so weiter. Verschiebe alle mit **einstelliger** Nummer (1 bis 9) nach `logs/old`. Die mit zweistelliger Nummer bleiben, wo sie sind. Prüfe dein Muster vorher mit `echo`.
+          en: |
+            In `logs` there are the logs `repair-1.log`, `repair-2.log` and so on. Move all logs with a **single-digit** number (1 to 9) to `logs/old`. Those with a two-digit number stay where they are. Check your pattern with `echo` first.
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/logs"
+          put_dir "$W/logs/old"
+          n=$(rand_num 11 16)
+          for i in $(seq 1 "$n"); do printf 'Repair log %s\nTime: %s minutes\n' "$i" "$(rand_num 15 120)" | put_file "$W/logs/repair-$i.log"; done
+          printf 'Repair logs of the workshop.\n' | put_file "$W/logs/readme.txt"
+          state_set m05-logs-n "$n"
+        objectives:
+          - text: { de: "`repair-1.log` bis `repair-9.log` liegen in `logs/old`", en: "`repair-1.log` to `repair-9.log` are in `logs/old`" }
+            check: |
+              for i in 1 2 3 4 5 6 7 8 9; do
+                file_has_line "$W/logs/old/repair-$i.log" "Repair log $i" && test ! -e "$W/logs/repair-$i.log" || exit 1
+              done
+              exit 0
+          - text: { de: "Die Protokolle mit zweistelliger Nummer und `readme.txt` liegen noch in `logs`", en: "The logs with a two-digit number and `readme.txt` are still in `logs`" }
+            check: |
+              test -f "$W/logs/readme.txt" || exit 1
+              for i in $(seq 10 "$(state_get m05-logs-n)"); do test -f "$W/logs/repair-$i.log" || exit 1; done
+              exit 0
+        feedback:
+          - when: compgen -G "$W/logs/old/repair-[0-9][0-9].log" >/dev/null
+            de: "In `logs/old` liegen auch Protokolle mit zweistelliger Nummer."
+            en: "There are also logs with a two-digit number in `logs/old`."
+          - when: test -f "$W/logs/old/repair-1.log" && test -f "$W/logs/repair-1.log"
+            de: "`repair-1.log` liegt jetzt in `logs/old` **und** noch in `logs` – das ist eine Kopie, keine Verschiebung."
+            en: "`repair-1.log` is now in `logs/old` **and** still in `logs` – that is a copy, not a move."
+        hints:
+          - de: "`echo logs/repair-*.log` erfasst alle, auch `repair-10.log`. An der Stelle der Nummer brauchst du ein Muster für **genau ein** Zeichen."
+            en: "`echo logs/repair-*.log` matches all of them, `repair-10.log` too. In the place of the number you need a pattern for **exactly one** character."
+          - de: "`?` steht für genau ein beliebiges Zeichen, `[0-9]` für genau eine Ziffer."
+            en: "`?` stands for exactly one character of any kind, `[0-9]` for exactly one digit."
+          - de: "`echo logs/repair-?.log` – stimmt die Liste, ersetze `echo` durch `mv` und hänge das Ziel `logs/old/` an."
+            en: "`echo logs/repair-?.log` – if the list is right, replace `echo` with `mv` and add the target `logs/old/`."
+        solution:
+          commands: |
+            cd ~/workshop
+            echo logs/repair-?.log
+            mv logs/repair-?.log logs/old/
+          note:
+            de: "`?` passt auf genau ein Zeichen: auf `1` bis `9`, aber nicht auf `10`. `logs/repair-[0-9].log` geht genauso und ist genauer, weil es nur Ziffern erfasst."
+            en: "`?` matches exactly one character: `1` to `9`, but not `10`. `logs/repair-[0-9].log` works the same way and is more precise, because it only matches digits."
+        debrief:
+          de: "Solche Probleme entstehen, wenn Zahlen in Namen keine führende Null haben. Mit `repair-01.log` statt `repair-1.log` sortieren sich die Namen auch richtig. In der nächsten Lektion lernst du, wie du solche Namen leicht erzeugst."
+          en: "Problems like this arise when numbers in names have no leading zero. With `repair-01.log` instead of `repair-1.log`, the names also sort correctly. In the next lesson you will learn how to create such names easily."
+        tests:
+          pass:
+            - run: cd workshop && mv logs/repair-?.log logs/old/
+            - run: cd workshop/logs && mv repair-[0-9].log old
+            - run: cd workshop/logs && mv repair-[1-9].log old/
+            - run: cd workshop && echo logs/repair-?.log && mv -v {home}/workshop/logs/repair-?.log ~/workshop/logs/old
+            - run: cd workshop/logs/old && mv ../repair-?.log .
+          fail:
+            - run: cd workshop/logs && mv repair-1.log repair-2.log repair-3.log old/
+              feedback: none
+            - run: cd workshop && cp logs/repair-?.log logs/old/
+              feedback: 1
+            - run: cd workshop && mv logs/repair-*.log logs/old/
+              feedback: 0
+            - run: cd workshop && mv logs/repair-[1-9]*.log logs/old/
+              feedback: 0
+            - run: cd workshop && mv logs/repair-??.log logs/old/
+              feedback: 0
+
+      - id: first-quarter
+        goal:
+          de: |
+            In `reports` liegen Monatsberichte von `report-01.csv` (Januar) bis `report-12.csv` (Dezember). Kopiere die Berichte von Januar bis März nach `reports/q1`. Nutze dafür eine eckige Klammer im Muster.
+          en: |
+            In `reports` there are monthly reports from `report-01.csv` (January) to `report-12.csv` (December). Copy the reports from January to March to `reports/q1`. Use square brackets in the pattern for this.
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/reports"
+          put_dir "$W/reports/q1"
+          for m in 01 02 03 04 05 06 07 08 09 10 11 12; do
+            printf 'month,repairs,revenue\n%s,%s,%s\n' "$m" "$(rand_num 10 60)" "$(rand_num 800 4000)" | put_file "$W/reports/report-$m.csv"
+          done
+        objectives:
+          - text: { de: "Die Berichte von Januar, Februar und März liegen als Kopie in `reports/q1`", en: "The reports of January, February and March are in `reports/q1` as copies" }
+            check: |
+              for m in 01 02 03; do
+                same_content "$W/reports/q1/report-$m.csv" "$W/reports/report-$m.csv" && ! same_inode "$W/reports/q1/report-$m.csv" "$W/reports/report-$m.csv" || exit 1
+              done
+              exit 0
+          - text: { de: "Sonst liegt nichts in `reports/q1`", en: "Nothing else is in `reports/q1`" }
+            check: test -d "$W/reports/q1" && test -z "$(find "$W/reports/q1" -mindepth 1 ! -name report-01.csv ! -name report-02.csv ! -name report-03.csv)"
+        feedback:
+          - when: test -n "$(find "$W/reports/q1" -mindepth 1 -name 'report-*' ! -name report-01.csv ! -name report-02.csv ! -name report-03.csv 2>/dev/null)"
+            de: "In `reports/q1` liegen auch Berichte aus anderen Monaten."
+            en: "There are also reports from other months in `reports/q1`."
+          - when: |
+              for m in 01 02 03; do
+                test -f "$W/reports/q1/report-$m.csv" && test ! -e "$W/reports/report-$m.csv" && exit 0
+              done
+              exit 1
+            de: "Mindestens ein Bericht liegt jetzt nur noch in `reports/q1`. Gesucht war eine Kopie – die Originale bleiben in `reports`."
+            en: "At least one report is now only in `reports/q1`. A copy was wanted – the originals stay in `reports`."
+        hints:
+          - de: "Die drei Namen unterscheiden sich nur in der letzten Ziffer vor `.csv`: `1`, `2` oder `3`."
+            en: "The three names differ only in the last digit before `.csv`: `1`, `2` or `3`."
+          - de: "`[123]` passt auf genau eines der Zeichen `1`, `2`, `3` – `[1-3]` auch. Prüfe dein Muster mit `echo`."
+            en: "`[123]` matches exactly one of the characters `1`, `2`, `3` – so does `[1-3]`. Check your pattern with `echo`."
+          - de: "`cp reports/report-0<Klammer>.csv reports/q1/`"
+            en: "`cp reports/report-0<brackets>.csv reports/q1/`"
+        solution:
+          commands: |
+            cd ~/workshop
+            echo reports/report-0[1-3].csv
+            cp reports/report-0[1-3].csv reports/q1/
+          note:
+            de: "`[1-3]` passt auf genau eine Ziffer von 1 bis 3. `report-0[123].csv` geht genauso. `report-0?.csv` wäre falsch: Es erfasst auch April bis September."
+            en: "`[1-3]` matches exactly one digit from 1 to 3. `report-0[123].csv` works the same way. `report-0?.csv` would be wrong: it also matches April to September."
+        debrief:
+          de: "Hier hilft die führende Null: Weil alle Monate zweistellig sind, passt `report-0[1-3].csv` genau auf Januar bis März. Für April bis Juni nimmst du `report-0[4-6].csv`."
+          en: "Here the leading zero helps: because all months have two digits, `report-0[1-3].csv` matches exactly January to March. For April to June you use `report-0[4-6].csv`."
+        tests:
+          pass:
+            - run: cd workshop && cp reports/report-0[1-3].csv reports/q1/
+            - run: cd workshop/reports && cp report-0[123].csv q1
+            - run: cd workshop/reports && cp report-01.csv report-02.csv report-03.csv q1/
+            - run: cd workshop/reports/q1 && cp ../report-0[1-3].csv .
+            - run: cp -v ~/workshop/reports/report-0[1-3].* {home}/workshop/reports/q1/
+            - run: cd workshop && cp reports/report-0?.csv reports/q1/ && rm reports/q1/report-0[4-9].csv
+          fail:
+            - run: cd workshop && cp reports/report-0[1,3].csv reports/q1/
+              feedback: none
+            - run: cd workshop && cp reports/report-0[1-3].csv reports/
+              feedback: none
+            - run: cd workshop && cp reports/report-[1-3]*.csv reports/q1/
+              feedback: 0
+            - run: cd workshop && cp reports/report-0?.csv reports/q1/
+              feedback: 0
+            - run: cd workshop && mv reports/report-0[1-3].csv reports/q1/
+              feedback: 1
+
+      - id: hidden-too
+        goal:
+          de: |
+            Ein alter Laptop wurde gesichert. In `old-laptop` liegen seine Dateien – auch versteckte. Verschiebe **alle** Dateien aus `old-laptop` nach `restore`. Danach soll `old-laptop` leer sein.
+          en: |
+            An old laptop was backed up. Its files are in `old-laptop` – hidden ones, too. Move **all** files from `old-laptop` to `restore`. Afterwards `old-laptop` should be empty.
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/old-laptop"
+          empty_dir "$W/restore"
+          names="$(shuf -n "$(rand_num 2 3)" -e letters.txt budget.csv todo.txt recipes.txt | tr '\n' ' ')$(shuf -n "$(rand_num 2 3)" -e .bash_history .vimrc .gitconfig .nanorc | tr '\n' ' ')"
+          for f in $names; do printf 'Old laptop file %s - code %s\n' "$f" "$(rand_code 6)" | put_file "$W/old-laptop/$f"; done
+          state_set m05-laptop-names "$names"
+        objectives:
+          - text: { de: "Alle Dateien aus `old-laptop` liegen direkt in `restore`", en: "All files from `old-laptop` are directly in `restore`" }
+            check: |
+              names=$(state_get m05-laptop-names)
+              m05_files_in "$W/restore" $names && dir_entries_are "$W/restore" $names
+          - text: { de: "`old-laptop` ist leer", en: "`old-laptop` is empty" }
+            check: test ! -e "$W/old-laptop" || dir_entries_are "$W/old-laptop"
+        feedback:
+          - when: |
+              d=$W/old-laptop
+              test -n "$(find "$d" -mindepth 1 -maxdepth 1 -name '.*' 2>/dev/null)" && test -z "$(find "$d" -mindepth 1 -maxdepth 1 ! -name '.*' 2>/dev/null)"
+            de: "In `old-laptop` liegen noch versteckte Dateien. `*` erfasst keine Namen, die mit `.` beginnen."
+            en: "There are still hidden files in `old-laptop`. `*` does not match names that start with `.`."
+          - when: test -d "$W/restore/old-laptop"
+            de: "In `restore` liegt jetzt das ganze Verzeichnis `old-laptop`. Gesucht sind die Dateien direkt in `restore`."
+            en: "The whole directory `old-laptop` is now inside `restore`. The files are wanted directly in `restore`."
+          - when: |
+              for f in $(state_get m05-laptop-names); do test -e "$W/restore/$f" && test -e "$W/old-laptop/$f" && exit 0; done
+              exit 1
+            de: "Die Dateien liegen jetzt in `restore` **und** noch in `old-laptop` – das ist eine Kopie, keine Verschiebung."
+            en: "The files are now in `restore` **and** still in `old-laptop` – that is a copy, not a move."
+        hints:
+          - de: "`ls -A old-laptop` zeigt auch die versteckten Dateien – ihre Namen beginnen mit `.`."
+            en: "`ls -A old-laptop` also shows the hidden files – their names start with `.`."
+          - de: "`*` passt nicht auf Namen mit `.` am Anfang. Dafür brauchst du ein zweites Muster, das selbst mit `.` beginnt. Prüfe es mit `echo old-laptop/.*`."
+            en: "`*` does not match names with a `.` at the start. For those you need a second pattern that starts with `.` itself. Check it with `echo old-laptop/.*`."
+          - de: "`mv old-laptop/<Muster1> old-laptop/<Muster2> restore/`"
+            en: "`mv old-laptop/<pattern1> old-laptop/<pattern2> restore/`"
+        solution:
+          commands: |
+            cd ~/workshop
+            ls -A old-laptop
+            mv old-laptop/* old-laptop/.* restore/
+            ls -A old-laptop
+          note:
+            de: "`*` erfasst die sichtbaren, `.*` die versteckten Dateien. Die Bash in Debian 13 lässt bei `.*` die Einträge `.` und `..` aus; ältere Bash-Versionen tun das nicht, dann meldet `mv` für diese beiden einen Fehler."
+            en: "`*` matches the visible files, `.*` the hidden ones. The bash in Debian 13 leaves out the entries `.` and `..` for `.*`; older bash versions do not, and then `mv` reports an error for these two."
+        debrief:
+          de: "Daran scheitern auch Erfahrene: `mv old-laptop/* restore/` lässt versteckte Dateien zurück – ohne jede Meldung. Bei `cp` ist es genauso. Prüfe hinterher mit `ls -A`, ob wirklich alles mitgekommen ist."
+          en: "Even experienced users get this wrong: `mv old-laptop/* restore/` leaves hidden files behind – without any message. The same goes for `cp`. Check with `ls -A` afterwards whether everything really came along."
+        tests:
+          pass:
+            - run: cd workshop && mv old-laptop/* old-laptop/.* restore/
+            - run: "cd workshop/old-laptop && mv * .[!.]* ../restore/"
+            - run: cd workshop && shopt -s dotglob && mv old-laptop/* restore/
+            - run: cd workshop && mv old-laptop/.* restore/ && mv old-laptop/* restore
+            - run: cd workshop && mv old-laptop/* old-laptop/.* restore/ && rmdir old-laptop
+            - run: cd workshop/restore && mv ../old-laptop/* . && mv {home}/workshop/old-laptop/.[a-z]* ./
+            - run: "cd workshop && mv old-laptop/{*,.*} restore/"
+            - run: cd workshop && cp -a old-laptop/. restore/ && rm -r old-laptop
+          fail:
+            - run: cd workshop && mv old-laptop/* restore/
+              feedback: 0
+            - run: cd workshop && cp old-laptop/* old-laptop/.* restore/
+              feedback: 2
+            - run: cd workshop && mv old-laptop restore/
+              feedback: 1
+            - run: cd workshop && mv old-laptop/.* restore/
+              feedback: none
+
+      - id: clean-inbox
+        goal:
+          de: |
+            In `inbox` liegen Bestellungen (`order-…`) und viel Werbung. Lösche alle Dateien, die **keine** Bestellung sind. Alle Bestellungen müssen bleiben.
+          en: |
+            In `inbox` there are orders (`order-…`) and lots of advertising. Delete all files that are **not** orders. All orders must stay.
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/inbox"
+          orders=""
+          for n in $(shuf -i 2000-2999 -n "$(rand_num 3 6)"); do
+            printf 'Order %s\nCustomer: %s\n' "$n" "$(rand_pick Meyer Novak Rossi Schulz Weber Lange Wolf)" | put_file "$W/inbox/order-$n.txt"
+            orders="$orders order-$n.txt"
+          done
+          for f in $(shuf -n "$(rand_num 1 2)" -e ad-tyres-sale.txt ad-bike-locks.txt ad-spring-deals.txt) \
+                   $(shuf -n "$(rand_num 1 2)" -e newsletter-march.html newsletter-april.html newsletter-may.html) \
+                   $(shuf -n "$(rand_num 1 2)" -e offer-helmets.pdf offer-lights.pdf offer-gloves.pdf); do
+            printf 'Buy now! Code %s\n' "$(rand_code 6)" | put_file "$W/inbox/$f"
+          done
+          state_set m05-orders "$orders"
+        objectives:
+          - text: { de: "In `inbox` liegen nur noch Bestellungen", en: "Only orders are left in `inbox`" }
+            check: test -d "$W/inbox" && test -z "$(find "$W/inbox" -mindepth 1 -maxdepth 1 ! -name 'order-*')"
+          - text: { de: "Alle Bestellungen sind noch da", en: "All orders are still there" }
+            check: m05_files_in "$W/inbox" $(state_get m05-orders)
+        feedback:
+          - when: '! m05_files_in "$W/inbox" $(state_get m05-orders)'
+            de: "Mindestens eine Bestellung (`order-…`) ist gelöscht – alle Bestellungen sollten bleiben."
+            en: "At least one order (`order-…`) is deleted – all orders should have stayed."
+          - when: |
+              i=$W/inbox
+              compgen -G "$i/offer-*" >/dev/null && ! compgen -G "$i/ad-*" >/dev/null && ! compgen -G "$i/newsletter-*" >/dev/null
+            de: "Die Angebote (`offer-…`) sind noch da. Sie beginnen auch mit `o` – Bestellungen sind sie trotzdem nicht."
+            en: "The offers (`offer-…`) are still there. They start with `o` as well – but they are not orders."
+        hints:
+          - de: "`ls inbox` zeigt alle Dateien. Mit welchen Wörtern beginnen die Namen außer `order-`?"
+            en: "`ls inbox` shows all files. Which words do the names start with, apart from `order-`?"
+          - de: "Schreib für jede Art von Werbung ein Muster, z. B. `ad-*`. Prüfe alle Muster zusammen mit `echo`, bevor du `rm` benutzt. Erfasst `[!o]*` wirklich alles, was keine Bestellung ist?"
+            en: "Write a pattern for each kind of advertising, e.g. `ad-*`. Check all patterns together with `echo` before you use `rm`. Does `[!o]*` really match everything that is not an order?"
+          - de: "`echo inbox/<Muster1> inbox/<Muster2> …` – stimmt die Liste, hol die Zeile mit [[↑]] zurück und ersetze `echo` durch `rm`. Ist eine Bestellung weg? Dann legt *Aufgabe → Aufgabe neu vorbereiten* die Dateien neu an."
+            en: "`echo inbox/<pattern1> inbox/<pattern2> …` – if the list is right, bring the line back with [[↑]] and replace `echo` with `rm`. Is an order gone? Then *Task → Re-prepare task* creates the files again."
+        solution:
+          commands: |
+            cd ~/workshop
+            ls inbox
+            echo inbox/ad-* inbox/newsletter-* inbox/offer-*
+            rm inbox/ad-* inbox/newsletter-* inbox/offer-*
+          note:
+            de: "Erst `echo`, dann dieselbe Zeile mit `rm`. `rm inbox/[!o]* inbox/offer-*` geht auch – `[!o]*` allein reicht nicht, weil `offer-…` ebenfalls mit `o` beginnt."
+            en: "First `echo`, then the same line with `rm`. `rm inbox/[!o]* inbox/offer-*` works, too – `[!o]*` alone is not enough, because `offer-…` also starts with `o`."
+        debrief:
+          de: "Mit [[↑]] holst du die geprüfte `echo`-Zeile zurück und ersetzt nur `echo` durch `rm`. So löschst du genau das, was du gesehen hast. Achte auf Leerzeichen: `rm inbox/ad- *` macht aus dem Muster zwei Argumente – und `*` allein passt auf alles."
+          en: "With [[↑]] you bring back the checked `echo` line and replace only `echo` with `rm`. That way you delete exactly what you saw. Watch out for spaces: `rm inbox/ad- *` turns the pattern into two arguments – and `*` alone matches everything."
+        tests:
+          pass:
+            - run: cd workshop && rm inbox/ad-* inbox/newsletter-* inbox/offer-*
+            - run: "cd workshop/inbox && rm [!o]* offer-*"
+            - run: cd workshop && find inbox -type f ! -name 'order-*' -delete
+            - run: cd workshop/inbox && echo a* n* of* && rm -v a* n* of*
+            - run: cd workshop && rm inbox/*.html && rm ~/workshop/inbox/ad-* {home}/workshop/inbox/offer-*
+            - run: cd workshop && mkdir keep && mv inbox/order-* keep/ && rm inbox/* && mv keep/* inbox/ && rmdir keep
+          fail:
+            - run: cd workshop && rm inbox/ad-* inbox/newsletter-*
+              feedback: 1
+            - run: "cd workshop && rm inbox/[!order]*"
+              feedback: 1
+            - run: "cd workshop/inbox && rm [!o]*"
+              feedback: 1
+            - run: cd workshop/inbox && rm ad- *
+              feedback: 0
+            - run: cd workshop && rm inbox/*
+              feedback: 0
+
+  # ---------------------------------------------------------------- 5.6 --
+  - id: braces
+    title:
+      de: Viele Namen auf einmal mit Klammern
+      en: Many names at once with braces
+    explain:
+      de: |
+        Platzhalter suchen nach Namen, die es **schon gibt**. Geschweifte Klammern dagegen **erzeugen** Namen – auch für Dateien, die es noch nicht gibt. Die Shell setzt jedes Wort aus der Klammer einzeln ein. Das heißt **Klammererweiterung** (englisch *brace expansion*):
+
+        ```
+        {user}@rootcamp:~/workshop$ echo report-{jan,feb,mar}.txt
+        report-jan.txt report-feb.txt report-mar.txt
+        {user}@rootcamp:~/workshop$ echo day-{1..5}
+        day-1 day-2 day-3 day-4 day-5
+        ```
+
+        - `{a,b,c}` setzt jedes Wort ein. Die Wörter trennst du mit Kommas, **ohne** Leerzeichen.
+        - `{1..5}` setzt alle Zahlen von 1 bis 5 ein.
+
+        Zusammen mit `mkdir -p` oder `touch` legst du so viele Verzeichnisse oder Dateien mit einem Befehl an, zum Beispiel `mkdir -p shop/{in,out}`. Auch hier gilt: erst mit `echo` prüfen.
+
+        `{` und `}` tippst du mit [[AltGr+7]] und [[AltGr+0]].
+      en: |
+        Wildcards look for names that **already exist**. Curly braces, on the other hand, **create** names – even for files that do not exist yet. The shell inserts each word from the braces separately. This is called **brace expansion**:
+
+        ```
+        {user}@rootcamp:~/workshop$ echo report-{jan,feb,mar}.txt
+        report-jan.txt report-feb.txt report-mar.txt
+        {user}@rootcamp:~/workshop$ echo day-{1..5}
+        day-1 day-2 day-3 day-4 day-5
+        ```
+
+        - `{a,b,c}` inserts each word. Separate the words with commas, **without** spaces.
+        - `{1..5}` inserts all numbers from 1 to 5.
+
+        Together with `mkdir -p` or `touch` you create many directories or files with one command, for example `mkdir -p shop/{in,out}`. Here, too: check with `echo` first.
+
+        On a German keyboard you type `{` and `}` with [[AltGr+7]] and [[AltGr+0]].
+    more:
+      de: |
+        **Führende Nullen:** `{01..12}` ergibt `01 02 03 … 12`.
+
+        **Schnelle Sicherung:** `cp price-list.txt{,.bak}` wird zu `cp price-list.txt price-list.txt.bak` – das erste Wort in der Klammer ist leer.
+
+        **Mehrere Klammern** werden kombiniert: `{a,b}{1,2}` ergibt `a1 a2 b1 b2`.
+
+        **Nicht in jeder Shell:** Die Bash kennt Klammern, die einfache Shell `sh` (unter Debian das Programm `dash`) nicht.
+      en: |
+        **Leading zeros:** `{01..12}` gives `01 02 03 … 12`.
+
+        **Quick backup:** `cp price-list.txt{,.bak}` becomes `cp price-list.txt price-list.txt.bak` – the first word in the braces is empty.
+
+        **Several braces** are combined: `{a,b}{1,2}` gives `a1 a2 b1 b2`.
+
+        **Not in every shell:** bash knows braces, the simple shell `sh` (on Debian the program `dash`) does not.
+    glossary:
+      - term: brace expansion
+        de: Klammererweiterung – die Shell macht aus `x-{a,b}` die Wörter `x-a x-b` und aus `{1..3}` die Wörter `1 2 3`.
+        en: The shell turns `x-{a,b}` into the words `x-a x-b` and `{1..3}` into the words `1 2 3`.
+    reference:
+      - { cmd: "{a,b,c}", de: "erzeugt ein Wort pro Eintrag: x-{a,b} → x-a x-b", en: "creates one word per entry: x-{a,b} → x-a x-b" }
+      - { cmd: "{1..5}  {01..12}", de: "erzeugt eine Zahlenfolge (auch mit führender Null)", en: "creates a sequence of numbers (also with leading zeros)" }
+      - { cmd: "cp FILE{,.bak}", de: "kurz für cp FILE FILE.bak", en: "short for cp FILE FILE.bak" }
+    setup: |
+      empty_dir "$W"
+    tasks:
+      - id: season-dirs
+        goal:
+          de: |
+            Die Werkstatt plant ihre Saison. Lege in `~/workshop` das Verzeichnis `season` mit den Unterverzeichnissen `spring`, `summer` und `autumn` an. Probiere zuerst `echo season/{spring,summer,autumn}`, dann `mkdir -p` mit derselben Klammer.
+          en: |
+            The shop is planning its season. In `~/workshop`, create the directory `season` with the subdirectories `spring`, `summer` and `autumn`. First try `echo season/{spring,summer,autumn}`, then `mkdir -p` with the same braces.
+        setup: |
+          ensure_dir "$W"
+          m05_clear "$W" season spring summer autumn '*[{},]*'
+        objectives:
+          - text: { de: "`season/spring`, `season/summer` und `season/autumn` sind Verzeichnisse", en: "`season/spring`, `season/summer` and `season/autumn` are directories" }
+            check: test -d "$W/season/spring" && test -d "$W/season/summer" && test -d "$W/season/autumn"
+        feedback:
+          - when: find "$W" "$W/season" -maxdepth 1 -name '*[{},]*' 2>/dev/null | grep -q .
+            de: "Es gibt jetzt Namen mit `{`, `}` oder `,`: Die Shell hat die Klammer nicht erweitert."
+            en: "There are now names with `{`, `}` or `,`: the shell did not expand the braces."
+          - when: test -d "$W/spring" || test -d "$W/summer" || test -d "$W/autumn"
+            de: "`spring`, `summer` oder `autumn` liegt direkt in `~/workshop` statt in `season`."
+            en: "`spring`, `summer` or `autumn` is directly in `~/workshop` instead of in `season`."
+          - when: test -d "$LL_HOME/season" && changed_since_task "$LL_HOME/season"
+            de: "`season` liegt direkt in deinem Home-Verzeichnis (`~/season`), nicht in `~/workshop`."
+            en: "`season` is directly in your home directory (`~/season`), not in `~/workshop`."
+        hints:
+          - de: "`echo season/{spring,summer,autumn}` zeigt die drei Pfade, die die Shell aus der Klammer macht."
+            en: "`echo season/{spring,summer,autumn}` shows the three paths the shell makes from the braces."
+          - de: "Ersetze `echo` durch `mkdir -p`: `-p` legt `season` gleich mit an. In der Klammer dürfen keine Leerzeichen stehen."
+            en: "Replace `echo` with `mkdir -p`: `-p` creates `season` as well. There must be no spaces inside the braces."
+        solution:
+          commands: |
+            cd ~/workshop
+            echo season/{spring,summer,autumn}
+            mkdir -p season/{spring,summer,autumn}
+          note:
+            de: "Die Shell macht aus der Klammer drei Argumente: `season/spring season/summer season/autumn`. Vier einzelne `mkdir`-Befehle gehen auch."
+            en: "The shell turns the braces into three arguments: `season/spring season/summer season/autumn`. Four single `mkdir` commands work, too."
+        debrief:
+          de: "`mkdir` hat von der Klammer nichts gemerkt – es hat drei fertige Pfade bekommen. Steht ein Leerzeichen in der Klammer, wie in `{spring, summer}`, erweitert die Shell sie nicht."
+          en: "`mkdir` never saw the braces – it got three finished paths. If there is a space inside the braces, as in `{spring, summer}`, the shell does not expand them."
+        tests:
+          pass:
+            - run: "cd workshop && mkdir -p season/{spring,summer,autumn}"
+            - run: cd workshop && mkdir season season/spring season/summer season/autumn
+            - run: "mkdir -p ~/workshop/season/{autumn,spring,summer}/"
+            - run: "cd workshop && mkdir season && cd season && mkdir {spring,summer,autumn}"
+            - run: "mkdir -pv {home}/workshop/season/{spring,summer,autumn}"
+          fail:
+            - run: "cd workshop && mkdir season/{spring,summer,autumn}"
+              feedback: none
+            - run: "cd workshop && mkdir -p season/{spring, summer, autumn}"
+              feedback: 0
+            - run: "cd workshop && mkdir -p \"season/{spring,summer,autumn}\""
+              feedback: 0
+            - run: "cd workshop && mkdir -p {spring,summer,autumn}"
+              feedback: 1
+            - run: "rm -rf ~/season; mkdir -p season/{spring,summer,autumn}"
+              feedback: 2
+            - before: mkdir -p {home}/season/spring {home}/season/summer {home}/season/autumn && chown -R {user}:{user} {home}/season
+              run: ls ~/workshop
+              feedback: none
+
+      - id: week-files
+        goal:
+          de: |
+            Für jeden Tag der ersten Woche braucht die Werkstatt eine leere Notizdatei: `day-1.txt` bis `day-7.txt` im Verzeichnis `week`. Mit einer Zahlenfolge in Klammern reicht dafür ein einziger `touch`-Befehl.
+          en: |
+            For every day of the first week the shop needs an empty notes file: `day-1.txt` to `day-7.txt` in the directory `week`. With a sequence of numbers in braces, a single `touch` command is enough.
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/week"
+          m05_clear "$W" 'day-*' '*[{},]*'
+        objectives:
+          - text: { de: "`week/day-1.txt` bis `week/day-7.txt` sind Dateien", en: "`week/day-1.txt` to `week/day-7.txt` are files" }
+            check: m05_files_in "$W/week" day-{1..7}.txt
+          - text: { de: "In `week` liegen keine weiteren `day`-Dateien", en: "There are no other `day` files in `week`" }
+            check: test -z "$(find "$W/week" -mindepth 1 -maxdepth 1 -name 'day*' ! -name 'day-[1-7].txt' 2>/dev/null)"
+        feedback:
+          - when: find "$W" "$W/week" -maxdepth 1 -name '*[{}]*' 2>/dev/null | grep -q .
+            de: "Es gibt eine Datei mit `{` oder `}` im Namen: Die Shell hat die Klammer nicht erweitert."
+            en: "There is a file with `{` or `}` in its name: the shell did not expand the braces."
+          - when: compgen -G "$W/day-*" >/dev/null
+            de: "Die Dateien liegen direkt in `~/workshop` statt in `week`."
+            en: "The files are directly in `~/workshop` instead of in `week`."
+          - when: compgen -G "$W/week/day-[1-7]" >/dev/null
+            de: "Die Dateien heißen `day-1` statt `day-1.txt`: Die Endung `.txt` gehört hinter die Klammer."
+            en: "The files are called `day-1` instead of `day-1.txt`: the ending `.txt` belongs after the braces."
+        hints:
+          - de: "`echo week/day-{1..7}.txt` zeigt die sieben Namen."
+            en: "`echo week/day-{1..7}.txt` shows the seven names."
+          - de: "Ersetze `echo` durch `touch`."
+            en: "Replace `echo` with `touch`."
+        solution:
+          commands: |
+            cd ~/workshop
+            echo week/day-{1..7}.txt
+            touch week/day-{1..7}.txt
+          note:
+            de: "`{1..7}` erzeugt die Zahlen 1 bis 7, und die Shell setzt jede einzeln ein. Sieben Namen von Hand gehen auch – sind aber mühsamer."
+            en: "`{1..7}` creates the numbers 1 to 7, and the shell inserts each one separately. Seven names typed by hand work, too – but take more effort."
+        debrief:
+          de: "Mit `{01..31}` bekommst du Zahlen mit führender Null. So sortieren sich die Namen später richtig – anders als die Protokolle `repair-1.log`, `repair-2.log`, … aus der letzten Lektion."
+          en: "With `{01..31}` you get numbers with a leading zero. That way the names sort correctly later – unlike the logs `repair-1.log`, `repair-2.log`, … from the last lesson."
+        tests:
+          pass:
+            - run: "cd workshop && touch week/day-{1..7}.txt"
+            - run: cd workshop/week && touch day-1.txt day-2.txt day-3.txt day-4.txt day-5.txt day-6.txt day-7.txt
+            - run: "touch ~/workshop/week/day-{1..7}.txt"
+            - run: "cd workshop/week && touch day-{1,2,3,4,5,6,7}.txt"
+            - run: "cd workshop && for i in {1..7}; do touch week/day-$i.txt; done"
+          fail:
+            - run: "cd workshop && touch week/day-{1..5}.txt"
+              feedback: none
+            - run: "cd workshop && touch week/day-{1..8}.txt"
+              feedback: none
+            - run: "cd workshop && touch \"week/day-{1..7}.txt\""
+              feedback: 0
+            - run: "cd workshop && touch week/day-{1-7}.txt"
+              feedback: 0
+            - run: "cd workshop && touch day-{1..7}.txt"
+              feedback: 1
+            - run: "cd workshop && touch week/day-{1..7}"
+              feedback: 2
+
+      - id: archive-tree
+        goal:
+          de: |
+            Im Verzeichnis `archive` soll es für jedes Jahr von 2024 bis 2026 ein Verzeichnis geben: `archive/2024`, `archive/2025`, `archive/2026`. In jedem davon sollen die Verzeichnisse `photos`, `invoices` und `orders` liegen.
+          en: |
+            In the directory `archive` there should be one directory for each year from 2024 to 2026: `archive/2024`, `archive/2025`, `archive/2026`. Each of them should contain the directories `photos`, `invoices` and `orders`.
+        setup: |
+          ensure_dir "$W"
+          m05_clear "$W" archive '*[{},]*'
+        objectives:
+          - text: { de: "In `archive` gibt es `2024`, `2025` und `2026`", en: "`archive` contains `2024`, `2025` and `2026`" }
+            check: test -d "$W/archive/2024" && test -d "$W/archive/2025" && test -d "$W/archive/2026"
+          - text: { de: "Jedes Jahr enthält `photos`, `invoices` und `orders`", en: "Every year contains `photos`, `invoices` and `orders`" }
+            check: |
+              for y in 2024 2025 2026; do
+                for d in photos invoices orders; do test -d "$W/archive/$y/$d" || exit 1; done
+              done
+              exit 0
+        feedback:
+          - when: |
+              find "$W" -maxdepth 1 -name '*[{},]*' | grep -q . && exit 0
+              find "$W/archive" -maxdepth 2 -name '*[{},]*' 2>/dev/null | grep -q .
+            de: "Es gibt jetzt Namen mit `{`, `}` oder `,`: Die Shell hat eine Klammer nicht erweitert."
+            en: "There are now names with `{`, `}` or `,`: the shell did not expand a pair of braces."
+          - when: test -d "$W/archive/2024" && test -d "$W/archive/2026" && test ! -d "$W/archive/2025"
+            de: "In `archive` gibt es `2024` und `2026`, aber kein `2025`."
+            en: "`archive` contains `2024` and `2026`, but no `2025`."
+          - when: test -d "$W/archive/photos" || test -d "$W/archive/invoices" || test -d "$W/archive/orders"
+            de: "`photos`, `invoices` oder `orders` liegt direkt in `archive` statt in den Jahres-Verzeichnissen."
+            en: "`photos`, `invoices` or `orders` is directly in `archive` instead of in the year directories."
+        hints:
+          - de: "Wie viele Verzeichnisse brauchst du am Ende? Drei Jahre mit je drei Unterverzeichnissen – dazu `archive` selbst."
+            en: "How many directories do you need in the end? Three years with three subdirectories each – plus `archive` itself."
+          - de: "Für die Jahre passt eine Zahlenfolge, für die drei Namen eine Liste. Stehen zwei Klammern in einem Pfad, kombiniert die Shell sie. Prüfe mit `echo`."
+            en: "A sequence of numbers fits the years, a list fits the three names. If there are two pairs of braces in one path, the shell combines them. Check with `echo`."
+          - de: "`mkdir -p archive/{<von>..<bis>}/{<Name1>,<Name2>,<Name3>}`"
+            en: "`mkdir -p archive/{<from>..<to>}/{<name1>,<name2>,<name3>}`"
+        solution:
+          commands: |
+            cd ~/workshop
+            echo archive/{2024..2026}/{photos,invoices,orders}
+            mkdir -p archive/{2024..2026}/{photos,invoices,orders}
+          note:
+            de: "Die Shell kombiniert jede Jahreszahl mit jedem Namen: neun Pfade. `mkdir -p` legt `archive` und die Jahre gleich mit an. Andere Wege, etwa mehrere `mkdir`-Befehle, werden genauso akzeptiert."
+            en: "The shell combines every year with every name: nine paths. `mkdir -p` creates `archive` and the years as well. Other ways, such as several `mkdir` commands, are accepted just the same."
+        debrief:
+          de: "So legst du in Sekunden ganze Strukturen an. Prüfe solche Befehle immer zuerst mit `echo`: Ein Tippfehler in der Klammer erzeugt sonst viele falsche Verzeichnisse auf einmal."
+          en: "This way you create whole structures in seconds. Always check such commands with `echo` first: otherwise a typo in the braces creates many wrong directories at once."
+        tests:
+          pass:
+            - run: "cd workshop && mkdir -p archive/{2024..2026}/{photos,invoices,orders}"
+            - run: "cd workshop && mkdir -p archive/2024/{photos,invoices,orders} archive/2025/{photos,invoices,orders} archive/2026/{photos,invoices,orders}"
+            - run: 'for y in 2024 2025 2026; do for d in photos invoices orders; do mkdir -p ~/workshop/archive/$y/$d; done; done'
+            - run: "mkdir -p {home}/workshop/archive/{2026,2025,2024}/{orders,photos,invoices}/"
+            - run: "cd workshop && mkdir archive archive/{2024..2026} && mkdir archive/{2024..2026}/{photos,invoices,orders}"
+          fail:
+            - run: "cd workshop && mkdir archive/{2024..2026}/{photos,invoices,orders}"
+              feedback: none
+            - run: "cd workshop && mkdir -p archive/{2024..2026}/{photos,invoices}"
+              feedback: none
+            - run: "cd workshop && mkdir -p archive/{2024..2026}/{photos, invoices, orders}"
+              feedback: 0
+            - run: "cd workshop && mkdir -p archive/{2024...2026}/{photos,invoices,orders}"
+              feedback: 0
+            - run: "cd workshop && mkdir -p archive/{2024,2026}/{photos,invoices,orders}"
+              feedback: 1
+            - run: "cd workshop && mkdir -p archive/{2024..2026} archive/{photos,invoices,orders}"
+              feedback: 2
+
+  # ---------------------------------------------------------------- 5.7 --
+  - id: review
+    title:
+      de: "Wiederholung: Dateien verwalten"
+      en: "Review: managing files"
+    explain:
+      de: |
+        Hier wiederholst du dieses Modul – mit weniger Anleitung und gemischt mit früheren Modulen. Du brauchst:
+
+        `mkdir -p`, `touch`, `cp` (`-r`, `-i`), `mv` (`-i`, `-n`), `rm` (`-r`, `-i`), `rmdir`, Platzhalter `* ? [ ]`, Klammern `{ }` – und aus früheren Modulen `ls -l`, `ls -A`, `cat`, `file` und `--help`.
+
+        Denk an die Regeln für sicheres Arbeiten: erst `pwd` und `ls`, Muster vorher mit `echo` prüfen, im Zweifel `-i`. Ist etwas schiefgegangen, stellt *Aufgabe → Aufgabe neu vorbereiten* den Anfangszustand wieder her.
+      en: |
+        Here you review this module – with less guidance and mixed with earlier modules. You need:
+
+        `mkdir -p`, `touch`, `cp` (`-r`, `-i`), `mv` (`-i`, `-n`), `rm` (`-r`, `-i`), `rmdir`, wildcards `* ? [ ]`, braces `{ }` – and from earlier modules `ls -l`, `ls -A`, `cat`, `file` and `--help`.
+
+        Remember the rules for working safely: `pwd` and `ls` first, check patterns with `echo` beforehand, `-i` when in doubt. If something went wrong, *Task → Re-prepare task* restores the initial state.
+    setup: |
+      empty_dir "$W"
+    tasks:
+      - id: tidy-desk
+        goal:
+          de: |
+            Auf dem Schreibtisch `desk` liegen Rechnungen und Fotos durcheinander. Räume auf: Alle Rechnungen kommen nach `desk/invoices`, alle Fotos nach `desk/photos`. Am Ende liegen in `desk` nur noch diese beiden Verzeichnisse.
+          en: |
+            On the desk `desk`, invoices and photos are mixed up. Tidy up: all invoices go to `desk/invoices`, all photos to `desk/photos`. In the end only these two directories are left in `desk`.
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/desk"
+          inv=""; pics=""
+          for n in $(shuf -i 3000-3999 -n "$(rand_num 3 5)"); do
+            printf 'Invoice %s\nAmount: %s EUR\n' "$n" "$(rand_num 20 300)" | put_file "$W/desk/invoice-$n.txt"; inv="$inv invoice-$n.txt"
+          done
+          set -- $(shuf -i 2000-2999 -n 6)
+          for n in $(printf '%s\n' "$@" | head -n "$(rand_num 2 4)"); do
+            head -c 400 /dev/urandom | base64 | put_file "$W/desk/IMG_$n.jpg"; pics="$pics IMG_$n.jpg"
+          done
+          for n in $(printf '%s\n' "$@" | tail -n "$(rand_num 1 2)"); do
+            head -c 400 /dev/urandom | base64 | put_file "$W/desk/IMG_$n.JPG"; pics="$pics IMG_$n.JPG"
+          done
+          state_set m05-desk-inv "$inv"
+          state_set m05-desk-pics "$pics"
+        objectives:
+          - text: { de: "Alle Rechnungen liegen in `desk/invoices`", en: "All invoices are in `desk/invoices`" }
+            check: m05_files_in "$W/desk/invoices" $(state_get m05-desk-inv)
+          - text: { de: "Alle Fotos liegen in `desk/photos`", en: "All photos are in `desk/photos`" }
+            check: m05_files_in "$W/desk/photos" $(state_get m05-desk-pics)
+          - text: { de: "In `desk` liegen nur noch `invoices` und `photos`", en: "Only `invoices` and `photos` are left in `desk`" }
+            check: test -d "$W/desk/invoices" && test -d "$W/desk/photos" && dir_entries_are "$W/desk" invoices photos
+        feedback:
+          - when: compgen -G "$W/desk/*.JPG" >/dev/null && ! compgen -G "$W/desk/*.jpg" >/dev/null
+            de: "In `desk` liegen noch Fotos mit der Endung `.JPG` in Großbuchstaben."
+            en: "There are still photos with the ending `.JPG` in capital letters in `desk`."
+          - when: |
+              for f in $(state_get m05-desk-inv) $(state_get m05-desk-pics); do
+                test -e "$W/desk/$f" && { test -e "$W/desk/invoices/$f" || test -e "$W/desk/photos/$f"; } && exit 0
+              done
+              exit 1
+            de: "Einige Dateien liegen jetzt doppelt: in `desk` und in einem der Unterverzeichnisse – das ist eine Kopie, keine Verschiebung."
+            en: "Some files are now there twice: in `desk` and in one of the subdirectories – that is a copy, not a move."
+        hints:
+          - de: "`ls desk` zeigt, was dort liegt. Achte genau auf die Endungen der Fotos."
+            en: "`ls desk` shows what is there. Look closely at the endings of the photos."
+          - de: "Verzeichnisse legt `mkdir` an, verschieben geht mit `mv` und Platzhaltern. `*.jpg` passt nicht auf `.JPG` – Linux unterscheidet Groß- und Kleinschreibung."
+            en: "`mkdir` creates directories, `mv` with wildcards moves files. `*.jpg` does not match `.JPG` – Linux is case-sensitive."
+          - de: "`mkdir desk/invoices desk/photos`, dann `mv desk/invoice-* desk/invoices/` und `mv desk/<Muster für alle Fotos> desk/photos/`."
+            en: "`mkdir desk/invoices desk/photos`, then `mv desk/invoice-* desk/invoices/` and `mv desk/<pattern for all photos> desk/photos/`."
+        solution:
+          commands: |
+            cd ~/workshop/desk
+            ls
+            mkdir invoices photos
+            mv invoice-* invoices/
+            mv *.jpg *.JPG photos/
+            ls
+          note:
+            de: "`*.[jJ][pP][gG]` erfasst beide Schreibweisen in einem Muster. Der Weg ist egal – geprüft wird nur, wo die Dateien am Ende liegen."
+            en: "`*.[jJ][pP][gG]` matches both spellings in one pattern. The way does not matter – only where the files end up is checked."
+        debrief:
+          de: "Handys und Kameras schreiben Endungen oft groß (`IMG_2041.JPG`), andere Programme klein. Prüfe mit `ls` oder `echo`, ob dein Muster wirklich alle Dateien erfasst."
+          en: "Phones and cameras often write endings in capitals (`IMG_2041.JPG`), other programs in lower case. Check with `ls` or `echo` whether your pattern really matches all files."
+        tests:
+          pass:
+            - run: cd workshop/desk && mkdir invoices photos && mv invoice-* invoices/ && mv *.jpg *.JPG photos/
+            - run: "cd workshop && mkdir -p desk/{invoices,photos} && mv desk/invoice-*.txt desk/invoices && mv desk/*.[jJ][pP][gG] desk/photos"
+            - run: cd workshop && mkdir desk/photos desk/invoices && mv desk/IMG_* desk/photos/ && mv desk/*.txt {home}/workshop/desk/invoices/
+            - run: cd workshop/desk && mkdir invoices photos && shopt -s nocaseglob && mv *.jpg photos/ && mv invoice-* invoices/
+            - before: |
+                mkdir -p {home}/workshop/-rf {home}/workshop/..odd {home}/workshop/locked/inner
+                touch {home}/workshop/-i "{home}/workshop/ x" {home}/workshop/.hidden {home}/workshop/locked/inner/file
+                ln -sfn / {home}/workshop/root-link
+                chmod 000 {home}/workshop/locked
+              run: cd workshop/desk && mkdir invoices photos && mv invoice-* invoices/ && mv *.jpg *.JPG photos/
+          fail:
+            - run: cd workshop/desk && mkdir invoices photos && mv invoice-* photos/ && mv IMG_* invoices/
+              feedback: none
+            - run: cd workshop/desk && mkdir invoices photos && mv invoice-* invoices/ && mv *.jpg photos/
+              feedback: 0
+            - run: cd workshop/desk && mkdir invoices photos && cp invoice-* invoices/ && cp *.jpg *.JPG photos/
+              feedback: 1
+
+      - id: sort-attachments
+        goal:
+          de: |
+            In `mail` liegen Anhänge ohne Endung: `attachment-1`, `attachment-2` und so weiter. Einige davon sind Bilder. Lege das Verzeichnis `mail/images` an und verschiebe alle Bilder dorthin. Alles andere bleibt in `mail`.
+
+            Werkzeuge: `ls`, `file`, `mkdir`, `mv`, `cp`
+          en: |
+            In `mail` there are attachments without an ending: `attachment-1`, `attachment-2` and so on. Some of them are pictures. Create the directory `mail/images` and move all pictures there. Everything else stays in `mail`.
+
+            Tools: `ls`, `file`, `mkdir`, `mv`, `cp`
+        setup: |
+          ensure_dir "$W"
+          m05_clear "$W" images
+          empty_dir "$W/mail"
+          n=$(rand_num 6 7)
+          set -- $(shuf -i 1-"$n")
+          pics="$1 $2"; [ "$(rand_num 0 1)" = 1 ] && pics="$pics $3"
+          wav=$4
+          for i in $(seq 1 "$n"); do
+            f=$W/mail/attachment-$i
+            case " $pics " in
+              *" $i "*) printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR42mNgYEjDgYaUBADdzxmBA1Uc+AAAAABJRU5ErkJggg==' | base64 -d | put_file "$f" ;;
+              *) if [ "$i" = "$wav" ]; then
+                   printf '%s' 'UklGRkQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSAAAACAoMCggGBAYICgwKCAYEBggKDAoIBgQGCAoMCggGBAYA==' | base64 -d | put_file "$f"
+                 else
+                   printf 'Hello,\n%s\nBest regards, %s\n' "$(rand_pick 'my front brake squeaks.' 'can you fit a new chain?' 'is my bike ready?' 'please call me back.')" \
+                     "$(rand_pick Meyer Novak Rossi Schulz Weber)" | put_file "$f"
+                 fi ;;
+            esac
+            m05_remember "$f" "m05-att-$i"
+          done
+          m05_remember "$W/mail/attachment-$1" m05-png
+          state_set m05-mail-n "$n"
+          state_set m05-mail-pics "$pics"
+        objectives:
+          - text: { de: "In `mail/images` liegen alle Bilder – und sonst nichts", en: "`mail/images` holds all pictures – and nothing else" }
+            check: |
+              d=$W/mail/images
+              test -d "$d" && [ ! -L "$d" ] || exit 1
+              c=0
+              for f in "$d"/* "$d"/.[!.]*; do
+                [ -e "$f" ] || [ -L "$f" ] || continue
+                m05_same "$f" m05-png || exit 1
+                c=$((c + 1))
+              done
+              [ "$c" -eq "$(set -- $(state_get m05-mail-pics); echo $#)" ]
+          - text: { de: "Die übrigen Anhänge liegen unverändert in `mail`, dort ist kein Bild mehr", en: "The other attachments are unchanged in `mail`, and no picture is left there" }
+            check: |
+              pics=" $(state_get m05-mail-pics) "
+              for i in $(seq 1 "$(state_get m05-mail-n)"); do
+                case "$pics" in *" $i "*) continue ;; esac
+                m05_same "$W/mail/attachment-$i" "m05-att-$i" || exit 1
+              done
+              for f in "$W/mail"/*; do m05_same "$f" m05-png && exit 1; done
+              exit 0
+        feedback:
+          - when: |
+              for f in "$W/mail"/*; do
+                m05_same "$f" m05-png && compgen -G "$W/mail/images/${f##*/}*" >/dev/null && exit 0
+              done
+              exit 1
+            de: "Die Bilder liegen jetzt in `mail/images` **und** noch in `mail` – das ist eine Kopie, keine Verschiebung."
+            en: "The pictures are now in `mail/images` **and** still in `mail` – that is a copy, not a move."
+          - when: test -f "$W/mail/images"
+            de: "`mail/images` ist eine Datei, kein Verzeichnis: Weil es das Verzeichnis noch nicht gab, hat `mv` den Anhang umbenannt."
+            en: "`mail/images` is a file, not a directory: because the directory did not exist yet, `mv` renamed the attachment."
+          - when: |
+              for f in "$W/mail/images"/*; do
+                [ -e "$f" ] && ! m05_same "$f" m05-png && exit 0
+              done
+              exit 1
+            de: "In `mail/images` liegt auch ein Anhang, der kein Bild ist. Für Bilder meldet `file` `PNG image data`."
+            en: "There is also an attachment in `mail/images` that is not a picture. For pictures, `file` reports `PNG image data`."
+          - when: |
+              test -d "$W/mail/images" || exit 1
+              for f in "$W/mail"/*; do m05_same "$f" m05-png && exit 0; done
+              exit 1
+            de: "In `mail` liegt noch mindestens ein Bild. `file mail/*` zeigt, welche Anhänge Bilder sind."
+            en: "There is still at least one picture in `mail`. `file mail/*` shows which attachments are pictures."
+          - when: test -d "$W/images"
+            de: "`images` liegt direkt in `~/workshop`. Gemeint ist ein Verzeichnis `images` in `mail`."
+            en: "`images` is directly in `~/workshop`. A directory `images` inside `mail` is meant."
+        hints:
+          - de: "Die Namen verraten nichts über den Inhalt. Aus Modul 3 kennst du einen Befehl, der in Dateien hineinschaut und meldet, was sie enthalten."
+            en: "The names tell you nothing about the content. From module 3 you know a command that looks inside files and reports what they contain."
+          - de: "`file mail/*` zeigt für jeden Anhang die Art. Bilder erkennst du an `PNG image data`. Lege vor dem Verschieben das Verzeichnis an: `mkdir mail/images`."
+            en: "`file mail/*` shows the kind of every attachment. You recognise pictures by `PNG image data`. Create the directory before moving: `mkdir mail/images`."
+          - de: "`mv mail/attachment-<Nummer> mail/attachment-<Nummer> … mail/images/` – mit den Nummern der Bilder. Liegt etwas falsch? Dann stellt *Aufgabe → Aufgabe neu vorbereiten* den Anfangszustand wieder her."
+            en: "`mv mail/attachment-<number> mail/attachment-<number> … mail/images/` – with the numbers of the pictures. Is something in the wrong place? Then *Task → Re-prepare task* restores the initial state."
+        solution:
+          commands: |
+            cd ~/workshop
+            file mail/*
+            mkdir mail/images
+            mv mail/attachment-2 mail/attachment-5 mail/images/
+            file mail/* mail/images/*
+          note:
+            de: "In diesem Beispiel sind `attachment-2` und `attachment-5` Bilder – bei dir sind es wahrscheinlich andere. `file` erkennt die Art am Inhalt, nicht am Namen. Ob du die Bilder dabei umbenennst, zum Beispiel in `attachment-2.png`, ist egal."
+            en: "In this example, `attachment-2` and `attachment-5` are pictures – yours are probably different ones. `file` recognises the kind by the content, not by the name. Whether you rename the pictures on the way, for example to `attachment-2.png`, does not matter."
+        debrief:
+          de: "Unter Linux sagt der Name nichts Sicheres über den Inhalt – `file` schaut in die Datei hinein. Lege ein Ziel-Verzeichnis immer vor dem `mv` an: Sonst benennt `mv` eine einzelne Datei einfach in `images` um."
+          en: "On Linux, the name says nothing reliable about the content – `file` looks inside the file. Always create a target directory before the `mv`: otherwise `mv` simply renames a single file to `images`."
+        tests:
+          pass:
+            - run: cd workshop && mkdir mail/images && for f in mail/attachment-*; do file "$f" | grep -q 'PNG image' && mv "$f" mail/images/; done
+            - run: cd workshop/mail && mkdir images && for f in attachment-*; do file "$f" | grep -q PNG && mv "$f" "images/$f.png"; done
+            - run: 'mkdir -p ~/workshop/mail/images/ && cd ~/workshop/mail && for f in *; do [ -f "$f" ] && file -b "$f" | grep -q "^PNG" && mv -v "$f" {home}/workshop/mail/images; done; true'
+            - run: cd workshop/mail && mkdir images && mv $(file * | grep 'image data' | cut -d ':' -f1) images/
+          fail:
+            - run: cd workshop/mail && mv "$(file * | grep PNG | head -n 1 | cut -d ':' -f1)" images
+              feedback: 1
+            - run: cd workshop && mkdir mail/images && mv "$(file mail/* | grep PNG | head -n 1 | cut -d ':' -f1)" mail/images/
+              feedback: 3
+            - run: cd workshop && mkdir mail/images && for f in mail/attachment-*; do file "$f" | grep -q PNG && cp "$f" mail/images/; done
+              feedback: 0
+            - run: cd workshop && mkdir mail/images && mv mail/attachment-* mail/images/
+              feedback: 2
+            - run: cd workshop && mkdir mail/images && mv $(file mail/attachment-* | grep -v text | cut -d ':' -f1) mail/images/
+              feedback: 2
+            - run: cd workshop && mkdir images && for f in mail/attachment-*; do file "$f" | grep -q PNG && mv "$f" images/; done
+              feedback: 4
+
+      - id: empty-only
+        goal:
+          de: |
+            Im Lager `storage` gibt es mehrere Verzeichnisse. Manche sind leer, manche nicht. Lösche alle **leeren** Verzeichnisse. Die anderen bleiben mit ihrem Inhalt.
+
+            Werkzeuge: `ls -R`, `rm`, `rm -r`, `rmdir`, `cp`
+          en: |
+            In the storeroom `storage` there are several directories. Some are empty, some are not. Delete all **empty** directories. The others stay with their contents.
+
+            Tools: `ls -R`, `rm`, `rm -r`, `rmdir`, `cp`
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/storage"
+          all=$(shuf -n "$(rand_num 5 7)" -e boxes cables gloves helmets lights locks pumps saddles tubes)
+          k=$(rand_num 2 3)
+          empties=$(printf '%s\n' $all | head -n "$k" | tr '\n' ' ')
+          full=$(printf '%s\n' $all | tail -n +"$((k + 1))" | tr '\n' ' ')
+          for d in $empties; do put_dir "$W/storage/$d"; done
+          for d in $full; do
+            for i in $(seq 1 "$(rand_num 1 3)"); do printf '%s item %s, shelf %s\n' "$d" "$i" "$(rand_num 1 9)" | put_file "$W/storage/$d/item-$i.txt"; done
+          done
+          state_set m05-store-empty "$empties"
+          state_set m05-store-full "$full"
+          state_set m05-store-sum "$(m05_store_sum)"
+        objectives:
+          - text: { de: "Alle leeren Verzeichnisse in `storage` sind gelöscht", en: "All empty directories in `storage` are deleted" }
+            check: |
+              for d in $(state_get m05-store-empty); do test -e "$W/storage/$d" && exit 1; done
+              exit 0
+          - text: { de: "Die Verzeichnisse mit Inhalt sind noch vollständig da", en: "The directories with contents are still complete" }
+            check: test -d "$W/storage" && [ "$(m05_store_sum)" = "$(state_get m05-store-sum)" ]
+        feedback:
+          - when: '[ "$(m05_store_sum)" != "$(state_get m05-store-sum)" ]'
+            de: "Mindestens ein Verzeichnis mit Inhalt ist gelöscht oder nicht mehr vollständig."
+            en: "At least one directory with contents is deleted or no longer complete."
+        hints:
+          - de: "`ls -R storage` zeigt, welche Verzeichnisse Dateien enthalten."
+            en: "`ls -R storage` shows which directories contain files."
+          - de: "Welcher Befehl löscht nur leere Verzeichnisse – und lässt volle stehen, egal was du ihm gibst?"
+            en: "Which command deletes only empty directories – and leaves full ones alone, whatever you give it?"
+          - de: "`rmdir storage/*` – die Meldungen `Directory not empty` sind hier in Ordnung: Bei diesen Verzeichnissen tut `rmdir` nichts. Ist ein volles Verzeichnis weg? Dann stellt *Aufgabe → Aufgabe neu vorbereiten* das Lager wieder her."
+            en: "`rmdir storage/*` – the messages `Directory not empty` are fine here: for these directories `rmdir` does nothing. Is a full directory gone? Then *Task → Re-prepare task* restores the storeroom."
+        solution:
+          commands: |
+            cd ~/workshop
+            ls -R storage
+            rmdir storage/*
+            ls storage
+          note:
+            de: "`rmdir` löscht die leeren Verzeichnisse und meldet bei den anderen `Directory not empty` – die bleiben, wie sie sind. Einzelne `rmdir`-Befehle mit den Namen der leeren Verzeichnisse gehen auch."
+            en: "`rmdir` deletes the empty directories and reports `Directory not empty` for the others – they stay as they are. Single `rmdir` commands with the names of the empty directories work, too."
+        debrief:
+          de: "`rm -r storage/*` hätte alles gelöscht, auch die vollen Verzeichnisse. Das ist der Unterschied: `rmdir` löscht nur Leeres, `rm -r` alles."
+          en: "`rm -r storage/*` would have deleted everything, the full directories too. That is the difference: `rmdir` only deletes what is empty, `rm -r` everything."
+        tests:
+          pass:
+            - run: cd workshop && rmdir storage/*
+            - run: 'cd workshop/storage && for d in */; do rmdir "$d" 2>/dev/null; done'
+            - run: find ~/workshop/storage -mindepth 1 -type d -empty -delete
+            - run: cd workshop/storage && rmdir --ignore-fail-on-non-empty *
+            - run: rmdir -v {home}/workshop/storage/*/
+          fail:
+            - run: ls -R workshop/storage
+              feedback: none
+            - run: cd workshop && rmdir storage
+              feedback: none
+            - run: cd workshop && rm -r storage/*
+              feedback: 0
+            - run: cd workshop && rm -rf storage
+              feedback: 0
+
+      - id: wrong-copy
+        goal:
+          de: |
+            Ein Kollege wollte die Rechnung `invoice-2207.txt` nach `archive` kopieren. Dort ist sie aber nicht angekommen – dafür liegt in `~/workshop` etwas Neues. Finde heraus, was passiert ist, und bring es in Ordnung: Eine Kopie der Rechnung soll in `archive` liegen, und das Überbleibsel soll weg.
+          en: |
+            A colleague wanted to copy the invoice `invoice-2207.txt` to `archive`. It never arrived there – instead there is something new in `~/workshop`. Find out what happened and fix it: a copy of the invoice should be in `archive`, and the leftover should be gone.
+        setup: |
+          ensure_dir "$W"
+          m05_clear "$W" archiv invoice-2207.txt
+          empty_dir "$W/archive"
+          for n in 2201 2204; do
+            printf 'Invoice %s\nAmount: %s EUR\n' "$n" "$(rand_num 20 300)" | put_file "$W/archive/invoice-$n.txt"
+            m05_remember "$W/archive/invoice-$n.txt" "m05-inv$n"
+          done
+          printf 'Invoice 2207\nCustomer: %s\nAmount: %s EUR\nCode: %s\n' "$(rand_pick Meyer Novak Rossi Schulz)" "$(rand_num 20 300)" "$(rand_code 6)" | put_file "$W/invoice-2207.txt"
+          put_file "$W/archiv" < "$W/invoice-2207.txt"
+          m05_remember "$W/invoice-2207.txt" m05-inv2207
+        objectives:
+          - text: { de: "In `archive` liegt eine Kopie von `invoice-2207.txt`", en: "There is a copy of `invoice-2207.txt` in `archive`" }
+            check: m05_same "$W/archive/invoice-2207.txt" m05-inv2207 && ! same_inode "$W/archive/invoice-2207.txt" "$W/invoice-2207.txt"
+          - text: { de: "Das Original `invoice-2207.txt` liegt weiter in `~/workshop`", en: "The original `invoice-2207.txt` is still in `~/workshop`" }
+            check: m05_same "$W/invoice-2207.txt" m05-inv2207
+          - text: { de: "Das Überbleibsel ist weg", en: "The leftover is gone" }
+            check: test ! -e "$W/archiv" && test ! -e "$W/archive/archiv"
+          - text: { de: "Die älteren Rechnungen in `archive` sind noch da", en: "The older invoices in `archive` are still there" }
+            check: m05_same "$W/archive/invoice-2201.txt" m05-inv2201 && m05_same "$W/archive/invoice-2204.txt" m05-inv2204
+        feedback:
+          - when: test ! -e "$W/archive"
+            de: "Das Verzeichnis `archive` ist weg. Das Überbleibsel heißt `archiv` – ohne `e` am Ende."
+            en: "The directory `archive` is gone. The leftover is called `archiv` – without an `e` at the end."
+          - when: test ! -e "$W/invoice-2207.txt" && test -f "$W/archive/invoice-2207.txt"
+            de: "`invoice-2207.txt` liegt jetzt nur noch in `archive`. Gesucht war eine Kopie – das Original bleibt in `~/workshop`."
+            en: "`invoice-2207.txt` is now only in `archive`. A copy was wanted – the original stays in `~/workshop`."
+          - when: test -e "$W/archive/archiv"
+            de: "In `archive` liegt jetzt eine Datei namens `archiv`. Die Kopie der Rechnung soll dort `invoice-2207.txt` heißen."
+            en: "There is now a file called `archiv` in `archive`. The copy of the invoice should be called `invoice-2207.txt` there."
+        hints:
+          - de: "`ls -l` zeigt, was in `~/workshop` liegt. Welcher Eintrag ist neu – und ist er ein Verzeichnis (`d`) oder eine Datei (`-`)?"
+            en: "`ls -l` shows what is in `~/workshop`. Which entry is new – and is it a directory (`d`) or a file (`-`)?"
+          - de: "Vergleiche den Namen mit `archive`. Gibt es kein Verzeichnis mit dem Zielnamen, legt `cp` eine Datei mit diesem Namen an. `cat` zeigt dir, was darin steht."
+            en: "Compare the name with `archive`. If there is no directory with the target name, `cp` creates a file with that name. `cat` shows you what is in it."
+          - de: "Zwei Schritte: die Kopie richtig anlegen (`cp … archive/`) und das Überbleibsel löschen (`rm`). Oder ein Schritt: das Überbleibsel mit `mv` an die richtige Stelle unter dem richtigen Namen schieben. Fehlt etwas, das bleiben sollte? Dann stellt *Aufgabe → Aufgabe neu vorbereiten* den Anfangszustand wieder her."
+            en: "Two steps: create the copy properly (`cp … archive/`) and delete the leftover (`rm`). Or one step: move the leftover with `mv` to the right place under the right name. Is something missing that should have stayed? Then *Task → Re-prepare task* restores the initial state."
+        solution:
+          commands: |
+            cd ~/workshop
+            ls -l
+            cat archiv
+            cp invoice-2207.txt archive/
+            rm archiv
+          note:
+            de: "Der Kollege hat sich vertippt: `cp invoice-2207.txt archiv`. Weil es kein Verzeichnis `archiv` gab, hat `cp` eine Datei mit diesem Namen angelegt. `mv archiv archive/invoice-2207.txt` repariert beides in einem Schritt."
+            en: "The colleague made a typo: `cp invoice-2207.txt archiv`. Because there was no directory `archiv`, `cp` created a file with that name. `mv archiv archive/invoice-2207.txt` fixes both in one step."
+        debrief:
+          de: "Mit einem `/` am Ende (`cp invoice-2207.txt archiv/`) hätte `cp` einen Fehler gemeldet, statt still eine falsche Datei anzulegen. Gewöhne dir den `/` bei Verzeichnis-Zielen an."
+          en: "With a `/` at the end (`cp invoice-2207.txt archiv/`), `cp` would have reported an error instead of silently creating a wrong file. Get used to the `/` for directory targets."
+        tests:
+          pass:
+            - run: cd workshop && cp invoice-2207.txt archive/ && rm archiv
+            - run: cd workshop && mv archiv archive/invoice-2207.txt
+            - run: cd workshop/archive && cp ../invoice-2207.txt . && rm ../archiv
+            - run: cd workshop && cat archiv && printf 'y\n' | rm -i ./archiv && cp {home}/workshop/invoice-2207.txt ~/workshop/archive/invoice-2207.txt
+          fail:
+            - run: cd workshop && cp invoice-2207.txt archiv
+              feedback: none
+            - run: cd workshop && cp invoice-2207.txt archive/
+              feedback: none
+            - run: cd workshop && mv archiv archive/
+              feedback: 2
+            - run: cd workshop && mv invoice-2207.txt archive/ && rm archiv
+              feedback: 1
+            - run: cd workshop && rm -r archive
+              feedback: 0
+            - run: cd workshop && rm -r archive && mkdir archive && cp invoice-2207.txt archive/ && rm archiv
+              feedback: none
+            - run: cd workshop && mv archiv archive && cp invoice-2207.txt archive/
+              feedback: 2
+
+      - id: update-backup
+        goal:
+          de: |
+            In `backup` liegt eine ältere Sicherung von `docs`. Bring sie auf den neuesten Stand: Kopiere nur Dateien aus `docs`, die in `backup` fehlen oder dort älter sind. Neuere Dateien in `backup` dürfen nicht überschrieben werden. `cp --help` nennt eine passende Option.
+          en: |
+            In `backup` there is an older backup of `docs`. Bring it up to date: copy only files from `docs` that are missing in `backup` or older there. Newer files in `backup` must not be overwritten. `cp --help` names a suitable option.
+        setup: |
+          ensure_dir "$W"
+          empty_dir "$W/docs"
+          empty_dir "$W/backup"
+          set -- $(shuf -e opening-hours.txt prices.txt contacts.txt rules.txt history.txt directions.txt | head -n 5)
+          new=$1; newer=$2; protected=$3; same="$4 $5"
+          for f in "$@"; do
+            printf '%s\nVersion of March, code %s\n' "$f" "$(rand_code 6)" | put_file "$W/docs/$f"
+            touch -d "2026-03-$(rand_num 10 20) 10:00" "$W/docs/$f"
+          done
+          for f in $same; do put_file "$W/backup/$f" < "$W/docs/$f"; touch -r "$W/docs/$f" "$W/backup/$f"; done
+          printf '%s\nVersion of February\n' "$newer" | put_file "$W/backup/$newer"
+          touch -d '2026-02-05 10:00' "$W/backup/$newer"
+          printf '%s\nVersion of April, edited in the backup, code %s\n' "$protected" "$(rand_code 6)" | put_file "$W/backup/$protected"
+          touch -d '2026-04-02 10:00' "$W/backup/$protected"
+          state_set m05-upd-copy "$new $newer"
+          state_set m05-upd-keep "$protected"
+          m05_remember "$W/backup/$protected" m05-upd-keep-sum
+          m05_remember_tree "$W/docs" m05-docs
+        objectives:
+          - text: { de: "Fehlende und ältere Dateien in `backup` sind auf dem Stand von `docs`", en: "Missing and older files in `backup` are up to date with `docs`" }
+            check: |
+              for f in $(state_get m05-upd-copy); do same_content "$W/backup/$f" "$W/docs/$f" || exit 1; done
+              exit 0
+          - text: { de: "Die neuere Datei in `backup` ist nicht überschrieben", en: "The newer file in `backup` has not been overwritten" }
+            check: m05_same "$W/backup/$(state_get m05-upd-keep)" m05-upd-keep-sum
+          - text: { de: "`docs` ist unverändert", en: "`docs` is unchanged" }
+            check: m05_same_tree "$W/docs" m05-docs
+        feedback:
+          - when: '! m05_same_tree "$W/docs" m05-docs'
+            de: "In `docs` hat sich etwas geändert: Hast du in die falsche Richtung kopiert? Die Quelle ist `docs`, das Ziel `backup`."
+            en: "Something has changed in `docs`: did you copy in the wrong direction? The source is `docs`, the target `backup`."
+          - when: '! m05_same "$W/backup/$(state_get m05-upd-keep)" m05-upd-keep-sum'
+            de: "Eine Datei in `backup` wurde überschrieben, obwohl sie neuer war als ihr Gegenstück in `docs`."
+            en: "A file in `backup` was overwritten although it was newer than its counterpart in `docs`."
+          - when: test -d "$W/backup/docs"
+            de: "In `backup` liegt jetzt ein Verzeichnis `docs`: `cp -r docs backup/` kopiert das ganze Verzeichnis hinein. Gemeint sind die Dateien aus `docs`, direkt in `backup`."
+            en: "There is now a directory `docs` inside `backup`: `cp -r docs backup/` copies the whole directory into it. The files from `docs` are meant, directly in `backup`."
+          - when: |
+              set -- $(state_get m05-upd-copy)
+              same_content "$W/backup/$1" "$W/docs/$1" && ! same_content "$W/backup/$2" "$W/docs/$2"
+            de: "Die fehlende Datei liegt jetzt in `backup`. Eine ältere Datei dort ist aber noch nicht auf dem neuen Stand."
+            en: "The missing file is now in `backup`. But an older file there is not up to date yet."
+        hints:
+          - de: "`ls -l docs backup` zeigt die Änderungszeiten. Vergleiche die Zeiten von Dateien mit gleichem Namen."
+            en: "`ls -l docs backup` shows the modification times. Compare the times of files with the same name."
+          - de: "In `cp --help` steht eine Option, die nur kopiert, wenn das Ziel fehlt oder älter ist als die Quelle. Suche nach *update* und *older*."
+            en: "`cp --help` lists an option that only copies when the target is missing or older than the source. Look for *update* and *older*."
+          - de: "`cp -<Buchstabe> docs/* backup/` – mit `-v` siehst du, was wirklich kopiert wurde. Ist die neuere Datei schon überschrieben? Dann stellt *Aufgabe → Aufgabe neu vorbereiten* den Anfangszustand wieder her."
+            en: "`cp -<letter> docs/* backup/` – with `-v` you see what was really copied. Has the newer file already been overwritten? Then *Task → Re-prepare task* restores the initial state."
+        solution:
+          commands: |
+            cd ~/workshop
+            ls -l docs backup
+            cp -uv docs/* backup/
+          note:
+            de: "`-u` (*update*) kopiert nur, wenn das Ziel fehlt oder älter ist als die Quelle. `-v` zeigt, welche Dateien kopiert wurden. Einzelne `cp`-Befehle für genau die richtigen Dateien gehen auch."
+            en: "`-u` (*update*) only copies when the target is missing or older than the source. `-v` shows which files were copied. Single `cp` commands for exactly the right files work, too."
+        debrief:
+          de: "Für regelmäßige Sicherungen gibt es ein eigenes Werkzeug: `rsync`. Es arbeitet ähnlich, kann aber viel mehr – du lernst es in Modul 16."
+          en: "For regular backups there is a tool of its own: `rsync`. It works in a similar way but can do much more – you will learn it in module 16."
+        tests:
+          pass:
+            - run: cd workshop && cp -u docs/* backup/
+            - run: cd workshop && cp --update=older docs/* backup/
+            - run: 'cd workshop && for f in docs/*; do b=backup/${f#docs/}; if [ ! -e "$b" ] || [ "$f" -nt "$b" ]; then cp -p "$f" "$b"; fi; done'
+            - run: 'cd workshop && for f in docs/*; do b=backup/${f#docs/}; [ -e "$b" ] || continue; if [ "$f" -nt "$b" ]; then echo y; else echo n; fi; done | cp -i docs/* backup/'
+            - run: cd workshop/backup && cp -uv ../docs/* .
+            - run: cp -ur {home}/workshop/docs/. ~/workshop/backup/
+          fail:
+            - run: cd workshop && cp -u backup/* docs/
+              feedback: 0
+            - run: cd workshop && cp docs/* backup/
+              feedback: 1
+            - run: cd workshop && cp -a docs/* backup/
+              feedback: 1
+            - run: cd workshop && cp -ru docs backup/
+              feedback: 2
+            - run: cd workshop && cp -n docs/* backup/
+              feedback: 3

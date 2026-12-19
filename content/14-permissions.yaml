@@ -1,0 +1,2459 @@
+id: permissions
+title:
+  de: Rechte und Besitz
+  en: Permissions and ownership
+description:
+  de: Rechte lesen und mit chmod setzen, Besitzer und Gruppe mit chown und chgrp ändern, die umask verstehen und gemeinsame Verzeichnisse mit Sonderrechten einrichten.
+  en: Read permissions and set them with chmod, change owner and group with chown and chgrp, understand the umask and set up shared directories with special permissions.
+
+# The areas of this module (see docs/CURRICULUM.md): ~/perms in the learner's
+# home, the team folder /srv/project, the users robin and lee and their group
+# project. The setups create the two users and the group when they are
+# missing; the learner is not a member of project, so changes in /srv/project
+# need sudo. Every task setup creates everything its task needs, because after
+# a completed task the app runs only the next task's setup. Everything in
+# /srv/project is practice material: the lesson setups of "owner" and
+# "special" empty it.
+#
+# The learner's terminal is a login shell with umask 0002 (Debian's pam_umask
+# with user private groups): new files get 664, new directories 775. Tests run
+# with umask 0022, root (sudo -i) has 0022, too. So checks never assume the
+# mode of a file the learner creates; tests that depend on the umask set it
+# themselves. Files that robin creates with sudo -u robin are group-writable
+# (pam_umask copies the owner bits of the umask to the group bits).
+#
+# The home directories are rwx------ (HOME_MODE 0700), so robin and lee never
+# reach ~/perms: everything that other users must be able to do happens in
+# /srv/project. Access by other users is checked as these users (m14_as
+# robin|lee|nobody), never by comparing mode numbers alone. "nobody" stands
+# for "all others". m14_as uses setpriv (no PAM session, no journal entry).
+#
+# "Created with these permissions" (umask tasks, setgid) is checked with
+# m14_born_with: a chmod/chgrp after creation changes only the status-change
+# time. The file system's clock ticks in steps of a few milliseconds, so fail
+# tests that create a file and change it at once put "sleep 0.1" in between.
+# Files the learner creates in ~/perms must belong to the learner
+# (m14_new_mine): "sudo touch" would make root's file with root's umask.
+# The learner's umask leaks into sudo: after "umask 077", "sudo -u robin"
+# runs with 0007 (pam_umask), so robin's files stay group-writable.
+# Practice keys contain no key-like text (the secret scanner of the repository
+# would report them).
+functions: |
+  # the practice areas of this module
+  P=$LL_HOME/perms
+  S=/srv/project
+
+  # m14_accounts   the colleagues robin and lee, both in the group project
+  m14_accounts() {
+    group_exists project || groupadd project || return 1
+    local u
+    for u in robin lee; do
+      if ! user_exists "$u"; then
+        if group_exists "$u"; then useradd -m -s /bin/bash -g "$u" "$u" 2>/dev/null
+        else useradd -m -s /bin/bash "$u" 2>/dev/null; fi
+        user_exists "$u" || return 1
+      fi
+      in_group "$u" project || usermod -aG project "$u" || return 1
+    done
+  }
+
+  # m14_team_dir [MODE]   the accounts and the team folder /srv/project:
+  # root:project with MODE (default 775). Special permissions that MODE does
+  # not contain are removed (a plain "chmod 775" would keep setgid).
+  m14_team_dir() {
+    local mode=${1:-775}
+    m14_accounts || return 1
+    if [ -L "$S" ] || { [ -e "$S" ] && [ ! -d "$S" ]; }; then rm -f -- "$S"; fi
+    mkdir -p -- "$S" && chown root:project "$S" && chmod "0$(printf '%04o' $(( 8#$mode )))" "$S"
+  }
+
+  # m14_team_clear   removes everything inside /srv/project
+  m14_team_clear() {
+    [ -d "$S" ] && [ ! -L "$S" ] || return 0
+    find "$S" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null
+    [ -z "$(find "$S" -mindepth 1 -maxdepth 1)" ]
+  }
+
+  # m14_as USER CMD...   runs CMD as USER (robin, lee or nobody) with all
+  # of USER's groups, quietly; passes when CMD succeeds
+  m14_as() {
+    local u=$1; shift
+    user_exists "$u" || return 1
+    ( cd / && exec setpriv --reuid="$u" --regid="$(id -g -- "$u")" --init-groups -- "$@" ) </dev/null >/dev/null 2>&1
+  }
+
+  # m14_can_browse USER DIR   USER may open every directory in DIR (r and x)
+  # and read every file in it
+  m14_can_browse() {
+    local u=$1 f
+    [ -d "$2" ] || return 1
+    while IFS= read -r -d '' f; do
+      if [ -d "$f" ]; then m14_as "$u" test -r "$f" -a -x "$f" || return 1
+      else m14_as "$u" test -r "$f" || return 1; fi
+    done < <(find "$2" -print0)
+  }
+
+  # m14_tree_modes DIR   "MODE PATH" for DIR and everything in it, sorted
+  m14_tree_modes() { ( cd -- "$1" && find . -printf '%m %P\n' ) | LC_ALL=C sort; }
+
+  # m14_mode F        the permission bits of F as a number
+  # m14_none F BITS   none of these bits (octal, e.g. 022) is set
+  # m14_all F BITS    all of these bits are set
+  m14_mode() { local m; m=$(stat -c %a -- "$1" 2>/dev/null) || return 1; echo $(( 8#$m )); }
+  m14_none() { local m; m=$(m14_mode "$1") || return 1; [ $(( m & 8#$2 )) -eq 0 ]; }
+  m14_all()  { local m; m=$(m14_mode "$1") || return 1; [ $(( m & 8#$2 )) -eq $(( 8#$2 )) ]; }
+
+  # m14_born_with F   F got its permissions and its group when it was
+  # created: no chmod, chgrp or chown since its contents last changed
+  m14_born_with() { [ -f "$1" ] && [ "$(stat -c %.9Y -- "$1")" = "$(stat -c %.9Z -- "$1")" ]; }
+
+  # m14_new_mine F   F is the learner's own file (not made with sudo) and got
+  # its permissions when it was created
+  m14_new_mine() { owner_is "$1" "$LL_USER" && m14_born_with "$1"; }
+
+  # m14_made_elsewhere NAME DIR   there is no DIR/NAME, but a file NAME was
+  # made during this task in the home, in ~/perms or in the shell's directory
+  m14_made_elsewhere() {
+    local f
+    [ -e "$2/$1" ] && return 1
+    for f in "$LL_HOME/$1" "$P/$1" "${LL_CWD:-/nonexistent}/$1"; do
+      [ -f "$f" ] && changed_since_task "$f" && return 0
+    done
+    return 1
+  }
+
+  # m14_answer_name NAME   the answer is NAME (a path that ends in NAME counts, too)
+  m14_answer_name() { local a; a=$(answer); a=${a%/}; [ -n "$a" ] && [ "${a##*/}" = "$1" ]; }
+
+  # m14_answer_mode N   the answer is the mode N as a number (0640 counts as 640)
+  m14_answer_mode() {
+    local a; a=$(answer)
+    [[ "$a" =~ ^0*([0-7]{3,4})$ ]] && [ $(( 8#${BASH_REMATCH[1]} )) -eq $(( 8#$1 )) ]
+  }
+
+  # m14_office   ~/perms/office: five text files and two scripts with random
+  # permissions. Exactly one file is rw------- (m14-private). Only one script
+  # may be run; m14-run-code / m14-norun-code are the codes they print.
+  m14_office() {
+    local o=$P/office t=(budget.csv contract.txt diary.txt menu.txt recipes.txt)
+    local f priv run norun c1 c2 g n
+    put_dir "$P" && empty_dir "$o" || return 1
+    printf 'item,amount\nrent,950\npower,85\ninternet,40\n' | put_file "$o/budget.csv"
+    printf 'Rental contract for the office\nStart: 2026-02-01\nRent: 950 EUR per month\n' | put_file "$o/contract.txt"
+    printf 'Monday: moved into the new office.\nTuesday: the printer works again.\n' | put_file "$o/diary.txt"
+    printf 'Monday: soup\nTuesday: pasta\nWednesday: curry\n' | put_file "$o/menu.txt"
+    printf 'Pancakes: flour, milk, eggs\nPizza: flour, water, yeast, salt\n' | put_file "$o/recipes.txt"
+    c1=$(rand_code 6); c2=$(rand_code 6)
+    while [ "$c1" = "$c2" ]; do c2=$(rand_code 6); done
+    run=$(rand_pick backup.sh cleanup.sh)
+    if [ "$run" = backup.sh ]; then norun=cleanup.sh; else norun=backup.sh; fi
+    printf '#!/bin/bash\n# copies the office files to the backup disk (practice: it only prints)\necho "Backup finished. Code: %s"\n' \
+      "$( [ "$run" = backup.sh ] && echo "$c1" || echo "$c2" )" | put_file "$o/backup.sh"
+    printf '#!/bin/bash\n# deletes old temporary files (practice: it only prints)\necho "Cleanup finished. Code: %s"\n' \
+      "$( [ "$run" = cleanup.sh ] && echo "$c1" || echo "$c2" )" | put_file "$o/cleanup.sh"
+    state_set m14-run-code "$c1"
+    state_set m14-norun-code "$c2"
+    priv=$(rand_pick "${t[@]}")
+    state_set m14-private "$priv"
+    # random modes; the number of files that others may read must differ
+    # from the number the group may read (task "others")
+    while :; do
+      for f in "${t[@]}"; do
+        if [ "$f" = "$priv" ]; then chmod 600 "$o/$f"; else chmod "$(rand_pick 644 640 664 444 660 604)" "$o/$f"; fi
+      done
+      chmod "$(rand_pick 755 750 744 700)" "$o/$run"
+      chmod "$(rand_pick 644 640 664)" "$o/$norun"
+      g=$(find "$o" -maxdepth 1 -type f -perm -g=r | wc -l)
+      n=$(find "$o" -maxdepth 1 -type f -perm -o=r | wc -l)
+      [ "$n" -ge 1 ] && [ "$n" != "$g" ] && break
+    done
+  }
+
+  # the rooms of the lesson "dirs" in ~/perms/rooms: each one lacks one
+  # permission for the learner (empty_dir: a shell inside stays valid)
+  m14_attic() {     # rw- : no x; m14-attic is the code in note.txt
+    local c; c=$(rand_code 6); state_set m14-attic "$c"
+    empty_dir "$P/rooms/attic" 700 || return 1
+    printf 'Welcome to the attic.\nThe code is %s\n' "$c" | put_file "$P/rooms/attic/note.txt"
+    printf 'old lamp\nbox of letters\n' | put_file "$P/rooms/attic/boxes.txt"
+    chmod 600 "$P/rooms/attic"
+  }
+  m14_archive() {   # -wx : no r; m14-archive is the code in index.txt
+    local c; c=$(rand_code 6); state_set m14-archive "$c"
+    empty_dir "$P/rooms/archive" 700 || return 1
+    printf 'Archive index\nCode: %s\n' "$c" | put_file "$P/rooms/archive/index.txt"
+    printf 'Invoices 2024\n' | put_file "$P/rooms/archive/invoices-2024.txt"
+    printf 'Invoices 2025\n' | put_file "$P/rooms/archive/invoices-2025.txt"
+    chmod 300 "$P/rooms/archive"
+  }
+  m14_museum() {    # r-x : no w
+    empty_dir "$P/rooms/museum" 700 || return 1
+    printf 'Guided tours: daily at 11:00 and 15:00\n' | put_file "$P/rooms/museum/guide.txt"
+    printf 'Hall 1: paintings\nHall 2: old maps\n' | put_file "$P/rooms/museum/map.txt"
+    printf 'Ticket for 2025-08-14, adult, valid once\n' | put_file "$P/rooms/museum/old-ticket.txt"
+    chmod 500 "$P/rooms/museum"
+  }
+  m14_trash() {     # rwx, with a write-protected file in it
+    empty_dir "$P/rooms/trash" 700 || return 1
+    printf 'broken charger\nempty batteries\n' | put_file "$P/rooms/trash/junk.txt" 444
+    printf 'Receipt: new kettle, 39.90 EUR\n' | put_file "$P/rooms/trash/receipt.txt"
+  }
+
+  # m14_docs_kept   every mode in ~/perms/review/docs is still the one the
+  # setup made (m14-docs-modes) - not counting the w for others
+  m14_docs_kept() {
+    local d=$P/review/docs m p want
+    [ -d "$d" ] || return 1
+    want=$(printf '%s\n' "$(state_get m14-docs-modes)" | while read -r m p; do printf '%o %s\n' $(( 8#$m & ~8#002 )) "$p"; done | LC_ALL=C sort)
+    [ "$(m14_tree_modes "$d" | while read -r m p; do printf '%o %s\n' $(( 8#$m & ~8#002 )) "$p"; done | LC_ALL=C sort)" = "$want" ]
+  }
+
+lessons:
+  # ---------------------------------------------------------------- 14.1 --
+  - id: read
+    title:
+      de: Rechte lesen
+      en: Reading permissions
+    explain:
+      de: |
+        In diesem Modul übst du in `~/perms`. Jede Datei gehört einem Benutzer, ihrem **Besitzer** (englisch *owner*), und einer **Gruppe** (englisch *group*). Die **Rechte** (englisch *permissions*) legen fest, wer was mit ihr tun darf. `ls -l` zeigt alles:
+
+        ```
+        {user}@rootcamp:~/perms/office$ ls -l menu.txt
+        -rw-r----- 1 {user} {user} 45 Dec 18 10:15 menu.txt
+        ```
+
+        Das erste Zeichen ist die Art (`-` Datei, `d` Verzeichnis). Danach folgen drei Blöcke zu je drei Zeichen:
+
+        | Block | gilt für |
+        |---|---|
+        | `rw-` | **u** – *user*: den Besitzer (3. Spalte) |
+        | `r--` | **g** – *group*: die Mitglieder der Gruppe (4. Spalte) |
+        | `---` | **o** – *others*: alle anderen |
+
+        In jedem Block steht `r` für lesen (*read*), `w` für schreiben (*write*) und `x` für ausführen (*execute*). Ein `-` heißt: Dieses Recht fehlt. Hier darf der Besitzer lesen und schreiben, die Gruppe nur lesen, alle anderen gar nichts.
+
+        Fehlt dir ein Recht, meldet Linux `Permission denied`.
+      en: |
+        In this module you practise in `~/perms`. Every file belongs to a user, its **owner**, and to a **group**. The **permissions** decide who may do what with it. `ls -l` shows everything:
+
+        ```
+        {user}@rootcamp:~/perms/office$ ls -l menu.txt
+        -rw-r----- 1 {user} {user} 45 Dec 18 10:15 menu.txt
+        ```
+
+        The first character is the type (`-` file, `d` directory). Three blocks of three characters follow:
+
+        | Block | applies to |
+        |---|---|
+        | `rw-` | **u** – *user*: the owner (3rd column) |
+        | `r--` | **g** – *group*: the members of the group (4th column) |
+        | `---` | **o** – *others*: everybody else |
+
+        In each block `r` stands for *read*, `w` for *write* and `x` for *execute*. A `-` means: this permission is missing. Here the owner may read and write, the group may only read, everybody else nothing at all.
+
+        If you lack a permission, Linux reports `Permission denied`.
+    more:
+      de: |
+        **Zweimal dein Name:** Auf Debian bekommt jeder Benutzer eine eigene Gruppe mit seinem Namen (*user private group*). Deshalb steht in `ls -l` oft zweimal `{user}`. In welchen Gruppen du noch bist, zeigt `id` (Modul 13).
+
+        **Genau ein Block zählt:** Bist du der Besitzer, gelten für dich die `u`-Rechte – auch wenn die Gruppe mehr dürfte. Sonst, wenn du in der Gruppe bist, die `g`-Rechte. Sonst die `o`-Rechte.
+
+        **root** darf jede Datei lesen und ändern, egal welche Rechte sie hat. Ausführen darf root eine Datei aber nur, wenn sie irgendwo ein `x` hat.
+      en: |
+        **Your name twice:** on Debian every user gets a group of their own with their name (*user private group*). That is why `ls -l` often shows `{user}` twice. `id` shows which other groups you are in (module 13).
+
+        **Exactly one block counts:** if you are the owner, the `u` permissions apply to you – even if the group may do more. Otherwise, if you are in the group, the `g` permissions. Otherwise the `o` permissions.
+
+        **root** may read and change every file, whatever its permissions are. But root may only run a file if it has an `x` somewhere.
+    glossary:
+      - term: permissions
+        de: "Rechte – wer eine Datei lesen (`r`), schreiben (`w`) oder ausführen (`x`) darf – getrennt für Besitzer, Gruppe und alle anderen. `ls -l` zeigt sie."
+        en: "Who may read (`r`), write (`w`) or execute (`x`) a file – separately for the owner, the group and everybody else. `ls -l` shows them."
+      - term: owner
+        de: "Besitzer – der Benutzer, dem eine Datei gehört (3. Spalte von `ls -l`). Für ihn gelten die `u`-Rechte."
+        en: "The user a file belongs to (3rd column of `ls -l`). The `u` permissions apply to them."
+      - term: group
+        de: "Gruppe – mehrere Benutzer mit gemeinsamen Rechten. Jede Datei gehört einer Gruppe (4. Spalte von `ls -l`); für ihre Mitglieder gelten die `g`-Rechte."
+        en: "Several users who share permissions. Every file belongs to one group (4th column of `ls -l`); the `g` permissions apply to its members."
+      - term: others
+        de: "Alle anderen – wer weder Besitzer ist noch zur Gruppe der Datei gehört. Für sie gelten die `o`-Rechte."
+        en: "Everybody who is neither the owner nor in the file's group. The `o` permissions apply to them."
+      - term: user private group
+        de: "Eigene Gruppe – Debian gibt jedem Benutzer eine Gruppe mit seinem Namen. Deshalb zeigt `ls -l` oft zweimal denselben Namen."
+        en: "Debian gives every user a group of their own with their name. That is why `ls -l` often shows the same name twice."
+      - term: script
+        de: "Skript – eine Textdatei mit Befehlen, die ein Programm wie bash nacheinander ausführt. Mit `./NAME` startest du es; dafür braucht es `r` und `x`."
+        en: "A text file with commands that a program like bash runs one after another. You start it with `./NAME`; for that it needs `r` and `x`."
+    reference:
+      - { cmd: "ls -l FILE", de: "zeigt Art, Rechte, Besitzer und Gruppe einer Datei", en: "shows the type, permissions, owner and group of a file" }
+    setup: |
+      put_dir "$P"
+    tasks:
+      - id: private
+        goal:
+          de: |
+            Wechsle nach `~/perms/office` und zeige die Rechte mit `ls -l` an. Genau eine Datei darf nur ihr Besitzer lesen und ändern – Gruppe und andere dürfen gar nichts (`rw-------`). Welche Datei ist es? Trage ihren Namen ein.
+          en: |
+            Change into `~/perms/office` and show the permissions with `ls -l`. Exactly one file may only be read and changed by its owner – the group and others may do nothing (`rw-------`). Which file is it? Enter its name.
+        setup: m14_office
+        objectives:
+          - text: { de: "Name der privaten Datei", en: "Name of the private file" }
+            answer: true
+            check: m14_answer_name "$(state_get m14-private)"
+        feedback:
+          - when: |
+              a=$(answer); a=${a%/}; n=${a##*/}
+              [ -n "$n" ] && [ "$n" != "$(state_get m14-private)" ] && [ -f "$P/office/$n" ]
+            de: "Diese Datei dürfen noch andere lesen oder ändern. Bei `rw-------` stehen im zweiten und dritten Block nur Striche."
+            en: "Others may still read or change this file. With `rw-------` the second and third blocks hold only dashes."
+        hints:
+          - de: "Wechsle mit `cd ~/perms/office` in das Verzeichnis und tippe `ls -l`. Die Rechte stehen ganz links in jeder Zeile."
+            en: "Change into the directory with `cd ~/perms/office` and type `ls -l`. The permissions are at the very left of each line."
+          - de: "Lies nur die ersten zehn Zeichen jeder Zeile. Gesucht ist die Zeile, die genau mit `-rw-------` beginnt."
+            en: "Read only the first ten characters of each line. You are looking for the line that starts with exactly `-rw-------`."
+        solution:
+          commands: |
+            cd ~/perms/office
+            ls -l
+          note:
+            de: "`ls -l` zeigt pro Datei eine Zeile. Bei der gesuchten Datei folgen auf `-` (Datei) nur `rw-` für den Besitzer und sechs Striche für Gruppe und andere."
+            en: "`ls -l` shows one line per file. For the file you are looking for, `-` (file) is followed by just `rw-` for the owner and six dashes for the group and others."
+        debrief:
+          de: "`rw-------` ist typisch für private Dateien wie Passwörter oder Schlüssel. SSH zum Beispiel verweigert die Arbeit, wenn dein privater Schlüssel für andere lesbar ist."
+          en: "`rw-------` is typical for private files such as passwords or keys. SSH, for example, refuses to work if your private key is readable by others."
+        tests:
+          pass:
+            - { run: "cd ~/perms/office && ls -l", answer_cmd: "state_get m14-private" }
+            - { answer_cmd: "cd {home}/perms/office && stat -c '%a %n' * | grep '^600 ' | cut -d' ' -f2" }
+            - { answer_cmd: "echo {home}/perms/office/$(state_get m14-private)" }
+          fail:
+            - { answer_cmd: "cd {home}/perms/office && stat -c '%a %n' * | grep -v '^600 ' | head -n 1 | cut -d' ' -f2", feedback: 0 }
+            - answer: office
+
+      - id: runnable
+        goal:
+          de: |
+            In `~/perms/office` liegen zwei Skripte – Textdateien mit Befehlen, die bash nacheinander ausführt: `backup.sh` und `cleanup.sh`. Nur eines davon darfst du ausführen. Finde mit `ls -l` heraus, welches, starte es mit `./` davor und trage den Code ein, den es ausgibt. Was meldet die Shell beim anderen Skript?
+          en: |
+            `~/perms/office` holds two scripts – text files with commands that bash runs one after another: `backup.sh` and `cleanup.sh`. You may run only one of them. Find out which one with `ls -l`, start it with `./` in front and enter the code it prints. What does the shell report for the other script?
+        setup: m14_office
+        objectives:
+          - text: { de: "Code des Skripts, das du ausführen darfst", en: "Code of the script you may run" }
+            answer: true
+            check: answer_contains_i "$(state_get m14-run-code)" && ! answer_contains_i "$(state_get m14-norun-code)"
+        feedback:
+          - when: answer_contains_i "$(state_get m14-norun-code)"
+            de: "Diesen Code gibt das andere Skript aus – das, bei dem dir das `x` fehlt."
+            en: "This code comes from the other script – the one that lacks the `x` for you."
+        hints:
+          - de: "Sieh in `ls -l` auf das vierte Zeichen der beiden Zeilen: Das ist das `x`-Recht des Besitzers."
+            en: "In `ls -l`, look at the fourth character of the two lines: that is the owner's `x` permission."
+          - de: "Starte beide mit `./backup.sh` und `./cleanup.sh`. Fehlt das `x`, meldet die Shell `Permission denied`; das andere gibt seinen Code aus."
+            en: "Start both with `./backup.sh` and `./cleanup.sh`. If the `x` is missing, the shell reports `Permission denied`; the other one prints its code."
+        solution:
+          commands: |
+            cd ~/perms/office
+            ls -l backup.sh cleanup.sh
+            ./backup.sh
+            ./cleanup.sh
+          note:
+            de: "Eines der beiden Skripte gibt seinen Code aus. Das andere scheitert, zum Beispiel mit `-bash: ./cleanup.sh: Permission denied` – bei dir kann es auch umgekehrt sein."
+            en: "One of the two scripts prints its code. The other one fails, for example with `-bash: ./cleanup.sh: Permission denied` – for you it may be the other way round."
+        debrief:
+          de: "Das `x` macht aus einer Textdatei ein Programm, das du starten darfst. Ohne `x` meldet die Shell `Permission denied` und den Exit-Status 126. `bash cleanup.sh` würde das Skript trotzdem ausführen: bash liest es dann nur – dafür reicht `r`."
+          en: "The `x` turns a text file into a program you may start. Without `x` the shell reports `Permission denied` and the exit status 126. `bash cleanup.sh` would still run the script: bash then just reads it – `r` is enough for that."
+        tests:
+          pass:
+            - { run: "cd ~/perms/office && for s in backup.sh cleanup.sh; do ./$s; done", answer_cmd: "state_get m14-run-code" }
+            - { answer_cmd: "cd {home}/perms/office && for s in *.sh; do [ -x \"$s\" ] && ./\"$s\"; done" }
+          fail:
+            - { answer_cmd: "state_get m14-norun-code", feedback: 0 }
+            - answer: Permission denied
+
+      - id: others
+        goal:
+          de: |
+            Wie viele Dateien in `~/perms/office` dürfen *alle anderen* lesen – also Benutzer, die weder Besitzer sind noch zur Gruppe gehören? Zähle mit `ls -l` und trage die Zahl ein.
+          en: |
+            How many files in `~/perms/office` may *everybody else* read – that is, users who are neither the owner nor in the group? Count with `ls -l` and enter the number.
+        setup: m14_office
+        objectives:
+          - text: { de: "Anzahl der Dateien, die alle anderen lesen dürfen", en: "Number of files that everybody else may read" }
+            answer: true
+            check: answer_is_number "$(find "$P/office" -maxdepth 1 -type f -perm -o=r | wc -l)"
+        feedback:
+          - when: |
+              g=$(find "$P/office" -maxdepth 1 -type f -perm -g=r | wc -l)
+              o=$(find "$P/office" -maxdepth 1 -type f -perm -o=r | wc -l)
+              [ "$g" != "$o" ] && answer_is_number "$g"
+            de: "So viele Dateien darf die *Gruppe* lesen (mittlerer Block). Gesucht ist der dritte Block."
+            en: "That is how many files the *group* may read (middle block). The third block is wanted."
+          - when: |
+              u=$(find "$P/office" -maxdepth 1 -type f -perm -u=r | wc -l)
+              o=$(find "$P/office" -maxdepth 1 -type f -perm -o=r | wc -l)
+              [ "$u" != "$o" ] && answer_is_number "$u"
+            de: "So viele Dateien darf der *Besitzer* lesen (erster Block). Gesucht ist der dritte Block."
+            en: "That is how many files the *owner* may read (first block). The third block is wanted."
+        hints:
+          - de: "Für alle anderen gilt nur der dritte Block jeder Zeile: die Zeichen 8 bis 10."
+            en: "Only the third block of each line applies to everybody else: characters 8 to 10."
+          - de: "Zähle die Zeilen, deren dritter Block mit `r` beginnt (`r--`, `r-x` …). Ein `r` im zweiten Block zählt nicht."
+            en: "Count the lines whose third block starts with `r` (`r--`, `r-x` …). An `r` in the second block does not count."
+        solution:
+          commands: |
+            cd ~/perms/office
+            ls -l
+          note:
+            de: "Zähle die Zeilen, deren letzter Block mit `r` beginnt. Mit `find` aus Modul 11 geht es auch: `find . -type f -perm -o=r | wc -l`."
+            en: "Count the lines whose last block starts with `r`. With `find` from module 11 it works, too: `find . -type f -perm -o=r | wc -l`."
+        debrief:
+          de: "Für alle anderen zählt nur der dritte Block – auch wenn die Gruppe mehr darf. Und umgekehrt: Bei `rw----r--` dürfen Fremde lesen, die Mitglieder der Gruppe aber nicht."
+          en: "For everybody else only the third block counts – even if the group may do more. And the other way round: with `rw----r--` strangers may read, but the members of the group may not."
+        tests:
+          pass:
+            - { answer_cmd: "find {home}/perms/office -maxdepth 1 -type f -perm -o=r | wc -l" }
+            - { run: "cd ~/perms/office && ls -l", answer_cmd: "ls -l {home}/perms/office | grep -c '^-......r'" }
+          fail:
+            - { answer_cmd: "find {home}/perms/office -maxdepth 1 -type f -perm -g=r | wc -l", feedback: 0 }
+            - { answer_cmd: "ls {home}/perms/office | wc -l", feedback: 1 }
+
+      - id: shadow
+        goal:
+          de: |
+            Versuche, die Datei `/etc/shadow` mit `cat` anzuzeigen – darin stehen die Passwort-Daten aller Benutzer. Lies die Fehlermeldung. Zeige dann mit `ls -l` die Rechte der Datei an: Welche Gruppe darf sie lesen? Trage ihren Namen ein.
+          en: |
+            Try to show the file `/etc/shadow` with `cat` – it holds the password data of all users. Read the error message. Then show the file's permissions with `ls -l`: which group may read it? Enter its name.
+        objectives:
+          - text: { de: "Gruppe, die `/etc/shadow` lesen darf", en: "Group that may read `/etc/shadow`" }
+            answer: true
+            check: answer_is_i "$(stat -c %G /etc/shadow)"
+        feedback:
+          - when: answer_is_i root
+            de: "`root` ist der Besitzer (3. Spalte). Gesucht ist die Gruppe in der 4. Spalte."
+            en: "`root` is the owner (3rd column). The group in the 4th column is wanted."
+        hints:
+          - de: "`cat /etc/shadow` meldet `Permission denied`: Für dich gilt der dritte Block, und der ist leer."
+            en: "`cat /etc/shadow` reports `Permission denied`: the third block applies to you, and it is empty."
+          - de: "`ls -l /etc/shadow` zeigt in der 3. Spalte den Besitzer und in der 4. die Gruppe. Der mittlere Block `r--` gilt für diese Gruppe."
+            en: "`ls -l /etc/shadow` shows the owner in the 3rd column and the group in the 4th. The middle block `r--` applies to this group."
+        solution:
+          commands: |
+            cat /etc/shadow
+            ls -l /etc/shadow
+          note:
+            de: "`cat: /etc/shadow: Permission denied` – Programm, Datei, Grund. `ls -l` zeigt `-rw-r----- 1 root shadow …`: root darf lesen und schreiben, die Gruppe `shadow` nur lesen, alle anderen nichts."
+            en: "`cat: /etc/shadow: Permission denied` – program, file, reason. `ls -l` shows `-rw-r----- 1 root shadow …`: root may read and write, the group `shadow` may only read, everybody else nothing."
+        debrief:
+          de: "Programme, die Passwörter prüfen, laufen mit der Gruppe `shadow` und dürfen die Datei deshalb lesen – wie das geht, zeigt die Lektion über Sonderrechte. Du selbst kannst sie nur mit `sudo` lesen."
+          en: "Programs that check passwords run with the group `shadow` and may therefore read the file – the lesson about special permissions shows how that works. You yourself can only read it with `sudo`."
+        tests:
+          pass:
+            - { run: "cat /etc/shadow; ls -l /etc/shadow", answer: shadow }
+            - { answer_cmd: "stat -c %G /etc/shadow" }
+            - { answer: SHADOW }
+          fail:
+            - { answer: root, feedback: 0 }
+            - answer: "{user}"
+
+  # ---------------------------------------------------------------- 14.2 --
+  - id: symbolic
+    title:
+      de: Rechte mit Buchstaben ändern
+      en: Changing permissions with letters
+    explain:
+      de: |
+        `chmod` (*change mode*) ändert die Rechte einer Datei. Das darf nur ihr Besitzer (und root). Du sagst `chmod`, **wem** du **was** gibst oder nimmst:
+
+        | wem | was | welches Recht |
+        |---|---|---|
+        | `u` Besitzer, `g` Gruppe, `o` andere, `a` alle | `+` dazu, `-` weg, `=` genau so | `r`, `w`, `x` |
+
+        ```
+        {user}@rootcamp:~/perms/tools$ ls -l prices.txt
+        -rw-rw-rw- 1 {user} {user} 37 Dec 19 14:33 prices.txt
+        {user}@rootcamp:~/perms/tools$ chmod go-w prices.txt
+        {user}@rootcamp:~/perms/tools$ ls -l prices.txt
+        -rw-r--r-- 1 {user} {user} 37 Dec 19 14:33 prices.txt
+        ```
+
+        `go-w` heißt: Gruppe und anderen das Schreibrecht nehmen. Wenn alles klappt, meldet `chmod` nichts.
+
+        Mehrere Angaben trennst du mit Komma, ohne Leerzeichen: `chmod u=rw,g=r,o= plan.txt`. Steht nach `o=` nichts, bekommen alle anderen gar keine Rechte.
+      en: |
+        `chmod` (*change mode*) changes the permissions of a file. Only its owner (and root) may do that. You tell `chmod` **to whom** you give or take away **what**:
+
+        | to whom | what | which permission |
+        |---|---|---|
+        | `u` owner, `g` group, `o` others, `a` all | `+` add, `-` remove, `=` exactly | `r`, `w`, `x` |
+
+        ```
+        {user}@rootcamp:~/perms/tools$ ls -l prices.txt
+        -rw-rw-rw- 1 {user} {user} 37 Dec 19 14:33 prices.txt
+        {user}@rootcamp:~/perms/tools$ chmod go-w prices.txt
+        {user}@rootcamp:~/perms/tools$ ls -l prices.txt
+        -rw-r--r-- 1 {user} {user} 37 Dec 19 14:33 prices.txt
+        ```
+
+        `go-w` means: take the write permission away from the group and others. When everything works, `chmod` prints nothing.
+
+        Separate several settings with commas, without spaces: `chmod u=rw,g=r,o= plan.txt`. If nothing follows `o=`, everybody else gets no permissions at all.
+    more:
+      de: |
+        **Leerzeichen sind Fehler:** `chmod u + x hello.sh` meldet `chmod: invalid mode: ‘u’`, denn `chmod` liest `u` als die ganze Angabe. Schreibe `u+x` zusammen.
+
+        **Ohne `u`, `g`, `o` oder `a`:** `chmod +x hello.sh` gilt für alle – bis auf Rechte, die deine umask sperrt (Lektion 3). Willst du sicher sein, schreibe `a+x`.
+
+        **Ausgabe:** `chmod -v` meldet jede Datei, `chmod -c` nur die, die sich geändert haben.
+      en: |
+        **Spaces are errors:** `chmod u + x hello.sh` reports `chmod: invalid mode: ‘u’`, because `chmod` reads `u` as the whole setting. Write `u+x` in one piece.
+
+        **Without `u`, `g`, `o` or `a`:** `chmod +x hello.sh` applies to all – except for permissions your umask blocks (lesson 3). To be sure, write `a+x`.
+
+        **Output:** `chmod -v` reports every file, `chmod -c` only the ones that changed.
+    glossary:
+      - term: chmod
+        de: "*change mode*: ändert die Rechte einer Datei, mit Buchstaben (`go-w`) oder Zahlen (`640`). Nur der Besitzer und root dürfen das."
+        en: "*change mode*: changes the permissions of a file, with letters (`go-w`) or numbers (`640`). Only the owner and root may do that."
+      - term: execute permission
+        de: "Ausführrecht – das Recht `x`. Damit darf eine Datei als Programm gestartet werden. Ohne `x` meldet die Shell `Permission denied` (Exit-Status 126)."
+        en: "The `x` permission: a file may be started as a program. Without `x` the shell reports `Permission denied` (exit status 126)."
+    reference:
+      - { cmd: "chmod u+x FILE", de: "gibt dem Besitzer das Recht, die Datei auszuführen", en: "gives the owner the permission to run the file" }
+      - { cmd: "chmod go-w FILE", de: "nimmt Gruppe und anderen das Schreibrecht", en: "takes the write permission away from the group and others" }
+      - { cmd: "chmod a+r FILE", de: "alle dürfen die Datei lesen", en: "everybody may read the file" }
+      - { cmd: "chmod u=rw,g=r,o= FILE", de: "setzt die Rechte genau so (andere: keine)", en: "sets the permissions exactly like this (others: none)" }
+      - { cmd: "chmod --reference=MODEL FILE", de: "gibt FILE dieselben Rechte wie MODEL", en: "gives FILE the same permissions as MODEL" }
+    setup: |
+      put_dir "$P"
+      put_dir "$P/tools"
+      printf 'Apples: 2.50\nPears: 3.10\nPlums: 4.20\n' | put_file "$P/tools/prices.txt" 666
+    tasks:
+      - id: run-script
+        goal:
+          de: |
+            Wechsle nach `~/perms/tools` und starte das Skript `hello.sh` mit `./hello.sh`. Die Shell meldet `Permission denied`: Dir fehlt das Recht `x`. Gib es dir mit `chmod u+x hello.sh`, starte das Skript noch einmal und trage den Code ein, den es ausgibt.
+          en: |
+            Change into `~/perms/tools` and start the script `hello.sh` with `./hello.sh`. The shell reports `Permission denied`: you lack the `x` permission. Give it to yourself with `chmod u+x hello.sh`, start the script again and enter the code it prints.
+        setup: |
+          put_dir "$P/tools"
+          code=$(rand_code 6)
+          state_set m14-hello "$code"
+          put_file "$P/tools/hello.sh" 644 <<EOF
+          #!/bin/bash
+          # greets you and prints a code
+          echo "Hello, \$USER!"
+          echo "Your code: $code"
+          EOF
+        objectives:
+          - text: { de: "Du darfst `hello.sh` ausführen", en: "You may run `hello.sh`" }
+            check: user_can_exec "$P/tools/hello.sh"
+          - text: { de: "Gruppe und andere dürfen `hello.sh` nicht ändern", en: "The group and others may not change `hello.sh`" }
+            check: m14_none "$P/tools/hello.sh" 022
+          - text: { de: "Code, den `hello.sh` ausgibt", en: "Code that `hello.sh` prints" }
+            answer: true
+            check: answer_contains_i "$(state_get m14-hello)"
+        feedback:
+          - when: "! m14_none \"$P/tools/hello.sh\" 022"
+            de: "Jetzt dürfen auch Gruppe oder andere `hello.sh` ändern. Für `./hello.sh` fehlte nur dir ein Recht."
+            en: "Now the group or others may change `hello.sh`, too. For `./hello.sh` only you were missing a permission."
+          - when: answer_contains_i "$(state_get m14-hello)" && ! user_can_exec "$P/tools/hello.sh"
+            de: "Der Code stimmt, aber `hello.sh` ist noch nicht ausführbar."
+            en: "The code is right, but `hello.sh` is not executable yet."
+        hints:
+          - de: "`cd ~/perms/tools` bringt dich in das Verzeichnis. `ls -l hello.sh` zeigt `-rw-r--r--`: kein `x`, für niemanden."
+            en: "`cd ~/perms/tools` takes you into the directory. `ls -l hello.sh` shows `-rw-r--r--`: no `x` for anybody."
+          - de: "`chmod u+x hello.sh` gibt dem Besitzer (`u`) das Recht `x` dazu (`+`). Danach zeigt `ls -l` `-rwxr--r--`, und `./hello.sh` startet."
+            en: "`chmod u+x hello.sh` adds (`+`) the `x` permission for the owner (`u`). Afterwards `ls -l` shows `-rwxr--r--`, and `./hello.sh` starts."
+        solution:
+          commands: |
+            cd ~/perms/tools
+            ./hello.sh
+            chmod u+x hello.sh
+            ./hello.sh
+          note:
+            de: "Der erste Start scheitert mit `-bash: ./hello.sh: Permission denied`. `chmod u+x` gibt nur dir das Recht `x`; danach läuft das Skript. `chmod +x` (für alle) wird auch akzeptiert."
+            en: "The first start fails with `-bash: ./hello.sh: Permission denied`. `chmod u+x` gives only you the `x` permission; then the script runs. `chmod +x` (for all) is accepted, too."
+        debrief:
+          de: "So machst du jedes neue Skript startbar. Die Meldung kam von der Shell selbst (`-bash:`), denn sie startet Programme. `chmod 777` wäre hier falsch: Dann dürfte jeder dein Skript ändern – und du würdest beim nächsten Start seinen Code ausführen."
+          en: "This is how you make every new script runnable. The message came from the shell itself (`-bash:`), because it starts programs. `chmod 777` would be wrong here: everybody could change your script – and you would run their code the next time you start it."
+        tests:
+          pass:
+            - { run: "cd ~/perms/tools && ./hello.sh; chmod u+x hello.sh && ./hello.sh", answer_cmd: "state_get m14-hello" }
+            - { run: "chmod 744 ~/perms/tools/hello.sh", answer_cmd: "{home}/perms/tools/hello.sh | tail -n 1" }
+            - { run: "umask 002; chmod +x ~/perms/tools/hello.sh", answer_cmd: "state_get m14-hello" }
+          fail:
+            - { run: "chmod 777 ~/perms/tools/hello.sh", answer_cmd: "state_get m14-hello", feedback: 0 }
+            - { run: "bash ~/perms/tools/hello.sh", answer_cmd: "state_get m14-hello", feedback: 1 }
+            - { run: "chmod u+x ~/perms/tools/hello.sh", answer: Hello }
+
+      - id: two-files
+        goal:
+          de: |
+            In `~/perms/tools`: `notes.txt` (`rw-rw-rw-`) darf jeder ändern – das soll nur noch dir erlaubt sein, lesen dürfen weiterhin alle. `manual.txt` (`rw-------`) kannst nur du lesen – alle sollen sie lesen dürfen. Ändere beides mit `chmod` und Buchstaben.
+          en: |
+            In `~/perms/tools`: everybody may change `notes.txt` (`rw-rw-rw-`) – only you should be allowed to, but everybody may still read it. Only you can read `manual.txt` (`rw-------`) – everybody should be able to read it. Change both with `chmod` and letters.
+        setup: |
+          put_dir "$P/tools"
+          put_file "$P/tools/notes.txt" 666 <<'EOF'
+          Meeting on Friday at 10:00
+          Bring the new price list
+          EOF
+          put_file "$P/tools/manual.txt" 600 <<'EOF'
+          How to use the label printer
+          1. Switch it on.
+          2. Load the labels.
+          EOF
+        objectives:
+          - text: { de: "`notes.txt`: alle lesen, nur du schreibst (`rw-r--r--`)", en: "`notes.txt`: everybody reads, only you write (`rw-r--r--`)" }
+            check: mode_is "$P/tools/notes.txt" 644
+          - text: { de: "`manual.txt`: alle lesen, nur du schreibst (`rw-r--r--`)", en: "`manual.txt`: everybody reads, only you write (`rw-r--r--`)" }
+            check: mode_is "$P/tools/manual.txt" 644
+        feedback:
+          - when: mode_is "$P/tools/notes.txt" 664
+            de: "Die Gruppe darf `notes.txt` noch ändern."
+            en: "The group may still change `notes.txt`."
+          - when: m14_none "$P/tools/notes.txt" 022 && ! m14_all "$P/tools/notes.txt" 044
+            de: "Jetzt dürfen nicht mehr alle `notes.txt` lesen."
+            en: "Now not everybody may read `notes.txt` any more."
+          - when: changed_since_task "$P/tools/manual.txt" && ! m14_all "$P/tools/manual.txt" 044
+            de: "Noch dürfen nicht alle `manual.txt` lesen."
+            en: "Not everybody may read `manual.txt` yet."
+          - when: "! m14_none \"$P/tools/manual.txt\" 022"
+            de: "Jetzt dürfen auch Gruppe oder andere `manual.txt` ändern."
+            en: "Now the group or others may change `manual.txt`, too."
+          - when: mode_is "$P/tools/notes.txt" 646
+            de: "Alle anderen dürfen `notes.txt` noch ändern."
+            en: "Everybody else may still change `notes.txt`."
+        hints:
+          - de: "Zwei Befehle: einer nimmt bei `notes.txt` etwas weg (`-`), einer gibt bei `manual.txt` etwas dazu (`+`). Prüfe danach mit `ls -l`."
+            en: "Two commands: one takes something away from `notes.txt` (`-`), one adds something to `manual.txt` (`+`). Check with `ls -l` afterwards."
+          - de: "Wem? `g` und `o` zusammen heißen `go`, alle heißen `a`. Was? Das Schreibrecht `w` und das Leserecht `r`."
+            en: "To whom? `g` and `o` together are `go`, everybody is `a`. What? The write permission `w` and the read permission `r`."
+          - de: "Dasselbe mit anderen Werten: `chmod o-x tool.sh` nimmt allen anderen das Ausführen, `chmod ug+w list.txt` gibt Besitzer und Gruppe das Schreiben."
+            en: "The same with other values: `chmod o-x tool.sh` takes executing away from everybody else, `chmod ug+w list.txt` gives the owner and the group writing."
+        solution:
+          commands: |
+            cd ~/perms/tools
+            chmod go-w notes.txt
+            chmod a+r manual.txt
+            ls -l notes.txt manual.txt
+          note:
+            de: "`go-w` nimmt Gruppe und anderen das Schreiben, `a+r` gibt allen das Lesen. Andere Schreibweisen wie `g-w,o-w` oder `go+r` werden genauso akzeptiert."
+            en: "`go-w` takes writing away from the group and others, `a+r` gives everybody reading. Other spellings such as `g-w,o-w` or `go+r` are accepted as well."
+        debrief:
+          de: "Mit `+` und `-` änderst du nur, was du nennst – alle anderen Rechte bleiben, wie sie sind. Das ist der Vorteil der Buchstaben: Du musst die übrigen Rechte gar nicht kennen."
+          en: "With `+` and `-` you change only what you name – all other permissions stay as they are. That is the advantage of the letters: you do not even need to know the other permissions."
+        tests:
+          pass:
+            - run: cd ~/perms/tools && chmod go-w notes.txt && chmod a+r manual.txt
+            - run: cd ~/perms/tools && chmod g-w,o-w notes.txt && chmod go+r manual.txt
+            - run: umask 002; cd ~/perms/tools; chmod og-w notes.txt; chmod +r manual.txt
+          fail:
+            - { run: "chmod o-w ~/perms/tools/notes.txt", feedback: 0 }
+            - { run: "chmod go-rw ~/perms/tools/notes.txt", feedback: 1 }
+            - { run: "chmod o+r ~/perms/tools/manual.txt", feedback: 2 }
+            - { run: "chmod a+rw ~/perms/tools/manual.txt", feedback: 3 }
+            - { run: "cd ~/perms/tools && chmod g-w notes.txt && chmod a+r manual.txt", feedback: 4 }
+
+      - id: exact
+        goal:
+          de: |
+            `~/perms/tools/plan.txt` hat irgendwelche Rechte. Stelle sie genau so ein: Du darfst lesen und schreiben, die Gruppe nur lesen, alle anderen gar nichts. Ausführen darf niemand. Das geht mit einem einzigen `chmod` und `=`.
+          en: |
+            `~/perms/tools/plan.txt` has some permissions. Set them exactly like this: you may read and write, the group may only read, everybody else nothing at all. Nobody may execute it. One single `chmod` with `=` does it.
+        setup: |
+          put_dir "$P/tools"
+          put_file "$P/tools/plan.txt" "$(rand_pick 757 606 777 715 666 750 604 700)" <<'EOF'
+          Plan for the new shop window
+          - clean the glass
+          - hang up the posters
+          EOF
+        objectives:
+          - text: { de: "`plan.txt` hat die Rechte `rw-r-----`", en: "`plan.txt` has the permissions `rw-r-----`" }
+            check: mode_is "$P/tools/plan.txt" 640
+        feedback:
+          - when: changed_since_task "$P/tools/plan.txt" && ! m14_none "$P/tools/plan.txt" 111
+            de: "Noch darf jemand `plan.txt` ausführen."
+            en: "Somebody may still execute `plan.txt`."
+          - when: changed_since_task "$P/tools/plan.txt" && ! m14_none "$P/tools/plan.txt" 007
+            de: "Alle anderen haben noch Rechte an `plan.txt`."
+            en: "Everybody else still has permissions on `plan.txt`."
+          - when: changed_since_task "$P/tools/plan.txt" && ! m14_none "$P/tools/plan.txt" 020
+            de: "Die Gruppe darf `plan.txt` noch ändern."
+            en: "The group may still change `plan.txt`."
+        hints:
+          - de: "Mit `=` setzt du die Rechte einer Klasse genau – was vorher da war, zählt nicht mehr. So musst du die alten Rechte nicht kennen."
+            en: "With `=` you set the permissions of a class exactly – whatever was there before no longer counts. So you do not need to know the old permissions."
+          - de: "Drei Angaben, mit Komma getrennt und ohne Leerzeichen: eine für `u`, eine für `g`, eine für `o`. Nach `o=` folgt nichts."
+            en: "Three settings, separated by commas and without spaces: one for `u`, one for `g`, one for `o`. Nothing follows `o=`."
+          - de: "Die Form ist `chmod u=…,g=…,o= plan.txt`."
+            en: "The form is `chmod u=…,g=…,o= plan.txt`."
+        solution:
+          commands: |
+            cd ~/perms/tools
+            chmod u=rw,g=r,o= plan.txt
+            ls -l plan.txt
+          note:
+            de: "`u=rw` setzt für dich genau Lesen und Schreiben (ein altes `x` fällt weg), `g=r` für die Gruppe nur Lesen, `o=` nimmt allen anderen alles. Jeder andere Weg zu `rw-r-----` wird auch akzeptiert."
+            en: "`u=rw` sets exactly reading and writing for you (an old `x` disappears), `g=r` only reading for the group, `o=` takes everything from everybody else. Any other way to `rw-r-----` is accepted, too."
+        debrief:
+          de: "`=` ist sicher, wenn du nicht weißt, was vorher eingestellt war. Mit `+` und `-` hättest du jedes alte Recht einzeln wegnehmen müssen."
+          en: "`=` is safe when you do not know what was set before. With `+` and `-` you would have had to take away every old permission one by one."
+        tests:
+          pass:
+            - run: chmod u=rw,g=r,o= ~/perms/tools/plan.txt
+            - run: chmod 640 ~/perms/tools/plan.txt
+            - run: cd ~/perms/tools && chmod a-x,g-w,o-rw plan.txt && chmod u+rw,g+r plan.txt
+          fail:
+            - { run: "chmod 750 ~/perms/tools/plan.txt", feedback: 0 }
+            - { run: "chmod 644 ~/perms/tools/plan.txt", feedback: 1 }
+            - { run: "chmod 660 ~/perms/tools/plan.txt", feedback: 2 }
+
+      - id: reference
+        goal:
+          de: |
+            `~/perms/tools/report.txt` soll genau dieselben Rechte bekommen wie `template.txt` daneben – welche das auch sind. `chmod` kann die Rechte einer Datei auf eine andere übertragen. Finde die Option in `chmod --help`.
+          en: |
+            `~/perms/tools/report.txt` should get exactly the same permissions as `template.txt` next to it – whatever they are. `chmod` can copy the permissions of one file to another. Find the option in `chmod --help`.
+        setup: |
+          put_dir "$P/tools"
+          t=$(rand_pick 640 604 660 440 664 600 444)
+          state_set m14-template "$t"
+          put_file "$P/tools/template.txt" "$t" <<'EOF'
+          Monthly report
+          ==============
+          Sales:
+          Costs:
+          EOF
+          put_file "$P/tools/report.txt" "$(rand_pick 644 666 755 700)" <<'EOF'
+          Monthly report
+          ==============
+          Sales: 12400 EUR
+          Costs: 9800 EUR
+          EOF
+        objectives:
+          - text: { de: "`report.txt` hat dieselben Rechte wie `template.txt`", en: "`report.txt` has the same permissions as `template.txt`" }
+            check: '[ -f "$P/tools/report.txt" ] && [ "$(stat -c %a "$P/tools/report.txt")" = "$(stat -c %a "$P/tools/template.txt")" ]'
+          - text: { de: "`template.txt` hat noch seine alten Rechte", en: "`template.txt` still has its old permissions" }
+            check: mode_is "$P/tools/template.txt" "$(state_get m14-template)"
+          - text: { de: "In `report.txt` stehen noch die Zahlen", en: "`report.txt` still holds the figures" }
+            check: 'grep -q "^Sales: 12400 EUR" "$P/tools/report.txt"'
+        feedback:
+          - when: '! mode_is "$P/tools/template.txt" "$(state_get m14-template)" && [ "$(stat -c %a "$P/tools/report.txt")" = "$(stat -c %a "$P/tools/template.txt")" ]'
+            de: "Jetzt hat `template.txt` die Rechte von `report.txt` – umgekehrt war es gemeint."
+            en: "Now `template.txt` has the permissions of `report.txt` – it was meant the other way round."
+          - when: "[ -f \"$P/tools/report.txt\" ] && ! grep -q '^Sales: 12400 EUR' \"$P/tools/report.txt\""
+            de: "In `report.txt` fehlen die Zahlen – hast du `template.txt` darüber kopiert? `cp -p` überträgt Rechte nur zusammen mit dem Inhalt. *Aufgabe → Aufgabe neu vorbereiten* holt den Bericht zurück."
+            en: "The figures are missing from `report.txt` – did you copy `template.txt` over it? `cp -p` copies permissions only together with the content. *Task → Re-prepare task* brings the report back."
+        hints:
+          - de: "`chmod --help | less` zeigt die Hilfe seitenweise. Suche mit `/` nach einem Wort wie *reference*."
+            en: "`chmod --help | less` shows the help page by page. Search with `/` for a word like *reference*."
+          - de: "In der Hilfe steht `--reference=RFILE  use RFILE's mode instead of specifying MODE values.` RFILE ist die Vorlage, deren Rechte übernommen werden."
+            en: "The help says `--reference=RFILE  use RFILE's mode instead of specifying MODE values.` RFILE is the model whose permissions are copied."
+          - de: "Die Form ist `chmod --reference=VORLAGE ZIEL`."
+            en: "The form is `chmod --reference=MODEL TARGET`."
+        solution:
+          commands: |
+            cd ~/perms/tools
+            chmod --reference=template.txt report.txt
+            ls -l template.txt report.txt
+          note:
+            de: "`--reference=template.txt` nimmt die Rechte der Vorlage, `report.txt` bekommt sie. Wer die Rechte mit `ls -l` abliest und von Hand setzt, ist genauso richtig."
+            en: "`--reference=template.txt` takes the model's permissions, `report.txt` gets them. Reading the permissions with `ls -l` and setting them by hand is just as right."
+        debrief:
+          de: "`--reference` ist praktisch, wenn viele Dateien dieselben Rechte wie eine Vorlage bekommen sollen. `cp -p` aus Modul 5 überträgt die Rechte auch – aber nur mit dem Inhalt der Datei."
+          en: "`--reference` comes in handy when many files should get the same permissions as a model. `cp -p` from module 5 copies the permissions, too – but only together with the file's content."
+        tests:
+          pass:
+            - run: cd ~/perms/tools && chmod --reference=template.txt report.txt
+            - run: chmod "$(stat -c %a ~/perms/tools/template.txt)" ~/perms/tools/report.txt
+          fail:
+            - { run: "cd ~/perms/tools && chmod --reference=report.txt template.txt", feedback: 0 }
+            - { run: "cd ~/perms/tools && cp -p template.txt report.txt", feedback: 1 }
+            - run: chmod 644 ~/perms/tools/report.txt
+
+  # ---------------------------------------------------------------- 14.3 --
+  - id: numbers
+    title:
+      de: Rechte mit Zahlen setzen
+      en: Setting permissions with numbers
+    explain:
+      de: |
+        Jedes Recht hat einen Wert: `r` = 4, `w` = 2, `x` = 1. Zählst du die Werte eines Blocks zusammen, bekommst du eine Ziffer – drei Ziffern beschreiben alle drei Blöcke:
+
+        | Block | Rechnung | Ziffer |
+        |---|---|---|
+        | `rwx` | 4+2+1 | 7 |
+        | `rw-` | 4+2 | 6 |
+        | `r-x` | 4+1 | 5 |
+        | `r--` | 4 | 4 |
+        | `---` | 0 | 0 |
+
+        `640` heißt also `rw-r-----`. Eine Zahl setzt immer alle Rechte auf einmal, wie `=`. `stat -c` zeigt die Rechte als Buchstaben (`%A`) und als Zahl (`%a`), `%n` den Namen:
+
+        ```
+        {user}@rootcamp:~/perms/numbers$ chmod 640 salary.txt
+        {user}@rootcamp:~/perms/numbers$ stat -c '%A %a %n' salary.txt
+        -rw-r----- 640 salary.txt
+        ```
+
+        Neue Dateien bekommen ihre Rechte über die **umask** (*user file-creation mode mask*). Sie nennt die Rechte, die *weggenommen* werden. `umask` zeigt sie an, hier meist `0002`: Das `2` am Ende nimmt allen anderen das Schreiben. Aus `rw-rw-rw-` (666), mit dem zum Beispiel `touch` Dateien anlegt, wird so `rw-rw-r--` (664). Neue Verzeichnisse bekommen `rwxrwxr-x` (775).
+      en: |
+        Every permission has a value: `r` = 4, `w` = 2, `x` = 1. Add up the values of a block and you get one digit – three digits describe all three blocks:
+
+        | Block | Sum | Digit |
+        |---|---|---|
+        | `rwx` | 4+2+1 | 7 |
+        | `rw-` | 4+2 | 6 |
+        | `r-x` | 4+1 | 5 |
+        | `r--` | 4 | 4 |
+        | `---` | 0 | 0 |
+
+        So `640` means `rw-r-----`. A number always sets all permissions at once, like `=`. `stat -c` shows the permissions as letters (`%A`) and as a number (`%a`), `%n` shows the name:
+
+        ```
+        {user}@rootcamp:~/perms/numbers$ chmod 640 salary.txt
+        {user}@rootcamp:~/perms/numbers$ stat -c '%A %a %n' salary.txt
+        -rw-r----- 640 salary.txt
+        ```
+
+        New files get their permissions through the **umask** (*user file-creation mode mask*). It names the permissions that are *taken away*. `umask` shows it, here usually `0002`: the `2` at the end takes writing away from everybody else. So `rw-rw-rw-` (666), which `touch`, for example, creates files with, becomes `rw-rw-r--` (664). New directories get `rwxrwxr-x` (775).
+    more:
+      de: |
+        **Warum `0002`?** Auf Debian hat jeder Benutzer seine eigene Gruppe (Lektion 1). Darf diese Gruppe schreiben, schadet das nicht. root und viele andere Systeme nutzen `0022` – neue Dateien bekommen dort `644`.
+
+        **Vier Ziffern:** Die vorderste Ziffer von `0002` gehört zu den Sonderrechten (Lektion 6). Gibst du `chmod` weniger als drei Ziffern, füllt es vorne mit Nullen auf: `chmod 6 notes.txt` heißt `006`, also `------rw-`.
+
+        **Nur in dieser Shell:** `umask 077` gilt, bis die Shell endet. Dauerhaft wird es mit einer Zeile in `~/.bashrc` (Modul 12). `umask -S` zeigt, was erlaubt bleibt, zum Beispiel `u=rwx,g=rwx,o=rx`.
+
+        **Kein `x` für neue Dateien:** Programme wie `touch` legen Dateien mit `666` an, also ohne `x`. Deshalb braucht jedes neue Skript `chmod u+x`.
+      en: |
+        **Why `0002`?** On Debian every user has a group of their own (lesson 1). If that group may write, no harm is done. root and many other systems use `0022` – new files get `644` there.
+
+        **Four digits:** the first digit of `0002` belongs to the special permissions (lesson 6). If you give `chmod` fewer than three digits, it fills up with zeros at the front: `chmod 6 notes.txt` means `006`, that is `------rw-`.
+
+        **Only in this shell:** `umask 077` applies until the shell ends. A line in `~/.bashrc` makes it permanent (module 12). `umask -S` shows what stays allowed, for example `u=rwx,g=rwx,o=rx`.
+
+        **No `x` for new files:** programs like `touch` create files with `666`, that is without `x`. That is why every new script needs `chmod u+x`.
+    glossary:
+      - term: numeric mode
+        de: "Rechte als Zahl – z. B. `640`: je eine Ziffer für Besitzer, Gruppe und andere, zusammengezählt aus `r` = 4, `w` = 2, `x` = 1."
+        en: "Permissions as a number, e.g. `640`: one digit each for the owner, the group and others, added up from `r` = 4, `w` = 2, `x` = 1."
+      - term: umask
+        de: "Maske für neue Dateien – nennt die Rechte, die neue Dateien und Verzeichnisse *nicht* bekommen. Hier meist `0002`; `umask` zeigt sie, `umask 077` ändert sie für die laufende Shell."
+        en: "Mask for new files: names the permissions that new files and directories do *not* get. Here usually `0002`; `umask` shows it, `umask 077` changes it for the running shell."
+    reference:
+      - { cmd: "chmod 640 FILE", de: "setzt die Rechte als Zahl, hier rw-r-----", en: "sets the permissions as a number, here rw-r-----" }
+      - { cmd: "stat -c '%A %a %n' FILE", de: "zeigt die Rechte als Buchstaben und als Zahl", en: "shows the permissions as letters and as a number" }
+      - { cmd: "umask", de: "zeigt die Maske für neue Dateien", en: "shows the mask for new files" }
+      - { cmd: "umask 077", de: "neue Dateien dieser Shell: Rechte nur für den Besitzer", en: "new files of this shell: permissions for the owner only" }
+    setup: |
+      put_dir "$P"
+      put_dir "$P/numbers"
+      printf 'Alex: 3400\nSam: 3100\nKim: 3650\n' | put_file "$P/numbers/salary.txt" 666
+    tasks:
+      - id: secret
+        goal:
+          de: |
+            In `~/perms/numbers` liegt `passwords.txt`. Nur du sollst die Datei lesen und ändern dürfen, sonst niemand etwas: `rw-------`. Rechne die drei Ziffern aus, setze sie mit `chmod` und prüfe mit `stat -c '%A %a %n' passwords.txt`.
+          en: |
+            `~/perms/numbers` holds `passwords.txt`. Only you should be allowed to read and change the file, nobody else anything: `rw-------`. Work out the three digits, set them with `chmod` and check with `stat -c '%A %a %n' passwords.txt`.
+        setup: |
+          put_dir "$P/numbers"
+          put_file "$P/numbers/passwords.txt" "$(rand_pick 644 664 666 604 640)" <<'EOF'
+          Practice file - there are no real passwords in here.
+          wifi: see the sticker on the router
+          printer: ask the office
+          EOF
+        objectives:
+          - text: { de: "`passwords.txt` hat `rw-------` (600)", en: "`passwords.txt` has `rw-------` (600)" }
+            check: mode_is "$P/numbers/passwords.txt" 600
+        feedback:
+          - when: mode_is "$P/numbers/passwords.txt" 60 || mode_is "$P/numbers/passwords.txt" 6
+            de: "Jetzt dürfen Gruppe oder andere die Datei lesen und ändern – du selbst nicht mehr. Bei weniger als drei Ziffern füllt `chmod` vorne mit Nullen auf."
+            en: "Now the group or others may read and change the file – but you may not. With fewer than three digits `chmod` fills up with zeros at the front."
+          - when: mode_is "$P/numbers/passwords.txt" 700
+            de: "Jetzt darfst du `passwords.txt` auch ausführen. Eine Textdatei braucht kein `x`."
+            en: "Now you may execute `passwords.txt`, too. A text file needs no `x`."
+          - when: changed_since_task "$P/numbers/passwords.txt" && ! m14_none "$P/numbers/passwords.txt" 077
+            de: "Gruppe oder andere haben noch Rechte an `passwords.txt`."
+            en: "The group or others still have permissions on `passwords.txt`."
+        hints:
+          - de: "Gehe Block für Block vor: Was darf der Besitzer, was die Gruppe, was alle anderen? Jeder Block wird eine Ziffer."
+            en: "Go block by block: what may the owner do, what the group, what everybody else? Each block becomes one digit."
+          - de: "`rw-` ist 4+2 = 6, `---` ist 0. Die erste Ziffer gilt für den Besitzer."
+            en: "`rw-` is 4+2 = 6, `---` is 0. The first digit is for the owner."
+          - de: "Die Form ist `chmod ZIFFERN passwords.txt` – für `rw-r--r--` wäre es `chmod 644 passwords.txt`."
+            en: "The form is `chmod DIGITS passwords.txt` – for `rw-r--r--` it would be `chmod 644 passwords.txt`."
+        solution:
+          commands: |
+            cd ~/perms/numbers
+            chmod 600 passwords.txt
+            stat -c '%A %a %n' passwords.txt
+          note:
+            de: "`6` = `rw-` für dich, `0` = nichts für die Gruppe, `0` = nichts für alle anderen. `stat` zeigt danach `-rw------- 600 passwords.txt`. `chmod u=rw,go= passwords.txt` wird genauso akzeptiert."
+            en: "`6` = `rw-` for you, `0` = nothing for the group, `0` = nothing for everybody else. Then `stat` shows `-rw------- 600 passwords.txt`. `chmod u=rw,go= passwords.txt` is accepted as well."
+        debrief:
+          de: "`600` ist die übliche Zahl für private Dateien, `644` für Dateien, die alle lesen dürfen. Eine Zahl setzt immer alle Rechte neu – auch die, an die du gerade nicht gedacht hast."
+          en: "`600` is the usual number for private files, `644` for files everybody may read. A number always sets all permissions anew – including the ones you were not thinking of."
+        tests:
+          pass:
+            - run: cd ~/perms/numbers && chmod 600 passwords.txt && stat -c '%A %a %n' passwords.txt
+            - run: chmod u=rw,go= ~/perms/numbers/passwords.txt
+            - run: chmod 0600 ~/perms/numbers/passwords.txt
+          fail:
+            - { run: "chmod 60 ~/perms/numbers/passwords.txt", feedback: 0 }
+            - { run: "chmod 700 ~/perms/numbers/passwords.txt", feedback: 1 }
+            - { run: "chmod 640 ~/perms/numbers/passwords.txt", feedback: 2 }
+            - { run: "chmod 6 ~/perms/numbers/passwords.txt", feedback: 0 }
+
+      - id: three
+        goal:
+          de: |
+            Setze in `~/perms/numbers` die Rechte mit Zahlen: `backup.sh` dürfen alle lesen und starten, aber nur du ändern. `team-list.txt` darfst du lesen und ändern, die Gruppe nur lesen, alle anderen gar nichts. `my-tool.sh` darfst nur du lesen, ändern und starten.
+          en: |
+            Set the permissions in `~/perms/numbers` with numbers: everybody may read and start `backup.sh`, but only you may change it. You may read and change `team-list.txt`, the group may only read it, everybody else nothing at all. Only you may read, change and start `my-tool.sh`.
+        setup: |
+          put_dir "$P/numbers"
+          put_file "$P/numbers/backup.sh" "$(rand_pick 644 600 664)" <<'EOF'
+          #!/bin/bash
+          # copies the photos to the backup disk (practice: it only prints)
+          echo "Backup done."
+          EOF
+          put_file "$P/numbers/team-list.txt" "$(rand_pick 666 644 604)" <<'EOF'
+          Robin - design
+          Lee - texts
+          EOF
+          put_file "$P/numbers/my-tool.sh" "$(rand_pick 664 644 666)" <<'EOF'
+          #!/bin/bash
+          # prints today's date in a short form
+          date +%F
+          EOF
+        objectives:
+          - text: { de: "`backup.sh` hat `rwxr-xr-x`", en: "`backup.sh` has `rwxr-xr-x`" }
+            check: mode_is "$P/numbers/backup.sh" 755
+          - text: { de: "`team-list.txt` hat `rw-r-----`", en: "`team-list.txt` has `rw-r-----`" }
+            check: mode_is "$P/numbers/team-list.txt" 640
+          - text: { de: "`my-tool.sh` hat `rwx------`", en: "`my-tool.sh` has `rwx------`" }
+            check: mode_is "$P/numbers/my-tool.sh" 700
+        feedback:
+          - when: mode_is "$P/numbers/backup.sh" 777 || mode_is "$P/numbers/team-list.txt" 777 || mode_is "$P/numbers/my-tool.sh" 777
+            de: "Eine Datei hat jetzt `rwxrwxrwx` (777): Jeder darf sie ändern."
+            en: "One file now has `rwxrwxrwx` (777): everybody may change it."
+          - when: changed_since_task "$P/numbers/backup.sh" && ! m14_all "$P/numbers/backup.sh" 055
+            de: "Noch dürfen nicht alle `backup.sh` lesen und starten."
+            en: "Not everybody may read and start `backup.sh` yet."
+          - when: changed_since_task "$P/numbers/team-list.txt" && mode_is "$P/numbers/team-list.txt" 604
+            de: "Jetzt dürfen alle anderen `team-list.txt` lesen, die Gruppe aber nicht. Die mittlere Ziffer gilt für die Gruppe."
+            en: "Now everybody else may read `team-list.txt`, but the group may not. The middle digit is for the group."
+          - when: changed_since_task "$P/numbers/my-tool.sh" && ! m14_all "$P/numbers/my-tool.sh" 100
+            de: "Du darfst `my-tool.sh` noch nicht starten."
+            en: "You may not start `my-tool.sh` yet."
+        hints:
+          - de: "Übersetze jede Beschreibung erst in Buchstaben, Block für Block. Zum Beispiel: alle dürfen lesen und starten = `r-x`."
+            en: "First turn each description into letters, block by block. For example: everybody may read and start = `r-x`."
+          - de: "Dann rechnen: `rwx` = 7, `rw-` = 6, `r-x` = 5, `r--` = 4, `---` = 0. Die erste Ziffer gilt für dich."
+            en: "Then add up: `rwx` = 7, `rw-` = 6, `r-x` = 5, `r--` = 4, `---` = 0. The first digit is for you."
+          - de: "Drei Befehle der Form `chmod ZIFFERN DATEI`, einer pro Datei. Prüfe danach mit `ls -l`."
+            en: "Three commands of the form `chmod DIGITS FILE`, one per file. Check with `ls -l` afterwards."
+        solution:
+          commands: |
+            cd ~/perms/numbers
+            chmod 755 backup.sh
+            chmod 640 team-list.txt
+            chmod 700 my-tool.sh
+            ls -l
+          note:
+            de: "`755` = `rwx` für dich, `r-x` für Gruppe und andere. `640` = `rw-`, `r--`, `---`. `700` = `rwx` nur für dich. Andere Wege zu denselben Rechten werden auch akzeptiert."
+            en: "`755` = `rwx` for you, `r-x` for the group and others. `640` = `rw-`, `r--`, `---`. `700` = `rwx` for you only. Other ways to the same permissions are accepted, too."
+        debrief:
+          de: "Typische Zahlen: `755` für Programme, die alle starten dürfen, `700` für eigene Programme, `640` für Dateien der Gruppe, `644` für Dateien, die alle lesen dürfen. `777` ist nie die Lösung – dann darf jeder alles ändern."
+          en: "Typical numbers: `755` for programs everybody may start, `700` for your own programs, `640` for files of the group, `644` for files everybody may read. `777` is never the answer – then everybody may change everything."
+        tests:
+          pass:
+            - run: cd ~/perms/numbers && chmod 755 backup.sh && chmod 640 team-list.txt && chmod 700 my-tool.sh && ls -l
+            - run: cd ~/perms/numbers && chmod u=rwx,go=rx backup.sh && chmod u=rw,g=r,o= team-list.txt && chmod u=rwx,go= my-tool.sh
+          fail:
+            - { run: "cd ~/perms/numbers && chmod 777 backup.sh && chmod 640 team-list.txt && chmod 700 my-tool.sh", feedback: 0 }
+            - { run: "cd ~/perms/numbers && chmod 744 backup.sh && chmod 640 team-list.txt && chmod 700 my-tool.sh", feedback: 1 }
+            - { run: "chmod 604 ~/perms/numbers/team-list.txt", feedback: 2 }
+            - { run: "chmod 600 ~/perms/numbers/my-tool.sh", feedback: 3 }
+
+      - id: new-file
+        goal:
+          de: |
+            Zeige mit `umask` deine Maske an. Lege dann mit `touch` die Datei `~/perms/numbers/fresh.txt` an und zeige ihre Rechte mit `stat -c '%A %a %n'` an. Welche Zahl hat sie bekommen? Trage sie ein.
+          en: |
+            Show your mask with `umask`. Then create the file `~/perms/numbers/fresh.txt` with `touch` and show its permissions with `stat -c '%A %a %n'`. Which number did it get? Enter it.
+        setup: |
+          put_dir "$P/numbers"
+          remove "$P/numbers/fresh.txt"
+        objectives:
+          - text: { de: "`fresh.txt` ist in `~/perms/numbers` neu angelegt", en: "`fresh.txt` has been created in `~/perms/numbers`" }
+            check: m14_new_mine "$P/numbers/fresh.txt"
+          - text: { de: "Rechte von `fresh.txt` als Zahl", en: "Permissions of `fresh.txt` as a number" }
+            answer: true
+            check: '[ -f "$P/numbers/fresh.txt" ] && m14_answer_mode "$(stat -c %a "$P/numbers/fresh.txt")"'
+        feedback:
+          - when: answer_matches '^-?[rwx-]{9}$'
+            de: "Das sind die Rechte in Buchstaben. Gesucht ist die Zahl."
+            en: "These are the permissions in letters. The number is wanted."
+          - when: '[ -f "$P/numbers/fresh.txt" ] && [ -n "$(answer)" ] && ! m14_answer_mode "$(stat -c %a "$P/numbers/fresh.txt")"'
+            de: "Diese Zahl zeigt `stat` nicht für `fresh.txt`."
+            en: "This is not the number `stat` shows for `fresh.txt`."
+          - when: '[ -f "$P/numbers/fresh.txt" ] && ! m14_born_with "$P/numbers/fresh.txt"'
+            de: "Die Rechte von `fresh.txt` wurden nach dem Anlegen geändert. Gefragt ist, welche Rechte eine neue Datei bekommt."
+            en: "The permissions of `fresh.txt` were changed after it was created. The question is which permissions a new file gets."
+          - when: m14_made_elsewhere fresh.txt "$P/numbers"
+            de: "Du hast `fresh.txt` woanders angelegt. Gefragt ist `~/perms/numbers/fresh.txt`."
+            en: "You created `fresh.txt` somewhere else. `~/perms/numbers/fresh.txt` is wanted."
+          - when: '[ -f "$P/numbers/fresh.txt" ] && ! owner_is "$P/numbers/fresh.txt" "$LL_USER"'
+            de: "`fresh.txt` gehört nicht dir – mit `sudo` angelegt? Dann gilt die Maske von root. Lösche sie mit `sudo rm` und lege sie ohne `sudo` an."
+            en: "`fresh.txt` does not belong to you – created with `sudo`? Then root's mask applies. Delete it with `sudo rm` and create it without `sudo`."
+        hints:
+          - de: "`umask` gibt eine Zahl wie `0002` aus. Danach legst du die Datei mit `touch ~/perms/numbers/fresh.txt` an."
+            en: "`umask` prints a number like `0002`. Then you create the file with `touch ~/perms/numbers/fresh.txt`."
+          - de: "`stat -c '%A %a %n' ~/perms/numbers/fresh.txt` zeigt die Rechte als Buchstaben und als Zahl. Trage die Zahl ein."
+            en: "`stat -c '%A %a %n' ~/perms/numbers/fresh.txt` shows the permissions as letters and as a number. Enter the number."
+        solution:
+          commands: |
+            umask
+            cd ~/perms/numbers
+            touch fresh.txt
+            stat -c '%A %a %n' fresh.txt
+          note:
+            de: "`umask` zeigt `0002`, `stat` dann `-rw-rw-r-- 664 fresh.txt`. Hast du die Maske vorher geändert, kommt eine andere Zahl heraus – es zählt die Zahl deiner Datei."
+            en: "`umask` shows `0002`, then `stat` shows `-rw-rw-r-- 664 fresh.txt`. If you changed the mask before, you get another number – the number of your file counts."
+        debrief:
+          de: "`touch` legt Dateien mit `666` an; die umask `0002` streicht davon das `w` für alle anderen, so entsteht `664`. Verzeichnisse starten bei `777` und werden zu `775`."
+          en: "`touch` creates files with `666`; the umask `0002` takes away the `w` for everybody else, which gives `664`. Directories start at `777` and become `775`."
+        tests:
+          pass:
+            - { run: "umask; cd ~/perms/numbers && touch fresh.txt && stat -c '%A %a %n' fresh.txt", answer_cmd: "stat -c %a {home}/perms/numbers/fresh.txt" }
+            - { run: "umask 0002; touch ~/perms/numbers/fresh.txt", answer: "664" }
+            - { run: "umask 027; echo hello > ~/perms/numbers/fresh.txt", answer: "0640" }
+          fail:
+            - { run: "umask 0002; touch ~/perms/numbers/fresh.txt", answer: "rw-rw-r--", feedback: 0 }
+            - { run: "umask 0002; touch ~/perms/numbers/fresh.txt", answer: "666", feedback: 1 }
+            - { run: "touch ~/perms/numbers/fresh.txt; sleep 0.1; chmod 600 ~/perms/numbers/fresh.txt", answer: "600", feedback: 2 }
+            - { run: "umask 0002; touch fresh.txt", answer: "664", feedback: 3 }
+            - { run: "touch fresh.txt", cwd: "{home}/perms", answer: "664", feedback: 3 }
+            - { run: "sudo touch ~/perms/numbers/fresh.txt", answer: "644", feedback: 4 }
+            - { answer: "664", feedback: none }
+
+      - id: private-dir
+        goal:
+          de: |
+            Neue Dateien sollen von Anfang an privat sein. Stelle in deiner Shell die Maske `077` ein. Lege dann das Verzeichnis `~/perms/numbers/private` an und darin die Datei `diary.txt` – ohne `chmod`. Prüfe mit `ls -ld` und `ls -l`, welche Rechte sie bekommen haben.
+          en: |
+            New files should be private from the start. Set the mask `077` in your shell. Then create the directory `~/perms/numbers/private` and in it the file `diary.txt` – without `chmod`. Check with `ls -ld` and `ls -l` which permissions they got.
+        setup: |
+          put_dir "$P/numbers"
+          remove "$P/numbers/private" "$P/numbers/diary.txt"
+        objectives:
+          - text: { de: "`private` hat `rwx------`", en: "`private` has `rwx------`" }
+            check: '[ -d "$P/numbers/private" ] && mode_is "$P/numbers/private" 700 && owner_is "$P/numbers/private" "$LL_USER"'
+          - text: { de: "`private/diary.txt` hat beim Anlegen `rw-------` bekommen", en: "`private/diary.txt` got `rw-------` when it was created" }
+            check: mode_is "$P/numbers/private/diary.txt" 600 && m14_new_mine "$P/numbers/private/diary.txt"
+        feedback:
+          - when: '[ -f "$P/numbers/diary.txt" ] && [ ! -e "$P/numbers/private/diary.txt" ]'
+            de: "`diary.txt` liegt in `~/perms/numbers`, nicht in `private`."
+            en: "`diary.txt` is in `~/perms/numbers`, not in `private`."
+          - when: mode_is "$P/numbers/private/diary.txt" 600 && ! m14_born_with "$P/numbers/private/diary.txt"
+            de: "`diary.txt` hat `rw-------` erst nachträglich bekommen, nicht beim Anlegen."
+            en: "`diary.txt` got `rw-------` only afterwards, not when it was created."
+          - when: '[ -f "$P/numbers/private/diary.txt" ] && ! m14_none "$P/numbers/private/diary.txt" 077'
+            de: "Gruppe oder andere haben Rechte an `diary.txt`: Beim Anlegen war die Maske nicht `077`."
+            en: "The group or others have permissions on `diary.txt`: the mask was not `077` when it was created."
+          - when: |
+              for f in "$P/numbers/private" "$P/numbers/private/diary.txt"; do
+                [ -e "$f" ] && ! owner_is "$f" "$LL_USER" && exit 0
+              done
+              exit 1
+            de: "`private` oder `diary.txt` gehört nicht dir – mit `sudo` angelegt? In deinem Home-Verzeichnis brauchst du kein `sudo`. Lösche beides mit `sudo rm -r ~/perms/numbers/private` und fang ohne `sudo` neu an."
+            en: "`private` or `diary.txt` does not belong to you – created with `sudo`? You need no `sudo` in your home directory. Delete both with `sudo rm -r ~/perms/numbers/private` and start again without `sudo`."
+        hints:
+          - de: "`umask 077` stellt die Maske ein: Gruppe und andere verlieren bei neuen Dateien alle Rechte. Prüfe mit `umask`."
+            en: "`umask 077` sets the mask: the group and others lose all permissions on new files. Check with `umask`."
+          - de: "Erst die Maske, dann anlegen: `mkdir` für das Verzeichnis, `touch` für die Datei darin."
+            en: "First the mask, then create: `mkdir` for the directory, `touch` for the file in it."
+          - de: "`umask 077`, dann `mkdir ~/perms/numbers/private` und `touch ~/perms/numbers/private/diary.txt`."
+            en: "`umask 077`, then `mkdir ~/perms/numbers/private` and `touch ~/perms/numbers/private/diary.txt`."
+        solution:
+          commands: |
+            umask 077
+            cd ~/perms/numbers
+            mkdir private
+            touch private/diary.txt
+            ls -ld private
+            ls -l private
+            umask 0002
+          note:
+            de: "Mit der Maske `077` wird aus `777` für das Verzeichnis `700` und aus `666` für die Datei `600`. `umask 0002` stellt danach die übliche Maske wieder her; *Terminal → Shell neu starten* tut das auch."
+            en: "With the mask `077`, `777` for the directory becomes `700` and `666` for the file becomes `600`. Afterwards `umask 0002` brings back the usual mask; *Terminal → Restart shell* does that, too."
+        debrief:
+          de: "Die umask gilt nur in der Shell, in der du sie setzt, und nur bis diese endet. Für private Dateien ist sie sicherer als `chmod` danach: Es gibt keinen Moment, in dem andere die Datei lesen könnten."
+          en: "The umask applies only in the shell where you set it, and only until that shell ends. For private files it is safer than `chmod` afterwards: there is no moment in which others could read the file."
+        tests:
+          pass:
+            - run: umask 077; cd ~/perms/numbers && mkdir private && touch private/diary.txt && ls -ld private && ls -l private; umask 0002
+            - run: (umask 0077 && mkdir ~/perms/numbers/private && echo 'Day 1' > ~/perms/numbers/private/diary.txt)
+          fail:
+            - { run: "umask 077; touch ~/perms/numbers/diary.txt", feedback: 0 }
+            - { run: "cd ~/perms/numbers && mkdir -m 700 private && touch private/diary.txt && sleep 0.1 && chmod 600 private/diary.txt", feedback: 1 }
+            - { run: "cd ~/perms/numbers && umask 077 && mkdir private && umask 0002 && touch private/diary.txt", feedback: 2 }
+            - { run: "umask 077; sudo mkdir ~/perms/numbers/private && sudo touch ~/perms/numbers/private/diary.txt", feedback: 3 }
+
+      - id: mask-640
+        goal:
+          de: |
+            Neue Dateien sollen in deiner Shell `rw-r-----` (640) bekommen: Die Gruppe darf lesen, alle anderen nichts. Welche Maske brauchst du dafür? Stelle sie ein und lege `~/perms/numbers/budget.txt` an – ohne `chmod`.
+          en: |
+            New files in your shell should get `rw-r-----` (640): the group may read, everybody else nothing. Which mask do you need for that? Set it and create `~/perms/numbers/budget.txt` – without `chmod`.
+        setup: |
+          put_dir "$P/numbers"
+          remove "$P/numbers/budget.txt"
+        objectives:
+          - text: { de: "`budget.txt` hat beim Anlegen `rw-r-----` bekommen", en: "`budget.txt` got `rw-r-----` when it was created" }
+            check: mode_is "$P/numbers/budget.txt" 640 && m14_new_mine "$P/numbers/budget.txt"
+        feedback:
+          - when: mode_is "$P/numbers/budget.txt" 26
+            de: "`budget.txt` hat `----w-rw-` bekommen. Die umask nennt die Rechte, die *weggenommen* werden – nicht die, die eine Datei bekommt."
+            en: "`budget.txt` got `----w-rw-`. The umask names the permissions that are *taken away* – not the ones a file gets."
+          - when: mode_is "$P/numbers/budget.txt" 640 && ! m14_born_with "$P/numbers/budget.txt"
+            de: "`budget.txt` hat `rw-r-----` erst nachträglich bekommen, nicht beim Anlegen."
+            en: "`budget.txt` got `rw-r-----` only afterwards, not when it was created."
+          - when: '[ -f "$P/numbers/budget.txt" ] && ! mode_is "$P/numbers/budget.txt" 640'
+            de: "`budget.txt` hat beim Anlegen nicht `rw-r-----` bekommen."
+            en: "`budget.txt` did not get `rw-r-----` when it was created."
+          - when: '[ -f "$P/numbers/budget.txt" ] && ! owner_is "$P/numbers/budget.txt" "$LL_USER"'
+            de: "`budget.txt` gehört nicht dir – mit `sudo` angelegt? Gefragt ist die Maske deiner Shell. Lösche die Datei mit `sudo rm` und lege sie ohne `sudo` an."
+            en: "`budget.txt` does not belong to you – created with `sudo`? The mask of your shell is wanted. Delete the file with `sudo rm` and create it without `sudo`."
+          - when: m14_made_elsewhere budget.txt "$P/numbers"
+            de: "Du hast `budget.txt` woanders angelegt. Gefragt ist `~/perms/numbers/budget.txt`."
+            en: "You created `budget.txt` somewhere else. `~/perms/numbers/budget.txt` is wanted."
+        hints:
+          - de: "Die Maske nennt, was *wegfällt*. `touch` legt Dateien mit `rw-rw-rw-` an. Was muss davon weg, damit `rw-r-----` übrig bleibt?"
+            en: "The mask names what is *removed*. `touch` creates files with `rw-rw-rw-`. What has to go so that `rw-r-----` is left?"
+          - de: "Weg muss bei der Gruppe das `w` (2) und bei allen anderen alles (7). Dir wird nichts genommen (0)."
+            en: "The group's `w` (2) has to go, and everything for everybody else (7). Nothing is taken from you (0)."
+          - de: "`umask 027`, dann `touch ~/perms/numbers/budget.txt`. Prüfe mit `stat -c '%A %a %n'`."
+            en: "`umask 027`, then `touch ~/perms/numbers/budget.txt`. Check with `stat -c '%A %a %n'`."
+        solution:
+          commands: |
+            umask 027
+            touch ~/perms/numbers/budget.txt
+            stat -c '%A %a %n' ~/perms/numbers/budget.txt
+            umask 0002
+          note:
+            de: "`0` nimmt dir nichts, `2` nimmt der Gruppe das Schreiben, `7` nimmt allen anderen alles. `umask 026` führt bei Dateien zum selben Ergebnis. Danach stellt `umask 0002` die übliche Maske wieder her."
+            en: "`0` takes nothing from you, `2` takes writing from the group, `7` takes everything from everybody else. `umask 026` gives the same result for files. Afterwards `umask 0002` brings back the usual mask."
+        debrief:
+          de: "`027` ist eine beliebte Maske auf Servern: Die Gruppe darf lesen, Fremde nichts. Neue Verzeichnisse bekommen damit `rwxr-x---` (750)."
+          en: "`027` is a popular mask on servers: the group may read, strangers nothing. New directories then get `rwxr-x---` (750)."
+        tests:
+          pass:
+            - run: umask 027; touch ~/perms/numbers/budget.txt; stat -c '%A %a %n' ~/perms/numbers/budget.txt; umask 0002
+            - run: umask 0026 && printf 'rent 950 EUR\n' > ~/perms/numbers/budget.txt
+          fail:
+            - { run: "umask 0640; touch ~/perms/numbers/budget.txt", feedback: 0 }
+            - { run: "umask 022; touch ~/perms/numbers/budget.txt", feedback: 2 }
+            - { run: "umask 027; sudo touch ~/perms/numbers/budget.txt", feedback: 3 }
+            - { run: "touch ~/perms/numbers/budget.txt; sleep 0.1; chmod 640 ~/perms/numbers/budget.txt", feedback: 1 }
+            - { run: "umask 027; touch budget.txt", feedback: 4 }
+
+  # ---------------------------------------------------------------- 14.4 --
+  - id: dirs
+    title:
+      de: Rechte auf Verzeichnissen verstehen
+      en: Understanding permissions on directories
+    explain:
+      de: |
+        Auch Verzeichnisse haben `r`, `w` und `x`. Ein Verzeichnis ist aber eine Liste von Namen – deshalb bedeuten die Rechte hier etwas anderes als bei Dateien. Was genau, findest du in dieser Lektion selbst heraus. In `~/perms/rooms` fehlt jedem Raum ein anderes Recht:
+
+        ```
+        {user}@rootcamp:~/perms/rooms$ ls -l
+        total 12
+        d-wx------ 2 {user} {user} 4096 Dec 19 14:33 archive
+        drw------- 2 {user} {user} 4096 Dec 19 14:33 attic
+        dr-x------ 2 {user} {user} 4096 Dec 19 14:33 museum
+        ```
+
+        Probiere in jedem Raum `ls`, `cd`, `cat` und `touch` aus und lies die Fehlermeldungen genau: Welches Recht fehlt, und was geht deshalb nicht?
+      en: |
+        Directories have `r`, `w` and `x`, too. But a directory is a list of names – that is why the permissions mean something different here than for files. What exactly, you find out yourself in this lesson. In `~/perms/rooms` each room lacks a different permission:
+
+        ```
+        {user}@rootcamp:~/perms/rooms$ ls -l
+        total 12
+        d-wx------ 2 {user} {user} 4096 Dec 19 14:33 archive
+        drw------- 2 {user} {user} 4096 Dec 19 14:33 attic
+        dr-x------ 2 {user} {user} 4096 Dec 19 14:33 museum
+        ```
+
+        Try `ls`, `cd`, `cat` and `touch` in each room and read the error messages carefully: which permission is missing, and what does not work because of it?
+    more:
+      de: |
+        **Die Regeln** (lies sie erst nach den Aufgaben):
+
+        | Recht | bei einer Datei | bei einem Verzeichnis |
+        |---|---|---|
+        | `r` | Inhalt lesen | Namen auflisten (`ls`) |
+        | `w` | Inhalt ändern | Namen anlegen, löschen, umbenennen |
+        | `x` | als Programm starten | betreten (`cd`) und Dateien darin benutzen |
+
+        Das `x` auf einem Verzeichnis heißt auch **Suchrecht** (englisch *search permission*); `man chmod` nennt es *search*.
+
+        **Der ganze Weg zählt:** Um `/srv/project/plan.txt` zu lesen, brauchst du `x` auf `/`, `/srv` und `/srv/project` – und `r` auf `plan.txt`. `namei -l PFAD` zeigt die Rechte jedes Teils.
+
+        **Dein Home** hat `rwx------` (700): Andere Benutzer kommen gar nicht hinein, egal welche Rechte deine Dateien haben.
+      en: |
+        **The rules** (read them only after the tasks):
+
+        | Permission | on a file | on a directory |
+        |---|---|---|
+        | `r` | read the contents | list the names (`ls`) |
+        | `w` | change the contents | create, delete, rename names |
+        | `x` | start as a program | enter (`cd`) and use the files in it |
+
+        `x` on a directory is also called the **search permission**; `man chmod` calls it *search*.
+
+        **The whole path counts:** to read `/srv/project/plan.txt`, you need `x` on `/`, `/srv` and `/srv/project` – and `r` on `plan.txt`. `namei -l PATH` shows the permissions of each part.
+
+        **Your home** has `rwx------` (700): other users cannot get in at all, whatever permissions your files have.
+    glossary:
+      - term: search permission
+        de: "Suchrecht – das Recht `x` bei einem Verzeichnis. Es erlaubt, das Verzeichnis zu betreten und die Dateien darin zu benutzen. Zum Auflisten der Namen braucht man zusätzlich `r`."
+        en: "The `x` permission on a directory: it allows entering the directory and using the files in it. Listing the names needs `r` as well."
+      - term: write-protected
+        de: "Schreibgeschützt – eine Datei, die du nicht ändern darfst (kein `w`). Löschen darfst du sie trotzdem, wenn du `w` auf ihrem Verzeichnis hast; `rm` fragt dann nach."
+        en: "A file you may not change (no `w`). You may still delete it if you have `w` on its directory; `rm` asks first."
+    reference:
+      - { cmd: "chmod u+x DIR", de: "du darfst das Verzeichnis betreten und die Dateien darin benutzen", en: "you may enter the directory and use the files in it" }
+      - { cmd: "chmod u+w DIR", de: "du darfst im Verzeichnis Dateien anlegen, löschen und umbenennen", en: "you may create, delete and rename files in the directory" }
+      - { cmd: "namei -l PATH", de: "zeigt die Rechte jedes Verzeichnisses auf dem Weg zu PATH", en: "shows the permissions of every directory on the way to PATH" }
+    setup: |
+      put_dir "$P"
+      put_dir "$P/rooms"
+      m14_attic && m14_archive && m14_museum
+    tasks:
+      - id: attic
+        goal:
+          de: |
+            `~/perms/rooms/attic` hat `rw-` für dich, aber kein `x`. Versuche `ls attic`, `cd attic` und `cat attic/note.txt` und lies die Meldungen. Gib dir dann mit `chmod` das Recht `x` für `attic` und trage den Code aus `note.txt` ein.
+          en: |
+            `~/perms/rooms/attic` has `rw-` for you, but no `x`. Try `ls attic`, `cd attic` and `cat attic/note.txt` and read the messages. Then give yourself the `x` permission for `attic` with `chmod` and enter the code from `note.txt`.
+        setup: |
+          put_dir "$P/rooms"
+          m14_attic
+        objectives:
+          - text: { de: "Du darfst `attic` betreten", en: "You may enter `attic`" }
+            check: '[ -d "$P/rooms/attic" ] && user_can_exec "$P/rooms/attic"'
+          - text: { de: "Gruppe und andere haben keine Rechte an `attic`", en: "The group and others have no permissions on `attic`" }
+            check: '[ -d "$P/rooms/attic" ] && m14_none "$P/rooms/attic" 077'
+          - text: { de: "Code aus `note.txt`", en: "Code from `note.txt`" }
+            answer: true
+            check: answer_contains_i "$(state_get m14-attic)"
+        feedback:
+          - when: '[ -d "$P/rooms/attic" ] && ! m14_none "$P/rooms/attic" 077'
+            de: "Jetzt haben auch Gruppe oder andere Rechte an `attic`. Das `x` fehlte nur dir."
+            en: "Now the group or others have permissions on `attic`, too. Only you were missing the `x`."
+          - when: answer_contains_i "$(state_get m14-attic)" && ! user_can_exec "$P/rooms/attic"
+            de: "Der Code stimmt, aber `attic` darfst du noch nicht betreten."
+            en: "The code is right, but you may not enter `attic` yet."
+        hints:
+          - de: "`ls attic` zeigt die Namen, meldet aber für jeden einen Fehler. `cd attic` und `cat attic/note.txt` melden `Permission denied`: Ohne `x` kommst du nicht hinein."
+            en: "`ls attic` shows the names, but reports an error for each of them. `cd attic` and `cat attic/note.txt` report `Permission denied`: without `x` you cannot get in."
+          - de: "`chmod u+x attic` gibt dir das `x` dazu. Danach klappt `cat attic/note.txt`."
+            en: "`chmod u+x attic` adds the `x` for you. After that `cat attic/note.txt` works."
+        solution:
+          commands: |
+            cd ~/perms/rooms
+            ls attic
+            cd attic
+            cat attic/note.txt
+            chmod u+x attic
+            cat attic/note.txt
+          note:
+            de: "`ls attic` meldet für jede Datei einen Fehler wie `ls: cannot access 'attic/note.txt': Permission denied` und zeigt trotzdem die Namen. `cd attic` scheitert mit `-bash: cd: attic: Permission denied`, `cat` mit `cat: attic/note.txt: Permission denied`. Nach `chmod u+x attic` geht alles. `chmod 700 attic` wird auch akzeptiert."
+            en: "`ls attic` reports an error like `ls: cannot access 'attic/note.txt': Permission denied` for every file and still shows the names. `cd attic` fails with `-bash: cd: attic: Permission denied`, `cat` with `cat: attic/note.txt: Permission denied`. After `chmod u+x attic` everything works. `chmod 700 attic` is accepted, too."
+        debrief:
+          de: "`r` auf einem Verzeichnis erlaubt nur, die Namen zu lesen. Erst `x` erlaubt, hineinzugehen und die Dateien darin zu benutzen. Deshalb haben Verzeichnisse fast immer `r` und `x` zusammen."
+          en: "`r` on a directory only allows reading the names. Only `x` allows going in and using the files in it. That is why directories almost always have `r` and `x` together."
+        tests:
+          pass:
+            - { run: "cd ~/perms/rooms && ls attic; cd attic; cat attic/note.txt; chmod u+x attic && cat attic/note.txt", answer_cmd: "state_get m14-attic" }
+            - { run: "chmod 700 ~/perms/rooms/attic", answer_cmd: "cat {home}/perms/rooms/attic/note.txt" }
+          fail:
+            - { run: "chmod 777 ~/perms/rooms/attic", answer_cmd: "state_get m14-attic", feedback: 0 }
+            - { run: "sudo cat ~/perms/rooms/attic/note.txt", answer_cmd: "state_get m14-attic", feedback: 1 }
+            - { run: "chmod u+x ~/perms/rooms/attic", answer: "attic" }
+
+      - id: archive
+        goal:
+          de: |
+            `~/perms/rooms/archive` hat `-wx` für dich – kein `r`. Was meldet `ls archive`? Darin liegt die Datei `index.txt`. Lies sie trotzdem, ohne die Rechte von `archive` zu ändern, und trage den Code ein, der darin steht.
+          en: |
+            `~/perms/rooms/archive` has `-wx` for you – no `r`. What does `ls archive` report? It contains the file `index.txt`. Read it anyway, without changing the permissions of `archive`, and enter the code it contains.
+        setup: |
+          put_dir "$P/rooms"
+          m14_archive
+        objectives:
+          - text: { de: "`archive` hat noch `-wx------`", en: "`archive` still has `-wx------`" }
+            check: mode_is "$P/rooms/archive" 300
+          - text: { de: "Code aus `archive/index.txt`", en: "Code from `archive/index.txt`" }
+            answer: true
+            check: answer_contains_i "$(state_get m14-archive)"
+        feedback:
+          - when: '[ -d "$P/rooms/archive" ] && ! mode_is "$P/rooms/archive" 300'
+            de: "Die Rechte von `archive` haben sich geändert. Sie sollen bleiben, wie sie sind."
+            en: "The permissions of `archive` have changed. They should stay as they are."
+          - when: answer_matches_i '^[[:space:]]*(archive/)?index(\.txt)?[[:space:]]*$'
+            de: "Das ist der Name der Datei. Gesucht ist der Code, der darin steht."
+            en: "That is the name of the file. The code inside it is wanted."
+        hints:
+          - de: "`ls archive` meldet `cannot open directory`: Ohne `r` darfst du die Liste der Namen nicht lesen."
+            en: "`ls archive` reports `cannot open directory`: without `r` you may not read the list of names."
+          - de: "Mit `x` darfst du die Dateien darin aber benutzen – wenn du ihren Namen kennst. Und den kennst du."
+            en: "With `x` you may still use the files in it – if you know their name. And you do know it."
+          - de: "Die Form ist `cat VERZEICHNIS/DATEINAME`."
+            en: "The form is `cat DIRECTORY/FILENAME`."
+        solution:
+          commands: |
+            cd ~/perms/rooms
+            ls archive
+            cat archive/index.txt
+          note:
+            de: "`ls archive` scheitert mit `ls: cannot open directory 'archive': Permission denied`. `cat archive/index.txt` klappt, denn für den Zugriff über den Namen reicht `x`. `cd archive` und dann `cat index.txt` geht auch."
+            en: "`ls archive` fails with `ls: cannot open directory 'archive': Permission denied`. `cat archive/index.txt` works, because `x` is enough for access by name. `cd archive` and then `cat index.txt` works, too."
+        debrief:
+          de: "Ohne `r` kannst du nicht nachsehen, was in einem Verzeichnis liegt – aber mit `x` jede Datei benutzen, deren Namen du kennst. Ein echter Schutz ist das nicht: Namen lassen sich erraten."
+          en: "Without `r` you cannot look at what is in a directory – but with `x` you can use every file whose name you know. That is no real protection: names can be guessed."
+        tests:
+          pass:
+            - { run: "cd ~/perms/rooms && ls archive; cat archive/index.txt", answer_cmd: "state_get m14-archive" }
+            - { run: "cd ~/perms/rooms/archive && cat index.txt", answer_cmd: "cat {home}/perms/rooms/archive/index.txt" }
+          fail:
+            - { run: "chmod u+r ~/perms/rooms/archive && cat ~/perms/rooms/archive/index.txt", answer_cmd: "state_get m14-archive", feedback: 0 }
+            - { run: "ls ~/perms/rooms/archive", answer: "index.txt", feedback: 1 }
+
+      - id: museum
+        goal:
+          de: |
+            Lösche `old-ticket.txt` aus `~/perms/rooms/museum`. Die Datei selbst darfst du ändern (`rw-`) – trotzdem scheitert `rm`. Finde heraus, welches Recht fehlt, und gib es dir. `guide.txt` und `map.txt` bleiben, und Gruppe und andere bekommen keine Rechte.
+          en: |
+            Delete `old-ticket.txt` from `~/perms/rooms/museum`. You may change the file itself (`rw-`) – still `rm` fails. Find out which permission is missing and give it to yourself. `guide.txt` and `map.txt` stay, and the group and others get no permissions.
+        setup: |
+          put_dir "$P/rooms"
+          m14_museum
+        objectives:
+          - text: { de: "`old-ticket.txt` ist gelöscht", en: "`old-ticket.txt` is deleted" }
+            check: '[ -d "$P/rooms/museum" ] && [ ! -e "$P/rooms/museum/old-ticket.txt" ]'
+          - text: { de: "`guide.txt` und `map.txt` sind noch da", en: "`guide.txt` and `map.txt` are still there" }
+            check: '[ -f "$P/rooms/museum/guide.txt" ] && [ -f "$P/rooms/museum/map.txt" ]'
+          - text: { de: "Gruppe und andere haben keine Rechte an `museum`", en: "The group and others have no permissions on `museum`" }
+            check: '[ -d "$P/rooms/museum" ] && m14_none "$P/rooms/museum" 077'
+          - text: { de: "Du selbst darfst in `museum` Dateien löschen", en: "You yourself may delete files in `museum`" }
+            check: '[ -d "$P/rooms/museum" ] && user_can_write "$P/rooms/museum"'
+        feedback:
+          - when: '[ -d "$P/rooms/museum" ] && ! m14_none "$P/rooms/museum" 077'
+            de: "Jetzt haben auch Gruppe oder andere Rechte an `museum`."
+            en: "Now the group or others have permissions on `museum`, too."
+          - when: '[ -f "$P/rooms/museum/old-ticket.txt" ] && changed_since_task "$P/rooms/museum/old-ticket.txt"'
+            de: "Die Rechte von `old-ticket.txt` haben sich geändert – an der Datei lag es aber nicht."
+            en: "The permissions of `old-ticket.txt` have changed – but the file was not the problem."
+          - when: '[ ! -e "$P/rooms/museum/guide.txt" ] || [ ! -e "$P/rooms/museum/map.txt" ]'
+            de: "`guide.txt` oder `map.txt` fehlt."
+            en: "`guide.txt` or `map.txt` is missing."
+          - when: '[ -d "$P/rooms/museum" ] && [ ! -e "$P/rooms/museum/old-ticket.txt" ] && ! user_can_write "$P/rooms/museum"'
+            de: "`old-ticket.txt` ist weg – mit `sudo` gelöscht? Du selbst darfst in `museum` noch keine Dateien löschen. Finde heraus, welches Recht dir fehlt, und gib es dir."
+            en: "`old-ticket.txt` is gone – deleted with `sudo`? You yourself may not delete files in `museum` yet. Find out which permission you lack and give it to yourself."
+        hints:
+          - de: "`rm museum/old-ticket.txt` meldet `Permission denied`. Lies die Rechte von `museum` mit `ls -ld museum`: Welches der drei Rechte fehlt dir?"
+            en: "`rm museum/old-ticket.txt` reports `Permission denied`. Read the permissions of `museum` with `ls -ld museum`: which of the three permissions do you lack?"
+          - de: "Löschen streicht einen Namen aus der Liste des Verzeichnisses – du änderst also das Verzeichnis, nicht die Datei."
+            en: "Deleting removes a name from the directory's list – so you change the directory, not the file."
+          - de: "`chmod u+w museum`, dann `rm museum/old-ticket.txt`."
+            en: "`chmod u+w museum`, then `rm museum/old-ticket.txt`."
+        solution:
+          commands: |
+            cd ~/perms/rooms
+            rm museum/old-ticket.txt
+            ls -ld museum
+            chmod u+w museum
+            rm museum/old-ticket.txt
+          note:
+            de: "Der erste Versuch scheitert mit `rm: cannot remove 'museum/old-ticket.txt': Permission denied`. `ls -ld` zeigt `dr-x------`: Das `w` fehlt. Nach `chmod u+w museum` klappt `rm`. `chmod 700 museum` wird auch akzeptiert."
+            en: "The first attempt fails with `rm: cannot remove 'museum/old-ticket.txt': Permission denied`. `ls -ld` shows `dr-x------`: the `w` is missing. After `chmod u+w museum`, `rm` works. `chmod 700 museum` is accepted, too."
+        debrief:
+          de: "Anlegen, Löschen und Umbenennen ändern das Verzeichnis, nicht die Datei: Dafür brauchst du `w` auf dem Verzeichnis. Die Rechte der Datei selbst spielen dabei keine Rolle."
+          en: "Creating, deleting and renaming change the directory, not the file: for that you need `w` on the directory. The permissions of the file itself do not matter here."
+        tests:
+          pass:
+            - run: cd ~/perms/rooms && rm museum/old-ticket.txt; ls -ld museum; chmod u+w museum && rm museum/old-ticket.txt
+            - run: chmod 700 ~/perms/rooms/museum && rm -f ~/perms/rooms/museum/old-ticket.txt
+          fail:
+            - { run: "chmod 777 ~/perms/rooms/museum && rm ~/perms/rooms/museum/old-ticket.txt", feedback: 0 }
+            - { run: "chmod 777 ~/perms/rooms/museum/old-ticket.txt; rm -f ~/perms/rooms/museum/old-ticket.txt", feedback: 1 }
+            - { run: "chmod u+w ~/perms/rooms/museum && rm ~/perms/rooms/museum/*", feedback: 2 }
+            - { run: "sudo rm ~/perms/rooms/museum/old-ticket.txt", feedback: 3 }
+
+      - id: trash
+        goal:
+          de: |
+            In `~/perms/rooms/trash` liegt `junk.txt` mit `r--r--r--`: Niemand darf die Datei ändern. Lösche sie trotzdem mit `rm`. Was fragt `rm`, und warum klappt es? `receipt.txt` bleibt, und `trash` behält seine Rechte `rwx------`.
+          en: |
+            `~/perms/rooms/trash` holds `junk.txt` with `r--r--r--`: nobody may change the file. Delete it anyway with `rm`. What does `rm` ask, and why does it work? `receipt.txt` stays, and `trash` keeps its permissions `rwx------`.
+        setup: |
+          put_dir "$P/rooms"
+          m14_trash
+        objectives:
+          - text: { de: "`junk.txt` ist gelöscht", en: "`junk.txt` is deleted" }
+            check: '[ -d "$P/rooms/trash" ] && [ ! -e "$P/rooms/trash/junk.txt" ]'
+          - text: { de: "`receipt.txt` ist noch da", en: "`receipt.txt` is still there" }
+            check: '[ -f "$P/rooms/trash/receipt.txt" ]'
+          - text: { de: "`trash` hat noch `rwx------`", en: "`trash` still has `rwx------`" }
+            check: mode_is "$P/rooms/trash" 700
+        feedback:
+          - when: '[ ! -e "$P/rooms/trash/receipt.txt" ]'
+            de: "`receipt.txt` fehlt."
+            en: "`receipt.txt` is missing."
+          - when: '[ -d "$P/rooms/trash" ] && ! mode_is "$P/rooms/trash" 700'
+            de: "Die Rechte von `trash` haben sich geändert."
+            en: "The permissions of `trash` have changed."
+        hints:
+          - de: "`rm junk.txt` fragt `rm: remove write-protected regular file 'junk.txt'?` und wartet auf deine Antwort."
+            en: "`rm junk.txt` asks `rm: remove write-protected regular file 'junk.txt'?` and waits for your answer."
+          - de: "Tippe `y` und [[Enter]], um zu löschen. Mit `n` bleibt die Datei."
+            en: "Type `y` and [[Enter]] to delete. With `n` the file stays."
+        solution:
+          commands: |
+            cd ~/perms/rooms/trash
+            ls -l
+            rm junk.txt
+          note:
+            de: "`rm` fragt `rm: remove write-protected regular file 'junk.txt'?`; mit `y` und [[Enter]] ist die Datei weg. `rm -f junk.txt` löscht ohne Frage."
+            en: "`rm` asks `rm: remove write-protected regular file 'junk.txt'?`; with `y` and [[Enter]] the file is gone. `rm -f junk.txt` deletes without asking."
+        debrief:
+          de: "Für das Löschen zählt nur `w` auf dem Verzeichnis – und das hast du in `trash`. Den Schreibschutz nimmt `rm` nur zum Anlass nachzufragen. Vor dem Löschen bewahrt er eine Datei also nicht."
+          en: "For deleting, only `w` on the directory counts – and you have it in `trash`. `rm` only takes the write protection as a reason to ask. So it does not save a file from being deleted."
+        tests:
+          pass:
+            - run: cd ~/perms/rooms/trash && ls -l && echo y | rm -i junk.txt
+            - run: rm -f ~/perms/rooms/trash/junk.txt
+          fail:
+            - { run: "rm -f ~/perms/rooms/trash/*", feedback: 0 }
+            - { run: "chmod 777 ~/perms/rooms/trash && rm -f ~/perms/rooms/trash/junk.txt", feedback: 1 }
+            - { run: "cd ~/perms/rooms/trash && echo n | rm -i junk.txt", feedback: none }
+
+  # ---------------------------------------------------------------- 14.5 --
+  - id: owner
+    title:
+      de: Besitzer und Gruppe ändern
+      en: Changing owner and group
+    explain:
+      de: |
+        Den Besitzer einer Datei ändert `chown` (*change owner*), die Gruppe `chgrp` (*change group*). Weil du damit Dateien an andere weitergeben könntest, darf nur root den Besitzer ändern – du brauchst `sudo`:
+
+        ```
+        {user}@rootcamp:~$ sudo chown robin:project /srv/project/notes.txt
+        {user}@rootcamp:~$ ls -l /srv/project/notes.txt
+        -rw-r--r-- 1 robin project 58 Dec 19 14:16 /srv/project/notes.txt
+        {user}@rootcamp:~$ stat -c '%U %G' /srv/project/notes.txt
+        robin project
+        ```
+
+        `stat -c` aus Lektion 3 zeigt mit `%U` den Besitzer und mit `%G` die Gruppe.
+
+        | Befehl | Besitzer | Gruppe |
+        |---|---|---|
+        | `chown robin DATEI` | robin | bleibt |
+        | `chown robin:project DATEI` | robin | project |
+        | `chown {user}: DATEI` | {user} | deine Hauptgruppe |
+        | `chgrp project DATEI` | bleibt | project |
+
+        Zur Erinnerung: Die Hauptgruppe (Modul 13) ist die Gruppe, die neue Dateien eines Benutzers bekommen – auf Debian seine eigene.
+
+        Auf diesem Rechner arbeiten auch die Kollegen `robin` und `lee`, beide in der Gruppe `project`. Ihr Team-Verzeichnis ist `/srv/project`; du selbst bist nicht in `project`. Was robin darf, prüfst du mit `sudo -u robin BEFEHL` (Modul 13).
+      en: |
+        `chown` (*change owner*) changes the owner of a file, `chgrp` (*change group*) its group. Because you could hand files over to others with it, only root may change the owner – you need `sudo`:
+
+        ```
+        {user}@rootcamp:~$ sudo chown robin:project /srv/project/notes.txt
+        {user}@rootcamp:~$ ls -l /srv/project/notes.txt
+        -rw-r--r-- 1 robin project 58 Dec 19 14:16 /srv/project/notes.txt
+        {user}@rootcamp:~$ stat -c '%U %G' /srv/project/notes.txt
+        robin project
+        ```
+
+        `stat -c` from lesson 3 shows the owner with `%U` and the group with `%G`.
+
+        | Command | Owner | Group |
+        |---|---|---|
+        | `chown robin FILE` | robin | stays |
+        | `chown robin:project FILE` | robin | project |
+        | `chown {user}: FILE` | {user} | your primary group |
+        | `chgrp project FILE` | stays | project |
+
+        A reminder: the primary group (module 13) is the group that a user's new files get – on Debian the user's own group.
+
+        Your colleagues `robin` and `lee` also work on this computer, both in the group `project`. Their team directory is `/srv/project`; you yourself are not in `project`. You check what robin may do with `sudo -u robin COMMAND` (module 13).
+    more:
+      de: |
+        **Ohne sudo:** `chown robin notes.txt` meldet `chown: changing ownership of 'notes.txt': Operation not permitted`. *Operation not permitted* heißt: Das darf nur root. Bei *Permission denied* fehlt dir dagegen ein Recht.
+
+        **chgrp ohne sudo:** Eigene Dateien darfst du jeder Gruppe geben, in der du selbst bist. Welche das sind, zeigt `id`.
+
+        **`-R` mit Vorsicht:** Mit `-R` ändern `chown`, `chgrp` und `chmod` ein Verzeichnis mit allem darin. Ein falscher Pfad trifft dann sehr viele Dateien – prüfe ihn vorher mit `ls -ld`, besonders mit `sudo`.
+      en: |
+        **Without sudo:** `chown robin notes.txt` reports `chown: changing ownership of 'notes.txt': Operation not permitted`. *Operation not permitted* means: only root may do this. With *Permission denied*, on the other hand, you lack a permission.
+
+        **chgrp without sudo:** you may give your own files to any group you are in yourself. `id` shows which groups those are.
+
+        **`-R` with care:** with `-R`, `chown`, `chgrp` and `chmod` change a directory with everything in it. A wrong path then hits very many files – check it with `ls -ld` first, especially with `sudo`.
+    glossary:
+      - term: chown
+        de: "*change owner* – ändert Besitzer und Gruppe einer Datei, z. B. `chown robin:project DATEI`. Den Besitzer ändern darf nur root."
+        en: "*change owner*: changes the owner and group of a file, e.g. `chown robin:project FILE`. Only root may change the owner."
+      - term: chgrp
+        de: "*change group* – ändert die Gruppe einer Datei. Ohne `sudo` nur bei eigenen Dateien und nur zu Gruppen, in denen du bist."
+        en: "*change group*: changes the group of a file. Without `sudo` only for your own files and only to groups you are in."
+      - term: Operation not permitted
+        de: "Fehlermeldung: Diese Aktion darf nur root (oder der Besitzer). Anders als bei *Permission denied* hilft hier kein zusätzliches Recht."
+        en: "Error message: only root (or the owner) may do this. Unlike with *Permission denied*, no extra permission helps here."
+    reference:
+      - { cmd: "sudo chown USER FILE", de: "gibt die Datei einem anderen Besitzer", en: "gives the file to another owner" }
+      - { cmd: "sudo chown USER:GROUP FILE", de: "setzt Besitzer und Gruppe", en: "sets owner and group" }
+      - { cmd: "sudo chgrp GROUP FILE", de: "setzt die Gruppe", en: "sets the group" }
+      - { cmd: "sudo chown -R USER:GROUP DIR", de: "setzt Besitzer und Gruppe für DIR und alles darin", en: "sets owner and group for DIR and everything in it" }
+      - { cmd: "stat -c '%U %G' FILE", de: "zeigt Besitzer und Gruppe einer Datei", en: "shows the owner and group of a file" }
+      - { cmd: "chmod -R g+rX DIR", de: "die Gruppe darf alles lesen und alle Unterverzeichnisse öffnen", en: "the group may read everything and open all subdirectories" }
+    setup: |
+      m14_team_dir
+      m14_team_clear
+      printf 'Kick-off on Monday\nBudget: 12000 EUR\nDeadline: 2027-03-31\n' | put_file "$S/notes.txt" 644 root:root
+      put_dir "$P"
+      put_dir "$P/owner"
+    tasks:
+      - id: todo
+        goal:
+          de: |
+            `~/perms/owner/todo.txt` gehört root – vermutlich mit `sudo` angelegt. Hänge mit `echo 'Call the plumber' >> todo.txt` eine Zeile an und lies die Fehlermeldung. Mach die Datei dann mit `sudo chown` wieder zu deiner – Besitzer und Gruppe `{user}` – und hänge die Zeile an.
+          en: |
+            `~/perms/owner/todo.txt` belongs to root – probably created with `sudo`. Append a line with `echo 'Call the plumber' >> todo.txt` and read the error message. Then make the file yours again with `sudo chown` – owner and group `{user}` – and append the line.
+        setup: |
+          put_dir "$P/owner"
+          put_file "$P/owner/todo.txt" 644 root:root <<'EOF'
+          Buy light bulbs
+          Water the plants
+          EOF
+        objectives:
+          - text: { de: "`todo.txt` gehört dir und deiner Gruppe", en: "`todo.txt` belongs to you and your group" }
+            check: owner_is "$P/owner/todo.txt" "$LL_USER" && group_is "$P/owner/todo.txt" "$LL_USER"
+          - text: { de: "`Call the plumber` steht in `todo.txt`, die alten Zeilen auch", en: "`Call the plumber` is in `todo.txt`, the old lines, too" }
+            check: file_has_line "$P/owner/todo.txt" 'Call the plumber' && file_has_line "$P/owner/todo.txt" 'Buy light bulbs' && file_has_line "$P/owner/todo.txt" 'Water the plants'
+          - text: { de: "Nur du darfst `todo.txt` ändern", en: "Only you may change `todo.txt`" }
+            check: '[ -f "$P/owner/todo.txt" ] && m14_none "$P/owner/todo.txt" 022'
+        feedback:
+          - when: '[ -f "$P/owner/todo.txt" ] && ! m14_none "$P/owner/todo.txt" 022'
+            de: "Jetzt dürfen auch Gruppe oder andere `todo.txt` ändern."
+            en: "Now the group or others may change `todo.txt`, too."
+          - when: owner_is "$P/owner/todo.txt" "$LL_USER" && ! group_is "$P/owner/todo.txt" "$LL_USER"
+            de: "`todo.txt` gehört dir, die Gruppe ist aber noch nicht `{user}`."
+            en: "`todo.txt` belongs to you, but the group is not `{user}` yet."
+          - when: file_has_line "$P/owner/todo.txt" 'Call the plumber' && owner_is "$P/owner/todo.txt" root
+            de: "Die Zeile steht drin, aber `todo.txt` gehört noch root."
+            en: "The line is in, but `todo.txt` still belongs to root."
+          - when: '[ -f "$P/owner/todo.txt" ] && ! file_has_line "$P/owner/todo.txt" "Buy light bulbs"'
+            de: "Die alten Zeilen von `todo.txt` fehlen."
+            en: "The old lines of `todo.txt` are missing."
+        hints:
+          - de: "Die Meldung `-bash: todo.txt: Permission denied` kommt von der Shell: Sie darf die Datei nicht zum Schreiben öffnen. `ls -l todo.txt` zeigt, wem sie gehört."
+            en: "The message `-bash: todo.txt: Permission denied` comes from the shell: it may not open the file for writing. `ls -l todo.txt` shows whom it belongs to."
+          - de: "`sudo chown BENUTZER:GRUPPE todo.txt` setzt beides. Schreibst du nach dem Doppelpunkt keine Gruppe, nimmt `chown` die Hauptgruppe des Benutzers."
+            en: "`sudo chown USER:GROUP todo.txt` sets both. If you write no group after the colon, `chown` takes the user's primary group."
+          - de: "`sudo chown {user}: todo.txt`, dann noch einmal `echo 'Call the plumber' >> todo.txt`."
+            en: "`sudo chown {user}: todo.txt`, then `echo 'Call the plumber' >> todo.txt` once more."
+        solution:
+          commands: |
+            cd ~/perms/owner
+            echo 'Call the plumber' >> todo.txt
+            ls -l todo.txt
+            sudo chown {user}: todo.txt
+            echo 'Call the plumber' >> todo.txt
+          note:
+            de: "Der erste Versuch scheitert mit `-bash: todo.txt: Permission denied`. `sudo chown {user}: todo.txt` macht dich zum Besitzer, der Doppelpunkt setzt auch die Gruppe. `sudo chown {user}:{user} todo.txt` geht genauso."
+            en: "The first attempt fails with `-bash: todo.txt: Permission denied`. `sudo chown {user}: todo.txt` makes you the owner, the colon sets the group, too. `sudo chown {user}:{user} todo.txt` works just as well."
+        debrief:
+          de: "Root-Dateien in deinem Home entstehen meist, wenn ein Programm mit `sudo` dort eine Datei anlegt – etwa `sudo nano` oder `sudo cp`. `sudo chown` holt sie zurück; besser ist, `sudo` nur dort zu benutzen, wo es nötig ist."
+          en: "Root files in your home usually appear when a program started with `sudo` creates a file there – such as `sudo nano` or `sudo cp`. `sudo chown` gets them back; better still, use `sudo` only where it is needed."
+        tests:
+          pass:
+            - run: "cd ~/perms/owner && echo 'Call the plumber' >> todo.txt; ls -l todo.txt; sudo chown {user}: todo.txt && echo 'Call the plumber' >> todo.txt"
+            - run: sudo chown {user}:{user} ~/perms/owner/todo.txt && printf 'Call the plumber\n' >> ~/perms/owner/todo.txt
+          fail:
+            - { run: "sudo chmod 666 ~/perms/owner/todo.txt && echo 'Call the plumber' >> ~/perms/owner/todo.txt", feedback: 0 }
+            - { run: "sudo chown {user} ~/perms/owner/todo.txt && echo 'Call the plumber' >> ~/perms/owner/todo.txt", feedback: 1 }
+            - { run: "echo 'Call the plumber' | sudo tee -a ~/perms/owner/todo.txt", feedback: 2 }
+            - { run: "sudo chown {user}: ~/perms/owner/todo.txt && echo 'Call the plumber' > ~/perms/owner/todo.txt", feedback: 3 }
+
+      - id: team-file
+        goal:
+          de: |
+            `/srv/project/plan.txt` gehört root und der Gruppe `root`. Die Gruppe `project` – also robin und lee – soll die Datei lesen und ändern dürfen, alle anderen nur lesen. Setze Gruppe und Rechte. Prüfe danach mit `sudo -u lee touch /srv/project/plan.txt`, ob lee schreiben darf.
+          en: |
+            `/srv/project/plan.txt` belongs to root and the group `root`. The group `project` – that is, robin and lee – should be allowed to read and change the file, everybody else only to read it. Set the group and the permissions. Then check with `sudo -u lee touch /srv/project/plan.txt` whether lee may write.
+        setup: |
+          m14_team_dir
+          remove "$S/plan.txt"
+          put_file "$S/plan.txt" 644 root:root <<'EOF'
+          Project plan
+          1. Collect ideas
+          2. Pick a date
+          EOF
+        objectives:
+          - text: { de: "`plan.txt` gehört der Gruppe `project`", en: "`plan.txt` belongs to the group `project`" }
+            check: group_is "$S/plan.txt" project
+          - text: { de: "robin und lee dürfen `plan.txt` ändern", en: "robin and lee may change `plan.txt`" }
+            check: m14_as robin test -w "$S/plan.txt" && m14_as lee test -w "$S/plan.txt"
+          - text: { de: "Alle anderen dürfen `plan.txt` lesen, aber nicht ändern", en: "Everybody else may read `plan.txt`, but not change it" }
+            check: m14_as nobody test -r "$S/plan.txt" && ! m14_as nobody test -w "$S/plan.txt"
+        feedback:
+          - when: m14_as nobody test -w "$S/plan.txt"
+            de: "Jetzt dürfen alle `plan.txt` ändern, nicht nur das Team."
+            en: "Now everybody may change `plan.txt`, not just the team."
+          - when: group_is "$S/plan.txt" project && ! m14_all "$S/plan.txt" 020
+            de: "`plan.txt` gehört jetzt der Gruppe `project`, aber die Gruppe darf noch nicht schreiben."
+            en: "`plan.txt` now belongs to the group `project`, but the group may not write yet."
+          - when: group_is "$S/plan.txt" root && m14_all "$S/plan.txt" 020
+            de: "Die Gruppe darf schreiben – aber die Gruppe ist noch `root`, nicht `project`."
+            en: "The group may write – but the group is still `root`, not `project`."
+          - when: '[ -f "$S/plan.txt" ] && ! m14_as nobody test -r "$S/plan.txt"'
+            de: "Alle anderen dürfen `plan.txt` nicht mehr lesen."
+            en: "Everybody else may no longer read `plan.txt`."
+        hints:
+          - de: "`ls -l /srv/project/plan.txt` zeigt zwei Dinge, die nicht passen: die Gruppe in der 4. Spalte und das fehlende `w` im mittleren Block."
+            en: "`ls -l /srv/project/plan.txt` shows two things that do not fit: the group in the 4th column and the missing `w` in the middle block."
+          - de: "`chgrp` setzt die Gruppe, `chmod g+w` gibt ihr das Schreiben. Beides braucht `sudo`, denn die Datei gehört root."
+            en: "`chgrp` sets the group, `chmod g+w` gives it writing. Both need `sudo`, because the file belongs to root."
+          - de: "`sudo chgrp project /srv/project/plan.txt`, dann `sudo chmod g+w /srv/project/plan.txt`."
+            en: "`sudo chgrp project /srv/project/plan.txt`, then `sudo chmod g+w /srv/project/plan.txt`."
+        solution:
+          commands: |
+            sudo chgrp project /srv/project/plan.txt
+            sudo chmod g+w /srv/project/plan.txt
+            stat -c '%A %a %U %G %n' /srv/project/plan.txt
+            sudo -u lee touch /srv/project/plan.txt
+          note:
+            de: "Danach zeigt `stat` `-rw-rw-r-- 664 root project /srv/project/plan.txt`. `sudo -u lee touch` meldet nichts – lee darf schreiben. `sudo chown :project` statt `chgrp` und `chmod 664` statt `g+w` werden auch akzeptiert."
+            en: "Afterwards `stat` shows `-rw-rw-r-- 664 root project /srv/project/plan.txt`. `sudo -u lee touch` prints nothing – lee may write. `sudo chown :project` instead of `chgrp` and `chmod 664` instead of `g+w` are accepted, too."
+        debrief:
+          de: "So teilen Teams Dateien: Die Datei bekommt die Gruppe des Teams, die Gruppe die nötigen Rechte. Ohne `g+w` hätte `sudo -u lee touch` mit `touch: cannot touch '/srv/project/plan.txt': Permission denied` geantwortet."
+          en: "This is how teams share files: the file gets the team's group, the group gets the permissions it needs. Without `g+w`, `sudo -u lee touch` would have answered `touch: cannot touch '/srv/project/plan.txt': Permission denied`."
+        tests:
+          pass:
+            - run: sudo chgrp project /srv/project/plan.txt && sudo chmod g+w /srv/project/plan.txt && stat -c '%A %a %U %G %n' /srv/project/plan.txt && sudo -u lee touch /srv/project/plan.txt
+            - run: sudo chown :project /srv/project/plan.txt; sudo chmod 664 /srv/project/plan.txt
+            - run: sudo chown robin:project /srv/project/plan.txt && sudo chmod u=rw,g=rw,o=r /srv/project/plan.txt
+          fail:
+            - { run: "sudo chmod 666 /srv/project/plan.txt", feedback: 0 }
+            - { run: "sudo chgrp project /srv/project/plan.txt", feedback: 1 }
+            - { run: "sudo chmod g+w /srv/project/plan.txt", feedback: 2 }
+            - { run: "sudo chgrp project /srv/project/plan.txt && sudo chmod 660 /srv/project/plan.txt", feedback: 3 }
+
+      - id: drafts
+        goal:
+          de: |
+            Das Verzeichnis `/srv/project/drafts` und alles darin gehört root. Alles soll robin gehören, Gruppe `project` – das Verzeichnis, alle Dateien und Unterverzeichnisse. `chown` kann das mit einer Option in einem Schritt. Finde sie mit `chown --help`.
+          en: |
+            The directory `/srv/project/drafts` and everything in it belong to root. Everything should belong to robin, group `project` – the directory, all files and subdirectories. `chown` can do that in one step with an option. Find it with `chown --help`.
+        setup: |
+          m14_team_dir
+          remove "$S/drafts"
+          put_dir "$S/drafts" 755 root:root
+          put_dir "$S/drafts/old" 755 root:root
+          printf 'Welcome to our new shop!\n' | put_file "$S/drafts/intro.txt" 644 root:root
+          printf 'Flyer: 300 EUR\nPosters: 450 EUR\n' | put_file "$S/drafts/budget.txt" 644 root:root
+          printf 'First idea for the logo: a red circle\n' | put_file "$S/drafts/old/first-try.txt" 644 root:root
+          state_set m14-drafts "$(tree_sum "$S/drafts")"
+        objectives:
+          - text: { de: "`drafts` und alles darin gehört robin", en: "`drafts` and everything in it belong to robin" }
+            check: '[ -d "$S/drafts" ] && [ -z "$(find "$S/drafts" ! -user robin)" ]'
+          - text: { de: "Alles in `drafts` gehört der Gruppe `project`", en: "Everything in `drafts` belongs to the group `project`" }
+            check: '[ -d "$S/drafts" ] && [ -z "$(find "$S/drafts" ! -group project)" ]'
+          - text: { de: "Alle Dateien sind noch da und unverändert", en: "All files are still there and unchanged" }
+            check: '[ "$(tree_sum "$S/drafts")" = "$(state_get m14-drafts)" ]'
+        feedback:
+          - when: owner_is "$S/drafts" robin && [ -n "$(find "$S/drafts" -mindepth 1 ! -user robin)" ]
+            de: "Nur das Verzeichnis `drafts` selbst gehört robin – die Dateien und Unterverzeichnisse darin noch nicht."
+            en: "Only the directory `drafts` itself belongs to robin – the files and subdirectories in it do not yet."
+          - when: '[ -d "$S/drafts" ] && [ -z "$(find "$S/drafts" ! -user robin)" ] && [ -n "$(find "$S/drafts" ! -group project)" ]'
+            de: "Alles gehört robin, die Gruppe ist aber noch nicht überall `project`."
+            en: "Everything belongs to robin, but the group is not `project` everywhere yet."
+        hints:
+          - de: "Ohne Option ändert `chown` nur das, was du nennst – also nur das Verzeichnis selbst. Prüfe mit `ls -l /srv/project/drafts`."
+            en: "Without an option `chown` changes only what you name – that is, only the directory itself. Check with `ls -l /srv/project/drafts`."
+          - de: "`chown --help | less` zeigt alle Optionen. Suche mit `/` nach *recursive* – das heißt: mit allem darunter."
+            en: "`chown --help | less` shows all options. Search with `/` for *recursive* – it means: with everything below."
+          - de: "Die Form ist `sudo chown -R BENUTZER:GRUPPE VERZEICHNIS`."
+            en: "The form is `sudo chown -R USER:GROUP DIRECTORY`."
+        solution:
+          commands: |
+            chown --help | less
+            sudo chown -R robin:project /srv/project/drafts
+            ls -l /srv/project/drafts /srv/project/drafts/old
+          note:
+            de: "`-R` (*recursive*) geht durch das Verzeichnis und alles darunter. `sudo find /srv/project/drafts -exec chown robin:project {} +` geht auch."
+            en: "`-R` (*recursive*) goes through the directory and everything below it. `sudo find /srv/project/drafts -exec chown robin:project {} +` works, too."
+        debrief:
+          de: "`-R` ist mächtig: Ein falscher Pfad mit `sudo chown -R` kann vielen Systemdateien auf einmal den falschen Besitzer geben. Prüfe den Pfad deshalb vorher mit `ls -ld`."
+          en: "`-R` is powerful: a wrong path with `sudo chown -R` can give many system files the wrong owner at once. So check the path with `ls -ld` first."
+        tests:
+          pass:
+            - run: sudo chown -R robin:project /srv/project/drafts && ls -l /srv/project/drafts /srv/project/drafts/old
+            - run: sudo find /srv/project/drafts -exec chown robin:project {} +
+            - run: sudo chown --recursive robin /srv/project/drafts && sudo chgrp -R project /srv/project/drafts
+          fail:
+            - { run: "sudo chown robin:project /srv/project/drafts", feedback: 0 }
+            - { run: "sudo chown -R robin /srv/project/drafts", feedback: 1 }
+
+      - id: photos
+        goal:
+          de: |
+            In `/srv/project/photos` kommt nur robin hinein. Die Gruppe `project` soll alle Bilder ansehen und alle Unterverzeichnisse öffnen dürfen, aber nichts ändern. Alle anderen dürfen nichts. Bilder sind keine Programme: Sie bekommen kein `x`. robin behält alle Rechte.
+          en: |
+            Only robin can get into `/srv/project/photos`. The group `project` should be allowed to look at all pictures and open all subdirectories, but change nothing. Everybody else may do nothing. Pictures are not programs: they get no `x`. robin keeps all permissions.
+        setup: |
+          m14_team_dir
+          remove "$S/photos"
+          put_dir "$S/photos" 700 robin:project
+          put_dir "$S/photos/2025" 700 robin:project
+          put_dir "$S/photos/2026" 700 robin:project
+          printf 'practice picture: the team\n' | put_file "$S/photos/team.jpg" 600 robin:project
+          printf 'practice picture: the beach\n' | put_file "$S/photos/2025/beach.jpg" 600 robin:project
+          printf 'practice picture: the mountains\n' | put_file "$S/photos/2025/mountains.jpg" 600 robin:project
+          printf 'practice picture: the summer party\n' | put_file "$S/photos/2026/party.jpg" 600 robin:project
+          state_set m14-photos "$(tree_sum "$S/photos")"
+        objectives:
+          - text: { de: "lee kann alle Unterverzeichnisse öffnen und alle Bilder ansehen", en: "lee can open all subdirectories and look at all pictures" }
+            check: '[ "$(tree_sum "$S/photos")" = "$(state_get m14-photos)" ] && m14_can_browse lee "$S/photos"'
+          - text: { de: "Die Gruppe darf nichts ändern, kein Bild ist ausführbar", en: "The group may change nothing, no picture is executable" }
+            check: '[ -d "$S/photos" ] && [ -z "$(find "$S/photos" -perm /020)" ] && [ -z "$(find "$S/photos" -type f -perm /111)" ]'
+          - text: { de: "Alle anderen haben keine Rechte", en: "Everybody else has no permissions" }
+            check: '[ -d "$S/photos" ] && [ -z "$(find "$S/photos" -perm /007)" ]'
+          - text: { de: "robin behält alle Rechte", en: "robin keeps all permissions" }
+            check: '[ -d "$S/photos" ] && [ -z "$(find "$S/photos" ! -user robin)" ] && [ -z "$(find "$S/photos" -type d ! -perm -700)" ] && [ -z "$(find "$S/photos" -type f ! -perm -600)" ]'
+        feedback:
+          - when: '[ -n "$(find "$S/photos" -type d ! -perm -100 2>/dev/null)" ]'
+            de: "Einige Verzeichnisse haben ihr `x` verloren – jetzt kann sie niemand mehr öffnen, nicht einmal robin."
+            en: "Some directories lost their `x` – now nobody can open them, not even robin."
+          - when: '[ -n "$(find "$S/photos" -type f -perm /111 2>/dev/null)" ]'
+            de: "Einige Bilder sind jetzt ausführbar (`x`)."
+            en: "Some pictures are executable now (`x`)."
+          - when: '[ -n "$(find "$S/photos" -perm /007 2>/dev/null)" ]'
+            de: "Alle anderen haben jetzt Rechte in `photos`."
+            en: "Everybody else has permissions in `photos` now."
+          - when: '[ -d "$S/photos" ] && [ -z "$(find "$S/photos" -type f ! -perm -040)" ] && [ -n "$(find "$S/photos" -type d ! -perm -010)" ]'
+            de: "Die Gruppe darf alle Bilder lesen, aber nicht alle Verzeichnisse öffnen – dort fehlt ihr das `x`."
+            en: "The group may read all pictures, but not open all directories – it lacks the `x` there."
+          - when: '[ -n "$(find "$S/photos" -perm /020 2>/dev/null)" ]'
+            de: "Die Gruppe darf jetzt etwas ändern."
+            en: "The group may change something now."
+          - when: '[ -d "$S/photos" ] && m14_all "$S/photos" 050 && [ -n "$(find "$S/photos" -mindepth 1 ! -perm -040)" ]'
+            de: "Bisher hat sich nur `photos` selbst geändert. Die Verzeichnisse und Bilder darin brauchen die Rechte auch."
+            en: "So far only `photos` itself has changed. The directories and pictures in it need the permissions, too."
+        hints:
+          - de: "`sudo -u lee ls /srv/project/photos` zeigt, wo lee scheitert. Für Verzeichnisse braucht die Gruppe `r` und `x`, für Bilder nur `r`."
+            en: "`sudo -u lee ls /srv/project/photos` shows where lee fails. For directories the group needs `r` and `x`, for pictures only `r`."
+          - de: "`chmod -R 750` würde auch jedes Bild ausführbar machen. `man chmod` kennt dafür ein großes `X`: Tippe dort `/search` und [[Enter]] – die Stelle erklärt `x` und `X`."
+            en: "`chmod -R 750` would make every picture executable, too. `man chmod` has a capital `X` for this: type `/search` and [[Enter]] there – that passage explains `x` and `X`."
+          - de: "`sudo chmod -R g+rX /srv/project/photos` – `r` für alles, `X` nur für Verzeichnisse."
+            en: "`sudo chmod -R g+rX /srv/project/photos` – `r` for everything, `X` only for directories."
+        solution:
+          commands: |
+            sudo -u lee ls /srv/project/photos
+            sudo chmod -R g+rX /srv/project/photos
+            sudo -u lee ls /srv/project/photos/2025
+          note:
+            de: "`g+rX` gibt der Gruppe überall `r` und nur den Verzeichnissen `x`. Weil alles robin gehört, geht auch `sudo -u robin chmod -R g+rX /srv/project/photos`. Zwei `find`-Befehle mit `-type d` und `-type f` und je einem `chmod` werden ebenfalls akzeptiert."
+            en: "`g+rX` gives the group `r` everywhere and `x` only on the directories. Because everything belongs to robin, `sudo -u robin chmod -R g+rX /srv/project/photos` works, too. Two `find` commands with `-type d` and `-type f` and one `chmod` each are accepted as well."
+        debrief:
+          de: "Das große `X` setzt `x` nur bei Verzeichnissen (und bei Dateien, die schon ein `x` haben). Mit Zahlen behandelt `-R` Verzeichnisse und Dateien gleich – entweder fehlt den Verzeichnissen das `x`, oder die Bilder werden ausführbar."
+          en: "The capital `X` sets `x` only on directories (and on files that already have an `x`). With numbers, `-R` treats directories and files the same – either the directories lack the `x`, or the pictures become executable."
+        tests:
+          pass:
+            - run: sudo -u lee ls /srv/project/photos; sudo chmod -R g+rX /srv/project/photos && sudo -u lee ls /srv/project/photos/2025
+            - run: sudo find /srv/project/photos -type d -exec chmod 750 {} + && sudo find /srv/project/photos -type f -exec chmod 640 {} +
+            - run: sudo -u robin chmod -R g+rX /srv/project/photos
+          fail:
+            - { run: "sudo chmod -R 640 /srv/project/photos", feedback: 0 }
+            - { run: "sudo chmod -R 750 /srv/project/photos", feedback: 1 }
+            - { run: "sudo chmod -R a+rX /srv/project/photos", feedback: 2 }
+            - { run: "sudo chmod -R g+r /srv/project/photos", feedback: 3 }
+            - { run: "sudo chmod -R g+rwX /srv/project/photos", feedback: 4 }
+            - { run: "sudo chmod g+rX /srv/project/photos", feedback: 5 }
+
+  # ---------------------------------------------------------------- 14.6 --
+  - id: special
+    title:
+      de: Gemeinsame Verzeichnisse und Sonderrechte
+      en: Shared directories and special permissions
+    explain:
+      de: |
+        Legt robin in `/srv/project` eine Datei an, bekommt sie robins Hauptgruppe `robin` – lee darf sie dann nicht ändern. Ein **Sonderrecht** (englisch *special permission*) namens **setgid** (*set group ID*) auf einem Verzeichnis löst das: Neue Dateien darin bekommen die Gruppe des Verzeichnisses.
+
+        ```
+        {user}@rootcamp:~$ sudo chmod g+s /srv/project/web
+        {user}@rootcamp:~$ ls -ld /srv/project/web
+        drwxrwsr-x 2 root project 4096 Dec 19 14:16 /srv/project/web
+        {user}@rootcamp:~$ sudo -u robin touch /srv/project/web/index.html
+        {user}@rootcamp:~$ ls -l /srv/project/web/index.html
+        -rw-rw-r-- 1 robin project 0 Dec 19 14:16 /srv/project/web/index.html
+        ```
+
+        Das `s` im Gruppen-Block zeigt setgid. Es gibt drei Sonderrechte; als Zahl stehen sie in einer vierten Ziffer vorne:
+
+        | Recht | `chmod` | Ziffer | in `ls -l` |
+        |---|---|---|---|
+        | setuid | `u+s` | 4 | `rws------` |
+        | setgid | `g+s` | 2 | `---rws---` |
+        | sticky | `+t` | 1 | `------rwt` |
+
+        - **setuid:** Ein Programm läuft mit den Rechten seines Besitzers.
+        - **setgid:** Ein Programm läuft mit seiner Gruppe; in einem Verzeichnis bekommen neue Dateien dessen Gruppe.
+        - **sticky:** In einem Verzeichnis darf nur der Besitzer einer Datei sie löschen.
+      en: |
+        If robin creates a file in `/srv/project`, it gets robin's primary group `robin` – then lee may not change it. A **special permission** called **setgid** (*set group ID*) on a directory solves this: new files in it get the directory's group.
+
+        ```
+        {user}@rootcamp:~$ sudo chmod g+s /srv/project/web
+        {user}@rootcamp:~$ ls -ld /srv/project/web
+        drwxrwsr-x 2 root project 4096 Dec 19 14:16 /srv/project/web
+        {user}@rootcamp:~$ sudo -u robin touch /srv/project/web/index.html
+        {user}@rootcamp:~$ ls -l /srv/project/web/index.html
+        -rw-rw-r-- 1 robin project 0 Dec 19 14:16 /srv/project/web/index.html
+        ```
+
+        The `s` in the group block shows setgid. There are three special permissions; as a number they go into a fourth digit at the front:
+
+        | Permission | `chmod` | Digit | in `ls -l` |
+        |---|---|---|---|
+        | setuid | `u+s` | 4 | `rws------` |
+        | setgid | `g+s` | 2 | `---rws---` |
+        | sticky | `+t` | 1 | `------rwt` |
+
+        - **setuid:** A program runs with the permissions of its owner.
+        - **setgid:** A program runs with its group; in a directory, new files get the directory's group.
+        - **sticky:** In a directory, only the owner of a file may delete it.
+    more:
+      de: |
+        **Großbuchstaben:** `S` oder `T` statt `s` oder `t` heißt: Das Sonderrecht ist gesetzt, aber das `x` an dieser Stelle fehlt – meist ein Versehen.
+
+        **Zahlen:** `chmod 2775 VERZEICHNIS` setzt setgid und `rwxrwxr-x`, `3770` setgid und sticky. Vorsicht: `chmod 775` lässt ein vorhandenes setgid bei Verzeichnissen stehen; weg geht es mit `chmod g-s` oder `chmod 00775`.
+
+        **Für einzelne Benutzer:** *Access Control Lists* (ACLs) geben Rechte an einzelne Benutzer: `setfacl -m u:lee:r DATEI` erlaubt zusätzlich lee das Lesen, `getfacl DATEI` zeigt alle Einträge, und `ls -l` zeigt ein `+` hinter den Rechten.
+
+        **Unveränderlich:** Nach `sudo chattr +i DATEI` darf niemand die Datei ändern oder löschen, nicht einmal root – bis `sudo chattr -i DATEI`. `lsattr DATEI` zeigt das `i`.
+      en: |
+        **Capital letters:** `S` or `T` instead of `s` or `t` means: the special permission is set, but the `x` in that place is missing – usually a slip.
+
+        **Numbers:** `chmod 2775 DIRECTORY` sets setgid and `rwxrwxr-x`, `3770` setgid and sticky. Careful: `chmod 775` leaves an existing setgid on directories in place; `chmod g-s` or `chmod 00775` removes it.
+
+        **For single users:** *Access Control Lists* (ACLs) give permissions to single users: `setfacl -m u:lee:r FILE` also allows lee to read, `getfacl FILE` shows all entries, and `ls -l` shows a `+` after the permissions.
+
+        **Immutable:** after `sudo chattr +i FILE` nobody may change or delete the file, not even root – until `sudo chattr -i FILE`. `lsattr FILE` shows the `i`.
+    glossary:
+      - term: setgid
+        de: "*set group ID* – Sonderrecht (`g+s`, Ziffer 2): In einem Verzeichnis bekommen neue Dateien dessen Gruppe; ein Programm läuft mit seiner Gruppe. `ls -l` zeigt ein `s` im Gruppen-Block."
+        en: "*set group ID*: special permission (`g+s`, digit 2). In a directory, new files get the directory's group; a program runs with its group. `ls -l` shows an `s` in the group block."
+      - term: sticky bit
+        de: "Sonderrecht (`+t`, Ziffer 1): In einem Verzeichnis darf nur der Besitzer einer Datei sie löschen oder umbenennen (außerdem der Besitzer des Verzeichnisses und root). Beispiel: `/tmp`."
+        en: "Special permission (`+t`, digit 1): in a directory, only the owner of a file may delete or rename it (also the owner of the directory and root). Example: `/tmp`."
+      - term: setuid
+        de: "*set user ID* – Sonderrecht (`u+s`, Ziffer 4): Ein Programm läuft mit den Rechten seines Besitzers, z. B. `passwd` mit denen von root."
+        en: "*set user ID*: special permission (`u+s`, digit 4): a program runs with the permissions of its owner, e.g. `passwd` with root's."
+      - term: ACL
+        de: "*Access Control List* – zusätzliche Rechte für einzelne Benutzer oder Gruppen, gesetzt mit `setfacl`, gezeigt mit `getfacl`. `ls -l` zeigt dann ein `+`."
+        en: "*Access Control List*: extra permissions for single users or groups, set with `setfacl`, shown with `getfacl`. `ls -l` then shows a `+`."
+    reference:
+      - { cmd: "chmod g+s DIR", de: "neue Dateien in DIR bekommen die Gruppe von DIR (setgid)", en: "new files in DIR get the group of DIR (setgid)" }
+      - { cmd: "chmod +t DIR", de: "in DIR darf jeder nur seine eigenen Dateien löschen (sticky bit)", en: "in DIR everybody may delete only their own files (sticky bit)" }
+      - { cmd: "chmod 2770 DIR", de: "setgid, rwx für Besitzer und Gruppe, nichts für andere", en: "setgid, rwx for owner and group, nothing for others" }
+      - { cmd: "stat -c '%A %a %U %G' FILE", de: "zeigt Rechte als Buchstaben und Zahl, Besitzer und Gruppe", en: "shows permissions as letters and number, owner and group" }
+      - { cmd: "find DIR -perm -4000", de: "findet Dateien mit setuid", en: "finds files with setuid" }
+    setup: |
+      m14_team_dir
+      m14_team_clear
+      put_dir "$S/web" 775 root:project
+    tasks:
+      - id: setgid
+        goal:
+          de: |
+            robin hat `/srv/project/draft.txt` angelegt: Die Datei hat die Gruppe `robin`, lee darf sie nicht ändern. Sorge mit setgid dafür, dass neue Dateien in `/srv/project` die Gruppe `project` bekommen. Lass robin dann mit `sudo -u robin touch /srv/project/minutes.txt` eine neue Datei anlegen.
+          en: |
+            robin created `/srv/project/draft.txt`: the file has the group `robin`, lee may not change it. Use setgid to make new files in `/srv/project` get the group `project`. Then let robin create a new file with `sudo -u robin touch /srv/project/minutes.txt`.
+        setup: |
+          m14_team_dir 775
+          remove "$S/minutes.txt" "$S/draft.txt"
+          printf 'First draft of the flyer\n' | put_file "$S/draft.txt" 664 robin:robin
+        objectives:
+          - text: { de: "`/srv/project` hat setgid", en: "`/srv/project` has setgid" }
+            check: '[ -g "$S" ]'
+          - text: { de: "Alle anderen dürfen in `/srv/project` nichts anlegen", en: "Everybody else may not create anything in `/srv/project`" }
+            check: '[ -d "$S" ] && ! m14_as nobody test -w "$S"'
+          - text: { de: "robin hat `minutes.txt` angelegt", en: "robin created `minutes.txt`" }
+            check: owner_is "$S/minutes.txt" robin
+          - text: { de: "`minutes.txt` hat beim Anlegen die Gruppe `project` bekommen", en: "`minutes.txt` got the group `project` when it was created" }
+            check: group_is "$S/minutes.txt" project && m14_born_with "$S/minutes.txt"
+          - text: { de: "lee darf `minutes.txt` ändern", en: "lee may change `minutes.txt`" }
+            check: m14_as lee test -w "$S/minutes.txt"
+        feedback:
+          - when: '[ -f "$S/minutes.txt" ] && group_is "$S/minutes.txt" robin'
+            de: "`minutes.txt` hat die Gruppe `robin` bekommen, nicht `project`. setgid wirkt nur beim Anlegen: Lösche die Datei mit `sudo rm` und lass robin sie neu anlegen."
+            en: "`minutes.txt` got the group `robin`, not `project`. setgid only works when a file is created: delete it with `sudo rm` and let robin create it again."
+          - when: '[ -f "$S/minutes.txt" ] && owner_is "$S/minutes.txt" root'
+            de: "`minutes.txt` gehört root – robin soll sie anlegen. Lösche sie mit `sudo rm` und nimm `sudo -u robin touch`."
+            en: "`minutes.txt` belongs to root – robin should create it. Delete it with `sudo rm` and use `sudo -u robin touch`."
+          - when: group_is "$S/minutes.txt" project && ! m14_born_with "$S/minutes.txt"
+            de: "`minutes.txt` hat die Gruppe `project` erst nachträglich bekommen."
+            en: "`minutes.txt` got the group `project` only afterwards."
+          - when: m14_as nobody test -w "$S"
+            de: "Jetzt dürfen alle anderen in `/srv/project` Dateien anlegen und löschen."
+            en: "Now everybody else may create and delete files in `/srv/project`."
+        hints:
+          - de: "`ls -l /srv/project` zeigt: `draft.txt` hat die Gruppe `robin`. Ohne setgid bekommt eine neue Datei die Hauptgruppe dessen, der sie anlegt."
+            en: "`ls -l /srv/project` shows: `draft.txt` has the group `robin`. Without setgid a new file gets the primary group of whoever creates it."
+          - de: "setgid setzt du mit `chmod g+s` auf das Verzeichnis – mit `sudo`, denn es gehört root. Danach zeigt `ls -ld /srv/project` ein `s` im Gruppen-Block."
+            en: "You set setgid with `chmod g+s` on the directory – with `sudo`, because it belongs to root. Afterwards `ls -ld /srv/project` shows an `s` in the group block."
+          - de: "Die Reihenfolge zählt: erst `sudo chmod g+s /srv/project`, dann `sudo -u robin touch /srv/project/minutes.txt`. Gibt es `minutes.txt` schon, lösche sie vorher mit `sudo rm`."
+            en: "The order matters: first `sudo chmod g+s /srv/project`, then `sudo -u robin touch /srv/project/minutes.txt`. If `minutes.txt` exists already, delete it with `sudo rm` first."
+        solution:
+          commands: |
+            ls -l /srv/project
+            sudo chmod g+s /srv/project
+            ls -ld /srv/project
+            sudo -u robin touch /srv/project/minutes.txt
+            ls -l /srv/project
+          note:
+            de: "Nach `chmod g+s` zeigt `ls -ld` `drwxrwsr-x`. Die neue Datei gehört robin und der Gruppe `project`; weil robins neue Dateien für die Gruppe schreibbar sind, darf lee sie ändern. `sudo chmod 2775 /srv/project` wird auch akzeptiert."
+            en: "After `chmod g+s`, `ls -ld` shows `drwxrwsr-x`. The new file belongs to robin and the group `project`; because robin's new files are writable for the group, lee may change it. `sudo chmod 2775 /srv/project` is accepted, too."
+        debrief:
+          de: "setgid wirkt nur auf neue Dateien: `draft.txt` hat weiterhin die Gruppe `robin` – die müsstest du mit `chgrp` ändern. Neue Unterverzeichnisse bekommen das setgid gleich mit, so bleibt der ganze Baum beim Team."
+          en: "setgid only affects new files: `draft.txt` still has the group `robin` – you would have to change that with `chgrp`. New subdirectories get the setgid as well, so the whole tree stays with the team."
+        tests:
+          pass:
+            - run: ls -l /srv/project; sudo chmod g+s /srv/project && ls -ld /srv/project && sudo -u robin touch /srv/project/minutes.txt
+            - run: sudo chmod 2775 /srv/project; echo 'Meeting on Monday' | sudo -u robin tee /srv/project/minutes.txt
+          fail:
+            - { run: "sudo -u robin touch /srv/project/minutes.txt; sudo chmod g+s /srv/project", feedback: 0 }
+            - { run: "sudo chmod g+s /srv/project && sudo touch /srv/project/minutes.txt", feedback: 1 }
+            - { run: "sudo -u robin touch /srv/project/minutes.txt; sleep 0.1; sudo chgrp project /srv/project/minutes.txt", feedback: 2 }
+            - { run: "sudo chmod 2777 /srv/project && sudo -u robin touch /srv/project/minutes.txt", feedback: 3 }
+
+      - id: sticky
+        goal:
+          de: |
+            In `/srv/project` darf jedes Mitglied von `project` jede Datei löschen – auch die der anderen. Setze das sticky bit, damit jeder nur noch seine eigenen Dateien löschen kann; setgid bleibt. Prüfe dann mit `sudo -u lee rm /srv/project/robin-plan.txt`, dass lee robins Datei nicht mehr löschen darf.
+          en: |
+            In `/srv/project` every member of `project` may delete every file – including the others' files. Set the sticky bit so that everybody can delete only their own files; setgid stays. Then check with `sudo -u lee rm /srv/project/robin-plan.txt` that lee may no longer delete robin's file.
+        setup: |
+          m14_team_dir 2775
+          remove "$S/robin-plan.txt" "$S/lee-notes.txt"
+          printf 'Robin: finish the flyer by Friday\n' | put_file "$S/robin-plan.txt" 664 robin:project
+          printf 'Lee: call the printer shop\n' | put_file "$S/lee-notes.txt" 664 lee:project
+        objectives:
+          - text: { de: "`/srv/project` hat das sticky bit", en: "`/srv/project` has the sticky bit" }
+            check: '[ -k "$S" ]'
+          - text: { de: "`/srv/project` hat noch setgid", en: "`/srv/project` still has setgid" }
+            check: '[ -g "$S" ]'
+          - text: { de: "robin und lee dürfen weiter Dateien anlegen, alle anderen nicht", en: "robin and lee may still create files, everybody else may not" }
+            check: m14_as robin test -w "$S" -a -x "$S" && m14_as lee test -w "$S" -a -x "$S" && ! m14_as nobody test -w "$S"
+          - text: { de: "`robin-plan.txt` ist noch da", en: "`robin-plan.txt` is still there" }
+            check: '[ -f "$S/robin-plan.txt" ]'
+        feedback:
+          - when: '[ ! -e "$S/robin-plan.txt" ] && [ ! -k "$S" ]'
+            de: "`robin-plan.txt` ist weg: lee durfte sie löschen, weil das sticky bit noch fehlte. *Aufgabe → Aufgabe neu vorbereiten* legt die Datei neu an."
+            en: "`robin-plan.txt` is gone: lee was allowed to delete it because the sticky bit was still missing. *Task → Re-prepare task* creates the file again."
+          - when: '[ -k "$S/robin-plan.txt" ] && [ ! -k "$S" ]'
+            de: "Das sticky bit steht jetzt auf `robin-plan.txt`. Bei Dateien wirkt es nicht, nur bei Verzeichnissen."
+            en: "The sticky bit is now on `robin-plan.txt`. It has no effect on files, only on directories."
+          - when: m14_as nobody test -w "$S"
+            de: "Jetzt dürfen alle anderen in `/srv/project` Dateien anlegen."
+            en: "Now everybody else may create files in `/srv/project`."
+          - when: '[ ! -e "$S/robin-plan.txt" ] && [ -k "$S" ]'
+            de: "`robin-plan.txt` ist weg. Trotz sticky bit dürfen ihr Besitzer robin und root sie löschen – geprüft wird mit `sudo -u lee rm`. *Aufgabe → Aufgabe neu vorbereiten* legt die Datei neu an."
+            en: "`robin-plan.txt` is gone. Despite the sticky bit, its owner robin and root may delete it – the check is `sudo -u lee rm`. *Task → Re-prepare task* creates the file again."
+        hints:
+          - de: "`ls -ld /srv/project` zeigt `drwxrwsr-x`: Die Gruppe darf schreiben – und damit jede Datei löschen."
+            en: "`ls -ld /srv/project` shows `drwxrwsr-x`: the group may write – and so delete every file."
+          - de: "Das sticky bit setzt du mit `chmod +t`. Buchstaben lassen alle anderen Rechte stehen, auch setgid."
+            en: "You set the sticky bit with `chmod +t`. Letters leave all other permissions alone, setgid included."
+          - de: "`sudo chmod +t /srv/project`; danach steht in `ls -ld /srv/project` am Ende ein `t`."
+            en: "`sudo chmod +t /srv/project`; afterwards `ls -ld /srv/project` shows a `t` at the end."
+        solution:
+          commands: |
+            ls -ld /srv/project
+            sudo chmod +t /srv/project
+            ls -ld /srv/project
+            sudo -u lee rm /srv/project/robin-plan.txt
+          note:
+            de: "Danach zeigt `ls -ld` `drwxrwsr-t`, und lees Versuch scheitert mit `rm: cannot remove '/srv/project/robin-plan.txt': Operation not permitted`. `sudo chmod 3775 /srv/project` wird auch akzeptiert."
+            en: "Afterwards `ls -ld` shows `drwxrwsr-t`, and lee's attempt fails with `rm: cannot remove '/srv/project/robin-plan.txt': Operation not permitted`. `sudo chmod 3775 /srv/project` is accepted, too."
+        debrief:
+          de: "Mit sticky bit darf nur der Besitzer einer Datei sie löschen oder umbenennen (außerdem der Besitzer des Verzeichnisses und root). Ändern darf die Gruppe sie weiterhin, wenn sie `w` auf der Datei hat."
+          en: "With the sticky bit only the owner of a file may delete or rename it (also the owner of the directory and root). The group may still change it if it has `w` on the file."
+        tests:
+          pass:
+            - run: ls -ld /srv/project; sudo chmod +t /srv/project && ls -ld /srv/project && sudo -u lee rm /srv/project/robin-plan.txt
+            - run: sudo chmod 3775 /srv/project
+            - run: sudo chmod o+t /srv/project && sudo -u lee rm -f /srv/project/robin-plan.txt
+            - run: sudo chmod 1775 /srv/project
+          fail:
+            - { run: "sudo -u lee rm /srv/project/robin-plan.txt", feedback: 0 }
+            - { run: "sudo chmod +t /srv/project/robin-plan.txt", feedback: 1 }
+            - { run: "sudo chmod 3777 /srv/project", feedback: 2 }
+            - { run: "sudo chmod +t /srv/project && sudo rm /srv/project/robin-plan.txt", feedback: 3 }
+
+      - id: tmp
+        goal:
+          de: |
+            Auch `/tmp` hat ein Sonderrecht. Zeige seine Rechte mit `stat -c '%A %a %n' /tmp` an. Welche Zahl haben sie – mit allen vier Ziffern? Trage sie ein. Überlege dabei: Warum braucht gerade `/tmp` dieses Recht?
+          en: |
+            `/tmp` has a special permission, too. Show its permissions with `stat -c '%A %a %n' /tmp`. Which number do they have – with all four digits? Enter it. Think about it: why does `/tmp` in particular need this permission?
+        objectives:
+          - text: { de: "Rechte von `/tmp` als Zahl", en: "Permissions of `/tmp` as a number" }
+            answer: true
+            check: m14_answer_mode "$(stat -c %a /tmp)"
+        feedback:
+          - when: answer_is 777 0777
+            de: "Das sind nur die normalen Rechte. Das Sonderrecht fehlt in deiner Zahl."
+            en: "These are only the normal permissions. The special permission is missing from your number."
+          - when: answer_matches '^d?[rwxtT-]{9}$'
+            de: "Das sind die Buchstaben. Gesucht ist die Zahl."
+            en: "These are the letters. The number is wanted."
+        hints:
+          - de: "`stat -c '%A %a %n' /tmp` zeigt Buchstaben, Zahl und Namen. Das letzte Zeichen der Buchstaben ist ein `t`."
+            en: "`stat -c '%A %a %n' /tmp` shows letters, number and name. The last character of the letters is a `t`."
+          - de: "`%a` lässt Nullen vorne weg. Eine vierte Ziffer zeigt es nur, wenn ein Sonderrecht gesetzt ist – hier ist eine da."
+            en: "`%a` leaves out zeros at the front. It only shows a fourth digit if a special permission is set – and here there is one."
+        solution:
+          commands: |
+            stat -c '%A %a %n' /tmp
+          note:
+            de: "Die Ausgabe ist `drwxrwxrwt 1777 /tmp`: `rwx` für alle, dazu das sticky bit (`t`, Ziffer 1)."
+            en: "The output is `drwxrwxrwt 1777 /tmp`: `rwx` for everybody, plus the sticky bit (`t`, digit 1)."
+        debrief:
+          de: "In `/tmp` darf jeder Dateien anlegen. Ohne sticky bit dürfte dann auch jeder fremde Dateien löschen oder durch eigene ersetzen. Mit `t` darf das nur der Besitzer der Datei."
+          en: "In `/tmp` everybody may create files. Without the sticky bit everybody could then also delete other people's files or replace them with their own. With `t` only the owner of the file may do that."
+        tests:
+          pass:
+            - { run: "stat -c '%A %a %n' /tmp", answer: "1777" }
+            - { answer_cmd: "stat -c %a /tmp" }
+            - { answer: "01777" }
+          fail:
+            - { answer: "777", feedback: 0 }
+            - { answer: "drwxrwxrwt", feedback: 1 }
+            - { answer: "1755" }
+
+      - id: setuid
+        goal:
+          de: |
+            Mit `passwd` änderst du dein Passwort in `/etc/shadow` – obwohl du die Datei nicht einmal lesen darfst. `ls -l /usr/bin/passwd` zeigt, warum: `rws`. Wie viele Programme direkt in `/usr/bin` haben setuid? Zähle sie und trage die Zahl ein.
+          en: |
+            With `passwd` you change your password in `/etc/shadow` – although you may not even read the file. `ls -l /usr/bin/passwd` shows why: `rws`. How many programs directly in `/usr/bin` have setuid? Count them and enter the number.
+        objectives:
+          - text: { de: "Anzahl der setuid-Programme in `/usr/bin`", en: "Number of setuid programs in `/usr/bin`" }
+            answer: true
+            check: answer_is_number "$(find /usr/bin -maxdepth 1 -type f -perm -4000 | wc -l)"
+        feedback:
+          - when: |
+              n=$(find /usr/bin -maxdepth 1 -type f -perm /6000 | wc -l)
+              [ "$n" != "$(find /usr/bin -maxdepth 1 -type f -perm -4000 | wc -l)" ] && answer_is_number "$n"
+            de: "Diese Zahl zählt auch die Programme mit setgid mit (`s` im Gruppen-Block)."
+            en: "This number also counts the programs with setgid (`s` in the group block)."
+          - when: |
+              n=$(find /usr/bin -maxdepth 1 -type f -perm -2000 | wc -l)
+              [ "$n" != "$(find /usr/bin -maxdepth 1 -type f -perm -4000 | wc -l)" ] && answer_is_number "$n"
+            de: "So viele Programme haben setgid (`s` im Gruppen-Block). Gesucht ist setuid: das `s` im Besitzer-Block."
+            en: "That is how many programs have setgid (`s` in the group block). setuid is wanted: the `s` in the owner block."
+        hints:
+          - de: "Bei setuid steht im Besitzer-Block `s` statt `x`, wie bei `-rwsr-xr-x` von `passwd`. `ls -l /usr/bin` zeigt alle Programme."
+            en: "With setuid the owner block has `s` instead of `x`, like `-rwsr-xr-x` of `passwd`. `ls -l /usr/bin` shows all programs."
+          - de: "Mit `grep` und einem Muster mit `^` (Modul 10) findest du die Zeilen, deren viertes Zeichen ein `s` ist; `grep -c` zählt sie."
+            en: "With `grep` and a pattern with `^` (module 10) you find the lines whose fourth character is an `s`; `grep -c` counts them."
+          - de: "Die Form ist `ls -l /usr/bin | grep -c 'MUSTER'` – das Muster ist `^`, ein `-`, zwei beliebige Zeichen und ein `s`."
+            en: "The form is `ls -l /usr/bin | grep -c 'PATTERN'` – the pattern is `^`, a `-`, any two characters and an `s`."
+        solution:
+          commands: |
+            ls -l /usr/bin/passwd
+            ls -l /usr/bin | grep '^-..s'
+            ls -l /usr/bin | grep -c '^-..s'
+          note:
+            de: "`^-..s` passt auf Zeilen, die mit `-` (Datei) beginnen und deren viertes Zeichen ein `s` ist; `grep -c` zählt sie. Darunter sind `passwd`, `sudo`, `su` und `mount`. `find /usr/bin -maxdepth 1 -type f -perm -4000 | wc -l` ergibt dieselbe Zahl: `-perm -4000` heißt *mindestens setuid*."
+            en: "`^-..s` matches lines that start with `-` (file) and whose fourth character is an `s`; `grep -c` counts them. Among them are `passwd`, `sudo`, `su` and `mount`. `find /usr/bin -maxdepth 1 -type f -perm -4000 | wc -l` gives the same number: `-perm -4000` means *at least setuid*."
+        debrief:
+          de: "Ein setuid-Programm läuft mit den Rechten seines Besitzers – bei `passwd` mit denen von root. Deshalb sind solche Programme heikel: Ein Fehler darin kann jedem root-Rechte geben. Bei Skripten ignoriert Linux setuid ganz."
+          en: "A setuid program runs with the permissions of its owner – for `passwd`, with root's. That is why such programs are delicate: a bug in one can give anybody root permissions. For scripts Linux ignores setuid completely."
+        tests:
+          pass:
+            - { answer_cmd: "find /usr/bin -maxdepth 1 -type f -perm -4000 | wc -l" }
+            - { run: "ls -l /usr/bin | grep -c '^-..s'", answer_cmd: "ls -l /usr/bin | grep -c '^-..s'" }
+          fail:
+            - { answer_cmd: "find /usr/bin -maxdepth 1 -type f -perm /6000 | wc -l", feedback: 0 }
+            - { answer_cmd: "find /usr/bin -maxdepth 1 -type f -perm -2000 | wc -l", feedback: 1 }
+            - { answer: "1" }
+
+  # ---------------------------------------------------------------- 14.7 --
+  - id: review
+    title:
+      de: "Wiederholung: Rechte und Besitz"
+      en: "Review: permissions and ownership"
+    explain:
+      de: |
+        In dieser Wiederholung bekommst du nur noch Ziele – den Weg findest du selbst. Deine Werkzeuge:
+
+        | Befehl | wofür |
+        |---|---|
+        | `ls -l`, `ls -ld`, `stat -c '%A %a %U %G %n'` | Rechte, Besitzer und Gruppe lesen |
+        | `chmod u+x`, `chmod 640`, `chmod -R g+rX` | Rechte ändern (Besitzer oder root) |
+        | `chown BENUTZER:GRUPPE`, `chgrp GRUPPE` | Besitzer und Gruppe ändern (root) |
+        | `chmod g+s`, `chmod +t`, `umask` | gemeinsame Verzeichnisse, neue Dateien |
+        | `sudo -u robin BEFEHL` | prüfen, was ein anderer darf |
+
+        Lies jede Fehlermeldung genau. *Permission denied* heißt: Dir fehlt ein Recht – an der Datei oder an einem Verzeichnis auf dem Weg. *Operation not permitted* heißt: Das darf nur root (oder der Besitzer). Und `chmod 777` ist nie die Lösung.
+      en: |
+        In this review you only get goals – you find the way yourself. Your tools:
+
+        | Command | what for |
+        |---|---|
+        | `ls -l`, `ls -ld`, `stat -c '%A %a %U %G %n'` | read permissions, owner and group |
+        | `chmod u+x`, `chmod 640`, `chmod -R g+rX` | change permissions (owner or root) |
+        | `chown USER:GROUP`, `chgrp GROUP` | change owner and group (root) |
+        | `chmod g+s`, `chmod +t`, `umask` | shared directories, new files |
+        | `sudo -u robin COMMAND` | check what somebody else may do |
+
+        Read every error message carefully. *Permission denied* means: you lack a permission – on the file or on a directory on the way. *Operation not permitted* means: only root (or the owner) may do this. And `chmod 777` is never the answer.
+    setup: |
+      m14_team_dir
+      put_dir "$P"
+      put_dir "$P/review"
+    tasks:
+      - id: script
+        goal:
+          de: |
+            `~/perms/review/report.sh` soll den Wochenbericht `report.txt` schreiben, aber `./report.sh` scheitert. Finde die Ursache, behebe sie und lass das Skript den Bericht schreiben. Gruppe und andere bekommen keine Rechte an dem Skript.
+          en: |
+            `~/perms/review/report.sh` should write the weekly report `report.txt`, but `./report.sh` fails. Find the cause, fix it and let the script write the report. The group and others get no permissions on the script.
+        setup: |
+          put_dir "$P/review"
+          remove "$P/review/report.txt"
+          c=$(rand_code 6)
+          state_set m14-report "$c"
+          put_file "$P/review/report.sh" "$(rand_pick 600 400 300 100)" <<EOF
+          #!/bin/bash
+          # writes the weekly report next to this script
+          cd "\$(dirname "\$0")" || exit 1
+          printf 'Weekly report\nOrders: 41\nCode: %s\n' "$c" > report.txt
+          echo "Report written to report.txt"
+          EOF
+        objectives:
+          - text: { de: "Du darfst `report.sh` lesen und ausführen", en: "You may read and run `report.sh`" }
+            check: user_can_read "$P/review/report.sh" && user_can_exec "$P/review/report.sh"
+          - text: { de: "`report.sh` hat `report.txt` geschrieben", en: "`report.sh` has written `report.txt`" }
+            check: 'file_contains "$P/review/report.txt" "Code: $(state_get m14-report)"'
+          - text: { de: "Gruppe und andere haben keine Rechte an `report.sh`", en: "The group and others have no permissions on `report.sh`" }
+            check: '[ -f "$P/review/report.sh" ] && m14_none "$P/review/report.sh" 077'
+        feedback:
+          - when: '[ -f "$P/review/report.sh" ] && ! m14_none "$P/review/report.sh" 077'
+            de: "Jetzt haben auch Gruppe oder andere Rechte an `report.sh`."
+            en: "Now the group or others have permissions on `report.sh`, too."
+          - when: '[ -f "$P/review/report.txt" ] && ! { user_can_read "$P/review/report.sh" && user_can_exec "$P/review/report.sh"; }'
+            de: "Der Bericht ist geschrieben, aber `./report.sh` würde immer noch scheitern."
+            en: "The report is written, but `./report.sh` would still fail."
+        hints:
+          - de: "Starte `./report.sh` und lies die Meldung genau: Kommt sie von `-bash:` oder von `/bin/bash:`? `ls -l report.sh` zeigt die Rechte."
+            en: "Start `./report.sh` and read the message carefully: does it come from `-bash:` or from `/bin/bash:`? `ls -l report.sh` shows the permissions."
+          - de: "Ein Skript braucht zwei Rechte: `x`, damit die Shell es starten darf, und `r`, damit bash die Befehle darin lesen kann."
+            en: "A script needs two permissions: `x` so that the shell may start it, and `r` so that bash can read the commands in it."
+          - de: "`chmod u+rx report.sh`, dann `./report.sh`."
+            en: "`chmod u+rx report.sh`, then `./report.sh`."
+        solution:
+          commands: |
+            cd ~/perms/review
+            ./report.sh
+            ls -l report.sh
+            chmod u+rx report.sh
+            ./report.sh
+            cat report.txt
+          note:
+            de: "Fehlt das `x`, meldet die Shell `-bash: ./report.sh: Permission denied`. Fehlt nur das `r`, startet die Shell das Skript, aber bash kann es nicht lesen: `/bin/bash: ./report.sh: Permission denied`. `chmod u+rx` behebt beides; `chmod 700` wird auch akzeptiert."
+            en: "If the `x` is missing, the shell reports `-bash: ./report.sh: Permission denied`. If only the `r` is missing, the shell starts the script, but bash cannot read it: `/bin/bash: ./report.sh: Permission denied`. `chmod u+rx` fixes both; `chmod 700` is accepted, too."
+        debrief:
+          de: "Die Meldung verrät, wer gescheitert ist: `-bash:` ist deine Shell beim Starten, `/bin/bash:` das neue bash beim Lesen des Skripts. Ein Programm wie `ls` braucht nur `x`, ein Skript braucht `r` und `x`."
+          en: "The message tells you who failed: `-bash:` is your shell while starting, `/bin/bash:` is the new bash while reading the script. A program like `ls` needs only `x`, a script needs `r` and `x`."
+        tests:
+          pass:
+            - run: cd ~/perms/review && ./report.sh; ls -l report.sh; chmod u+rx report.sh && ./report.sh && cat report.txt
+            - run: chmod 700 ~/perms/review/report.sh && ~/perms/review/report.sh
+            - run: chmod u=rx,go= ~/perms/review/report.sh && cd /tmp && ~/perms/review/report.sh
+          fail:
+            - { run: "chmod u+x ~/perms/review/report.sh", feedback: none }
+            - { run: "chmod 777 ~/perms/review/report.sh && ~/perms/review/report.sh", feedback: 0 }
+            - { run: "chmod 600 ~/perms/review/report.sh && bash ~/perms/review/report.sh", feedback: 1 }
+
+      - id: team-archive
+        goal:
+          de: |
+            Richte `/srv/project/archive` für das Team ein: Das Verzeichnis gehört der Gruppe `project`, robin und lee dürfen darin Dateien anlegen, und neue Dateien bekommen automatisch die Gruppe `project`. Alle anderen dürfen nicht einmal hineinsehen.
+          en: |
+            Set up `/srv/project/archive` for the team: the directory belongs to the group `project`, robin and lee may create files in it, and new files get the group `project` automatically. Everybody else may not even look inside.
+        setup: |
+          m14_team_dir
+          remove "$S/archive"
+        objectives:
+          - text: { de: "`archive` gehört der Gruppe `project`", en: "`archive` belongs to the group `project`" }
+            check: '[ -d "$S/archive" ] && group_is "$S/archive" project'
+          - text: { de: "robin und lee dürfen darin Dateien anlegen", en: "robin and lee may create files in it" }
+            check: m14_as robin test -w "$S/archive" -a -x "$S/archive" && m14_as lee test -w "$S/archive" -a -x "$S/archive"
+          - text: { de: "Neue Dateien bekommen die Gruppe `project` (setgid)", en: "New files get the group `project` (setgid)" }
+            check: '[ -d "$S/archive" ] && [ -g "$S/archive" ]'
+          - text: { de: "Alle anderen haben keine Rechte", en: "Everybody else has no permissions" }
+            check: '[ -d "$S/archive" ] && m14_none "$S/archive" 007'
+        feedback:
+          - when: '[ -d "$S/archive" ] && ! m14_none "$S/archive" 007'
+            de: "Alle anderen haben noch Rechte an `archive`."
+            en: "Everybody else still has permissions on `archive`."
+          - when: group_is "$S/archive" project && ! m14_all "$S/archive" 030
+            de: "`archive` gehört der Gruppe `project`, aber die Gruppe darf darin noch keine Dateien anlegen."
+            en: "`archive` belongs to the group `project`, but the group may not create files in it yet."
+          - when: '[ -d "$S/archive" ] && group_is "$S/archive" root'
+            de: "`archive` gehört noch der Gruppe `root`."
+            en: "`archive` still belongs to the group `root`."
+        hints:
+          - de: "Drei Schritte: Verzeichnis anlegen, Gruppe setzen, Rechte setzen. In `/srv/project` brauchst du für alles `sudo`."
+            en: "Three steps: create the directory, set the group, set the permissions. In `/srv/project` you need `sudo` for everything."
+          - de: "Die Rechte: Besitzer und Gruppe `rwx`, alle anderen nichts, dazu setgid. Als Zahl sind das vier Ziffern."
+            en: "The permissions: `rwx` for the owner and the group, nothing for everybody else, plus setgid. As a number that is four digits."
+          - de: "`sudo mkdir …`, `sudo chgrp project …`, `sudo chmod 2770 …`"
+            en: "`sudo mkdir …`, `sudo chgrp project …`, `sudo chmod 2770 …`"
+        solution:
+          commands: |
+            sudo mkdir /srv/project/archive
+            sudo chgrp project /srv/project/archive
+            sudo chmod 2770 /srv/project/archive
+            ls -ld /srv/project/archive
+          note:
+            de: "`ls -ld` zeigt danach `drwxrws--- 2 root project …`. `sudo install -d -g project -m 2770 /srv/project/archive` erledigt alle drei Schritte auf einmal. `chmod g+ws,o=` statt `2770` geht auch."
+            en: "Afterwards `ls -ld` shows `drwxrws--- 2 root project …`. `sudo install -d -g project -m 2770 /srv/project/archive` does all three steps at once. `chmod g+ws,o=` instead of `2770` works, too."
+        debrief:
+          de: "`2770` ist die typische Zahl für Team-Verzeichnisse; mit `3770` dürfte zusätzlich jeder nur seine eigenen Dateien löschen. Probiere `ls /srv/project/archive`: Du gehörst selbst zu den anderen und darfst nicht hineinsehen."
+          en: "`2770` is the typical number for team directories; with `3770` everybody could also delete only their own files. Try `ls /srv/project/archive`: you yourself are one of the others and may not look inside."
+        tests:
+          pass:
+            - run: sudo mkdir /srv/project/archive && sudo chgrp project /srv/project/archive && sudo chmod 2770 /srv/project/archive && ls -ld /srv/project/archive
+            - run: sudo install -d -g project -m 2770 /srv/project/archive
+            - run: sudo mkdir -m 3770 /srv/project/archive && sudo chown robin:project /srv/project/archive
+            - run: sudo mkdir /srv/project/archive && sudo chgrp project /srv/project/archive && sudo chmod g+ws,o= /srv/project/archive
+          fail:
+            - { run: "sudo mkdir /srv/project/archive && sudo chgrp project /srv/project/archive && sudo chmod 2775 /srv/project/archive", feedback: 0 }
+            - { run: "sudo mkdir -m 2750 /srv/project/archive && sudo chgrp project /srv/project/archive", feedback: 1 }
+            - { run: "sudo mkdir -m 2770 /srv/project/archive", feedback: 2 }
+
+      - id: key
+        goal:
+          de: |
+            `~/perms/review/deploy.key` ist ein Schlüssel (zum Üben). Er gehört root, und jeder darf ihn lesen. Mach ihn zu deinem – Besitzer und Gruppe `{user}` –, und nur du darfst ihn lesen und ändern.
+          en: |
+            `~/perms/review/deploy.key` is a key (for practice). It belongs to root, and everybody may read it. Make it yours – owner and group `{user}` – and only you may read and change it.
+        setup: |
+          put_dir "$P/review"
+          put_file "$P/review/deploy.key" 644 root:root <<'EOF'
+          This file stands for the private key of a deploy script.
+          It is practice material, not a real key.
+          EOF
+        objectives:
+          - text: { de: "`deploy.key` gehört dir und deiner Gruppe", en: "`deploy.key` belongs to you and your group" }
+            check: owner_is "$P/review/deploy.key" "$LL_USER" && group_is "$P/review/deploy.key" "$LL_USER"
+          - text: { de: "Nur du darfst `deploy.key` lesen und ändern (`rw-------`)", en: "Only you may read and change `deploy.key` (`rw-------`)" }
+            check: mode_is "$P/review/deploy.key" 600
+        feedback:
+          - when: mode_is "$P/review/deploy.key" 600 && owner_is "$P/review/deploy.key" root
+            de: "Nur der Besitzer darf `deploy.key` lesen – und das ist noch root."
+            en: "Only the owner may read `deploy.key` – and that is still root."
+          - when: owner_is "$P/review/deploy.key" "$LL_USER" && ! m14_none "$P/review/deploy.key" 077
+            de: "`deploy.key` gehört dir, aber Gruppe oder andere haben noch Rechte."
+            en: "`deploy.key` belongs to you, but the group or others still have permissions."
+          - when: mode_is "$P/review/deploy.key" 700
+            de: "Jetzt darf `deploy.key` ausgeführt werden. Ein Schlüssel ist kein Programm."
+            en: "Now `deploy.key` may be executed. A key is not a program."
+          - when: mode_is "$P/review/deploy.key" 400
+            de: "Mit `400` darfst du `deploy.key` nur lesen. Gefragt ist: lesen und ändern."
+            en: "With `400` you may only read `deploy.key`. Reading and changing is wanted."
+        hints:
+          - de: "Zwei Dinge passen nicht: wem die Datei gehört (3. und 4. Spalte von `ls -l`) und wer sie lesen darf. Welcher Befehl ändert was?"
+            en: "Two things do not fit: whom the file belongs to (3rd and 4th column of `ls -l`) and who may read it. Which command changes what?"
+          - de: "`chown` ändert Besitzer und Gruppe (mit `sudo`), `chmod` die Rechte."
+            en: "`chown` changes owner and group (with `sudo`), `chmod` the permissions."
+          - de: "`sudo chown {user}: deploy.key`, dann `chmod 600 deploy.key`."
+            en: "`sudo chown {user}: deploy.key`, then `chmod 600 deploy.key`."
+        solution:
+          commands: |
+            cd ~/perms/review
+            ls -l deploy.key
+            sudo chown {user}: deploy.key
+            chmod 600 deploy.key
+            ls -l deploy.key
+          note:
+            de: "Nach `chown` gehört dir die Datei, also darfst du ihre Rechte ohne `sudo` ändern. Die umgekehrte Reihenfolge mit `sudo chmod` geht auch."
+            en: "After `chown` the file belongs to you, so you may change its permissions without `sudo`. The other order with `sudo chmod` works, too."
+        debrief:
+          de: "`chown` legt fest, *wem* eine Datei gehört, `chmod`, *was* wer darf. Private Schlüssel sollten `600` haben: SSH verweigert einen Schlüssel, den andere lesen können."
+          en: "`chown` decides *whom* a file belongs to, `chmod` *what* who may do. Private keys should have `600`: SSH refuses a key that others can read."
+        tests:
+          pass:
+            - run: "cd ~/perms/review && ls -l deploy.key && sudo chown {user}: deploy.key && chmod 600 deploy.key"
+            - run: sudo chmod 600 ~/perms/review/deploy.key; sudo chown {user}:{user} ~/perms/review/deploy.key
+            - run: "sudo chown {user}: ~/perms/review/deploy.key && chmod u=rw,go= ~/perms/review/deploy.key"
+          fail:
+            - { run: "sudo chmod 600 ~/perms/review/deploy.key", feedback: 0 }
+            - { run: "sudo chown {user} ~/perms/review/deploy.key", feedback: 1 }
+            - { run: "sudo chown {user}: ~/perms/review/deploy.key && chmod 700 ~/perms/review/deploy.key", feedback: 2 }
+            - { run: "sudo chown {user}: ~/perms/review/deploy.key && chmod 400 ~/perms/review/deploy.key", feedback: 3 }
+
+      - id: reports
+        goal:
+          de: |
+            robin schreibt: „Ich komme nicht an die Berichte in `/srv/project/reports`.“ Finde mit `sudo -u robin` heraus, was fehlt, und behebe es: robin und lee sollen alle Berichte lesen können, aber nichts ändern. Alle anderen bleiben draußen.
+          en: |
+            robin writes: "I cannot get at the reports in `/srv/project/reports`." Find out with `sudo -u robin` what is missing and fix it: robin and lee should be able to read all reports, but change nothing. Everybody else stays out.
+        setup: |
+          m14_team_dir
+          remove "$S/reports"
+          put_dir "$S/reports" 700 root:project
+          printf 'Summary 2026\nSales are up by 8 percent.\n' | put_file "$S/reports/summary.txt" 640 root:project
+          printf 'Q1 2026\nSales: 51000 EUR\n' | put_file "$S/reports/q1.txt" 640 root:project
+          printf 'Q2 2026\nSales: 55000 EUR\n' | put_file "$S/reports/q2.txt" 600 root:project
+          chmod "$(rand_pick 740 700)" "$S/reports"
+          state_set m14-reports "$(tree_sum "$S/reports")"
+        objectives:
+          - text: { de: "robin und lee können alle Berichte lesen", en: "robin and lee can read all reports" }
+            check: '[ "$(tree_sum "$S/reports")" = "$(state_get m14-reports)" ] && m14_can_browse robin "$S/reports" && m14_can_browse lee "$S/reports"'
+          - text: { de: "Die Gruppe darf nichts ändern, kein Bericht ist ausführbar", en: "The group may change nothing, no report is executable" }
+            check: '[ -d "$S/reports" ] && [ -z "$(find "$S/reports" -perm /020)" ] && [ -z "$(find "$S/reports" -type f -perm /111)" ]'
+          - text: { de: "Alle anderen haben keine Rechte", en: "Everybody else has no permissions" }
+            check: '[ -d "$S/reports" ] && [ -z "$(find "$S/reports" -perm /007)" ]'
+        feedback:
+          - when: '[ -n "$(find "$S/reports" -perm /007 2>/dev/null)" ]'
+            de: "Alle anderen haben jetzt Rechte in `reports`."
+            en: "Everybody else has permissions in `reports` now."
+          - when: m14_as robin test -r "$S/reports" -a -x "$S/reports" && ! m14_as robin test -r "$S/reports/q2.txt"
+            de: "robin kommt jetzt in das Verzeichnis, kann aber noch nicht alle Berichte lesen."
+            en: "robin can get into the directory now, but cannot read all reports yet."
+          - when: '[ -n "$(find "$S/reports" -type f -perm /111 2>/dev/null)" ]'
+            de: "Einige Berichte sind jetzt ausführbar."
+            en: "Some reports are executable now."
+          - when: '[ -d "$S/reports" ] && [ -z "$(find "$S/reports" -type f ! -perm -040)" ] && ! m14_as robin test -x "$S/reports"'
+            de: "Die Gruppe darf alle Berichte lesen, aber nicht in das Verzeichnis hinein – dort fehlt ihr das `x`."
+            en: "The group may read all reports, but not get into the directory – it lacks the `x` there."
+        hints:
+          - de: "`sudo -u robin ls /srv/project/reports` und `sudo -u robin cat /srv/project/reports/q2.txt` zeigen, wo robin scheitert. Die Rechte siehst du mit `ls -ld /srv/project/reports` und `sudo ls -l /srv/project/reports`."
+            en: "`sudo -u robin ls /srv/project/reports` and `sudo -u robin cat /srv/project/reports/q2.txt` show where robin fails. You see the permissions with `ls -ld /srv/project/reports` and `sudo ls -l /srv/project/reports`."
+          - de: "Für das Verzeichnis braucht die Gruppe `r` und `x`, für jeden Bericht `r`. Vorsicht mit `*`: Deine eigene Shell darf nicht in `reports` hineinsehen, deshalb findet `sudo chmod g+r /srv/project/reports/*` keine Dateien."
+            en: "The group needs `r` and `x` for the directory and `r` for every report. Careful with `*`: your own shell may not look into `reports`, so `sudo chmod g+r /srv/project/reports/*` finds no files."
+          - de: "`sudo chmod -R g+rX /srv/project/reports` gibt beides auf einmal."
+            en: "`sudo chmod -R g+rX /srv/project/reports` gives both at once."
+        solution:
+          commands: |
+            sudo -u robin ls /srv/project/reports
+            ls -ld /srv/project/reports
+            sudo ls -l /srv/project/reports
+            sudo chmod 750 /srv/project/reports
+            sudo chmod 640 /srv/project/reports/q2.txt
+            sudo -u robin cat /srv/project/reports/q2.txt
+          note:
+            de: "Dem Verzeichnis fehlt für die Gruppe das `x` (und vielleicht das `r`), `q2.txt` das `r`. `750` ist `rwxr-x---`, `640` ist `rw-r-----`. `sudo chmod g+rx` und `g+r` oder `sudo chmod -R g+rX /srv/project/reports` werden genauso akzeptiert."
+            en: "The directory lacks the `x` for the group (and maybe the `r`), `q2.txt` lacks the `r`. `750` is `rwxr-x---`, `640` is `rw-r-----`. `sudo chmod g+rx` and `g+r` or `sudo chmod -R g+rX /srv/project/reports` are accepted just as well."
+        debrief:
+          de: "Ein Verzeichnis ohne `x` sperrt alles darin aus, egal welche Rechte die Dateien haben. `750` und `640` sind die typischen Zahlen für Verzeichnisse und Dateien, die nur die Gruppe lesen darf. `sudo namei -l /srv/project/reports/q2.txt` zeigt die Rechte aller Teile eines Pfades."
+          en: "A directory without `x` locks out everything in it, whatever permissions the files have. `750` and `640` are the typical numbers for directories and files only the group may read. `sudo namei -l /srv/project/reports/q2.txt` shows the permissions of all parts of a path."
+        tests:
+          pass:
+            - run: sudo -u robin ls /srv/project/reports; ls -ld /srv/project/reports; sudo ls -l /srv/project/reports; sudo chmod 750 /srv/project/reports && sudo chmod 640 /srv/project/reports/q2.txt && sudo -u robin cat /srv/project/reports/q2.txt
+            - run: sudo chmod -R g+rX /srv/project/reports
+            - run: sudo chmod g+rx /srv/project/reports && sudo chmod g+r /srv/project/reports/q2.txt
+            - run: sudo chmod 750 /srv/project/reports && sudo sh -c 'chmod 640 /srv/project/reports/*'
+          fail:
+            - { run: "sudo chmod -R a+rX /srv/project/reports", feedback: 0 }
+            - { run: "sudo chmod g+rx /srv/project/reports", feedback: 1 }
+            - { run: "sudo chmod -R 750 /srv/project/reports", feedback: 2 }
+            - { run: "sudo chmod g+r /srv/project/reports/q2.txt", feedback: 3 }
+
+      - id: docs
+        goal:
+          de: |
+            In `~/perms/review/docs` dürfen bei einigen Dateien und Verzeichnissen alle anderen schreiben (`w` im dritten Block). Nimm allen anderen überall in `docs` das Schreibrecht. Alle übrigen Rechte bleiben genau, wie sie sind.
+          en: |
+            In `~/perms/review/docs` everybody else may write to some files and directories (`w` in the third block). Take the write permission away from everybody else everywhere in `docs`. All other permissions stay exactly as they are.
+        setup: |
+          put_dir "$P/review"
+          d=$P/review/docs
+          remove "$d"
+          put_dir "$d"
+          put_dir "$d/images"
+          printf '# User guide\nBuild the docs with ./build.sh\n' | put_file "$d/guide.md"
+          printf '# FAQ\nWhere are the pictures? In images/.\n' | put_file "$d/faq.md"
+          printf 'Ideas for the next version\n' | put_file "$d/drafts.md"
+          printf '#!/bin/bash\necho "Building the docs ..."\n' | put_file "$d/build.sh"
+          printf 'practice picture: the logo\n' | put_file "$d/images/logo.txt"
+          chmod "$(rand_pick 777 757)" "$d"
+          chmod "$(rand_pick 777 757)" "$d/images"
+          chmod "$(rand_pick 666 646)" "$d/guide.md"
+          chmod "$(rand_pick 644 664)" "$d/faq.md"
+          chmod 600 "$d/drafts.md"
+          chmod "$(rand_pick 777 757)" "$d/build.sh"
+          chmod "$(rand_pick 666 646 662)" "$d/images/logo.txt"
+          state_set m14-docs-modes "$(m14_tree_modes "$d")"
+          state_set m14-docs-ow "$(find "$d" -perm -002 | wc -l)"
+          state_set m14-docs "$(tree_sum "$d")"
+        objectives:
+          - text: { de: "Alle anderen dürfen in `docs` nichts mehr ändern", en: "Everybody else may no longer change anything in `docs`" }
+            check: '[ -d "$P/review/docs" ] && [ -z "$(find "$P/review/docs" -perm -002)" ]'
+          - text: { de: "Alle übrigen Rechte sind unverändert", en: "All other permissions are unchanged" }
+            check: m14_docs_kept
+          - text: { de: "Alle Dateien sind noch da und unverändert", en: "All files are still there and unchanged" }
+            check: '[ "$(tree_sum "$P/review/docs")" = "$(state_get m14-docs)" ]'
+        feedback:
+          - when: '[ -d "$P/review/docs" ] && [ -z "$(find "$P/review/docs" -perm -002)" ] && ! m14_docs_kept'
+            de: "Allen anderen fehlt das Schreibrecht jetzt – aber auch andere Rechte haben sich geändert."
+            en: "Everybody else lacks the write permission now – but other permissions have changed, too."
+          - when: |
+              n=$(find "$P/review/docs" -perm -002 2>/dev/null | wc -l)
+              [ "$n" -gt 0 ] && [ "$n" -lt "$(state_get m14-docs-ow)" ]
+            de: "An einigen Stellen dürfen alle anderen noch schreiben."
+            en: "In some places everybody else may still write."
+        hints:
+          - de: "`find ~/perms/review/docs -perm -o=w` zeigt alles, was alle anderen ändern dürfen. `ls -l` zeigt, wie verschieden die Rechte sonst sind."
+            en: "`find ~/perms/review/docs -perm -o=w` shows everything that everybody else may change. `ls -l` shows how different the other permissions are."
+          - de: "Eine Zahl würde alle Rechte neu setzen – überall gleich. Buchstaben ändern nur, was du nennst, und `-R` geht durch den ganzen Baum."
+            en: "A number would set all permissions anew – the same everywhere. Letters change only what you name, and `-R` goes through the whole tree."
+          - de: "Die Form ist `chmod -R KLASSE-RECHT VERZEICHNIS`."
+            en: "The form is `chmod -R CLASS-PERMISSION DIRECTORY`."
+        solution:
+          commands: |
+            find ~/perms/review/docs -perm -o=w
+            chmod -R o-w ~/perms/review/docs
+            find ~/perms/review/docs -perm -o=w
+          note:
+            de: "`o-w` nimmt nur allen anderen das Schreiben, `-R` tut das für `docs` und alles darin. Danach findet `find` nichts mehr. `find ~/perms/review/docs -perm -o=w -exec chmod o-w {} +` geht auch."
+            en: "`o-w` takes only writing away from everybody else, `-R` does that for `docs` and everything in it. Afterwards `find` finds nothing any more. `find ~/perms/review/docs -perm -o=w -exec chmod o-w {} +` works, too."
+        debrief:
+          de: "Mit Buchstaben ist `chmod -R` sicher: `o-w` nimmt genau ein Recht weg und lässt alle anderen stehen. `chmod -R 644` hätte allen Verzeichnissen das `x` genommen und `build.sh` unbrauchbar gemacht."
+          en: "With letters `chmod -R` is safe: `o-w` takes away exactly one permission and leaves all others alone. `chmod -R 644` would have taken the `x` from all directories and made `build.sh` useless."
+        tests:
+          pass:
+            - run: find ~/perms/review/docs -perm -o=w; chmod -R o-w ~/perms/review/docs && find ~/perms/review/docs -perm -o=w
+            - run: find ~/perms/review/docs -perm -o=w -exec chmod o-w {} +
+          fail:
+            - { run: "chmod -R 755 ~/perms/review/docs", feedback: 0 }
+            - { run: "chmod o-w ~/perms/review/docs", feedback: 1 }

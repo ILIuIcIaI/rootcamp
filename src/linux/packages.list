@@ -1,0 +1,41 @@
+# Rootcamp - the programs the setup adds to the Debian cloud image
+# ----------------------------------------------------------------------
+# One Debian package per line. The cloud image is a small server system;
+# with these it becomes what a Debian installation with the "standard system
+# utilities" has, plus a few tools the lessons use. Most of them are in the
+# image already. The missing ones come with Rootcamp, unchanged from the
+# Debian servers, so the setup needs no internet connection.
+man-db
+manpages
+bash-completion
+less
+nano
+vim-tiny
+file
+bc
+lsof
+psmisc
+procps
+xz-utils
+bzip2
+zip
+unzip
+wget
+curl
+ca-certificates
+openssh-client
+openssh-server
+iproute2
+iputils-ping
+iputils-tracepath
+bind9-dnsutils
+netcat-openbsd
+python3
+cron
+rsync
+acl
+tree
+ncurses-bin
+nftables
+sudo
+locales

@@ -1,0 +1,2467 @@
+id: environment
+title:
+  de: Variablen und Shell-Umgebung
+  en: Variables and the shell environment
+description:
+  de: Variablen an Programme weitergeben, Befehle über PATH finden lassen, eigene Befehle, Aliase und Startdateien einrichten und frühere Befehle aus der History holen.
+  en: Pass variables on to programs, let commands be found through PATH, set up your own commands, aliases and startup files, and bring back earlier commands from the history.
+
+functions: |
+  # ---- practice programs ----------------------------------------------------
+  # env_tools: ~/envlab and the practice programs in ~/envlab/tools
+  env_tools() {
+    ensure_dir "$LL_HOME/envlab" "$LL_HOME/envlab/tools" || return 1
+    ensure_file "$LL_HOME/envlab/tools/todo" 755 <<'EOF' || return 1
+  #!/bin/bash
+  # todo - a tiny to-do list
+  case "${1:-}" in
+    -h|--help)
+      echo "Usage: todo [TEXT...]"
+      echo "Without TEXT, todo shows your list. With TEXT, it adds TEXT as a new line."
+      echo
+      echo "Environment:"
+      echo "  TODO_FILE  the file that holds the list (default: ~/envlab/todo.txt)"
+      exit 0 ;;
+  esac
+  list=${TODO_FILE:-$HOME/envlab/todo.txt}
+  if [ $# -eq 0 ]; then
+    if [ -s "$list" ]; then cat -n -- "$list"; else echo "Your list is empty."; fi
+  else
+    printf '%s\n' "$*" >> "$list" || exit 1
+    echo "Added: $*"
+  fi
+  EOF
+    ensure_file "$LL_HOME/envlab/tools/report" 755 <<'EOF' || return 1
+  #!/bin/bash
+  # report - writes a status report to ~/envlab/reports/status.txt;
+  # the author's name comes from the environment variable REPORT_AUTHOR
+  if [ -z "${REPORT_AUTHOR:-}" ]; then
+    echo "report: REPORT_AUTHOR is not set" >&2
+    exit 1
+  fi
+  out=$HOME/envlab/reports/status.txt
+  mkdir -p -- "${out%/*}" || exit 1
+  printf 'Status report\nDate: %s\nAuthor: %s\n' "$(date +%F)" "$REPORT_AUTHOR" > "$out" || exit 1
+  echo "report: wrote $out"
+  EOF
+    ensure_file "$LL_HOME/envlab/tools/backup-notes" 755 <<'EOF'
+  #!/bin/bash
+  # backup-notes - copies ~/envlab/notes.txt into ~/envlab/backups
+  src=$HOME/envlab/notes.txt
+  dir=$HOME/envlab/backups
+  if [ ! -f "$src" ]; then
+    echo "backup-notes: $src does not exist" >&2
+    exit 1
+  fi
+  mkdir -p -- "$dir" || exit 1
+  dest=$dir/notes-$(date +%Y%m%d-%H%M%S).txt
+  cp -- "$src" "$dest" || exit 1
+  echo "backup-notes: saved $dest"
+  EOF
+  }
+  # env_bin_clean: take this module's programs out of ~/bin (todo, backup,
+  # backup-notes, today) - ~/bin itself is shared with module 20 and only
+  # goes away when it is empty then. A file or link named bin goes, too.
+  env_bin_clean() {
+    local b=$LL_HOME/bin
+    if [ -L "$b" ] || { [ -e "$b" ] && [ ! -d "$b" ]; }; then remove "$b"; return; fi
+    [ -d "$b" ] || return 0
+    remove "$b/todo" "$b/backup" "$b/backup-notes" "$b/today" || return 1
+    [ -z "$(ls -A -- "$b")" ] && remove "$b"
+    return 0
+  }
+
+  # ---- a new terminal -------------------------------------------------------
+  # new_shell CODE: runs CODE in a new terminal shell of the learner - a login
+  # shell that is interactive, as after Terminal > Restart shell, so it has
+  # read /etc/profile, ~/.profile, ~/.bashrc and ~/.bash_aliases. Prints what
+  # CODE prints; output of the startup files and error messages are left out.
+  new_shell() {
+    local out
+    out=$(as_user setsid -w env -i HOME="$LL_HOME" USER="$LL_USER" LOGNAME="$LL_USER" \
+      SHELL=/bin/bash TERM=xterm-256color LANG="${LANG:-en_US.UTF-8}" SHLVL=1 \
+      PATH=/usr/local/bin:/usr/bin:/bin HISTFILE=/dev/null \
+      bash -lic 'printf "\n__ll_out__\n"; eval "$1"' _ "$1" </dev/null 2>/dev/null)
+    [[ "$out" == *$'\n__ll_out__\n'* ]] || return 1
+    printf '%s' "${out#*$'\n__ll_out__\n'}"
+  }
+  # new_shell_errors: the error messages a new terminal shows when it starts
+  new_shell_errors() {
+    as_user setsid -w env -i HOME="$LL_HOME" USER="$LL_USER" LOGNAME="$LL_USER" \
+      SHELL=/bin/bash TERM=xterm-256color LANG="${LANG:-en_US.UTF-8}" SHLVL=1 \
+      PATH=/usr/local/bin:/usr/bin:/bin HISTFILE=/dev/null \
+      bash -lic 'true' </dev/null 2>&1 >/dev/null |
+      grep -v -e '^bash: cannot set terminal process group' -e '^bash: no job control in this shell'
+  }
+  new_shell_clean() { [ -z "$(new_shell_errors)" ]; }
+  # new_var NAME: the value of NAME in a new terminal
+  new_var() { new_shell 'printf "%s" "${'"$1"'-}"'; }
+  # new_exported NAME: NAME is exported in a new terminal
+  new_exported() { [ -n "$(new_shell 'printenv '"$1"' >/dev/null && echo yes')" ]; }
+  # new_path_has DIR: the PATH of a new terminal contains DIR (also as ~/...
+  # or with a / at the end)
+  new_path_has() {
+    local p e want parts
+    p=$(new_var PATH) || return 1
+    want=$(realpath -m -s -- "$1")
+    IFS=: read -r -a parts <<< "$p"
+    for e in "${parts[@]}"; do
+      [[ "$e" == "~" || "$e" == "~/"* ]] && e=$LL_HOME${e:1}
+      [[ "$e" == /* ]] || continue
+      [ "$(realpath -m -s -- "$e")" = "$want" ] && return 0
+    done
+    return 1
+  }
+  # new_alias NAME: what the alias NAME stands for in a new terminal
+  new_alias() { new_shell 'printf "%s" "${BASH_ALIASES['"$1"']-}"'; }
+
+  # ---- the learner's startup files ------------------------------------------
+  # env_rc_files: the learner's startup files, and names that are easy to mix
+  # up with them
+  env_rc_files() {
+    printf '%s\n' "$LL_HOME/.bashrc" "$LL_HOME/.bash_aliases" "$LL_HOME/.profile" \
+      "$LL_HOME/.bash_profile" "$LL_HOME/.bash_alias" "$LL_HOME/bash_aliases"
+  }
+  # drop_lines FILE REGEX: remove the lines that match the extended REGEX from
+  # FILE - only a regular file of the learner; it stays the same file, with
+  # its owner and mode
+  drop_lines() {
+    local f=$1 t
+    [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c %U -- "$f")" = "$LL_USER" ] || return 0
+    grep -qE -- "$2" "$f" || return 0
+    t=$(mktemp) || return 1
+    grep -vE -- "$2" "$f" > "$t"
+    cat -- "$t" > "$f"
+    rm -f -- "$t"
+  }
+  # drop_function FILE NAME: remove the definition of the function NAME from
+  # FILE (on one line, or up to the line that starts with })
+  drop_function() {
+    local f=$1 t start
+    start="^[[:space:]]*(function[[:space:]]+)?$2[[:space:]]*(\\(\\))?[[:space:]]*(\\{|$)"
+    [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c %U -- "$f")" = "$LL_USER" ] || return 0
+    grep -qE -- "$start" "$f" || return 0
+    t=$(mktemp) || return 1
+    awk -v start="$start" '
+      skip { if ($0 ~ /^[[:space:]]*}/) skip = 0; next }
+      $0 ~ start { if ($0 !~ /}[[:space:];]*$/) skip = 1; next }
+      { print }' "$f" > "$t"
+    cat -- "$t" > "$f"
+    rm -f -- "$t"
+  }
+  # drop_everywhere REGEX: drop_lines in all startup files. A ~/.bash_profile
+  # that is empty afterwards goes away: bash would read it instead of
+  # ~/.profile.
+  drop_everywhere() {
+    local f
+    while read -r f; do drop_lines "$f" "$1" || return 1; done < <(env_rc_files)
+    f=$LL_HOME/.bash_profile
+    if [ -f "$f" ] && [ ! -L "$f" ] && ! grep -q '[^[:space:]]' "$f"; then remove "$f"; fi
+    return 0
+  }
+  # rc_has REGEX: a startup file has a line that matches REGEX
+  rc_has() {
+    local f
+    while read -r f; do [ -f "$f" ] && grep -qE -- "$1" "$f" && return 0; done < <(env_rc_files)
+    return 1
+  }
+  # keep_aliases (in the setups of tasks that write startup files): remember
+  # the aliases a new terminal has now, for rc_kept
+  keep_aliases() { state_set env-aliases "$(new_shell 'compgen -a' | tr '\n' ' ')"; }
+  # rc_kept: new terminals still have what the startup files gave them before:
+  # the alias ls from Debian's ~/.bashrc, ~/bin in PATH when it exists (from
+  # ~/.profile) and the aliases keep_aliases remembered. > instead of >> on a
+  # startup file takes them away, and so does a new ~/.bash_profile.
+  rc_kept() {
+    local have n names
+    have=$(new_shell 'compgen -a') || return 1
+    grep -qx ls <<< "$have" || return 1
+    if [ -d "$LL_HOME/bin" ] && ! new_path_has "$LL_HOME/bin"; then return 1; fi
+    read -r -a names <<< "$(state_get env-aliases)"
+    for n in "${names[@]}"; do grep -qxF -- "$n" <<< "$have" || return 1; done
+    return 0
+  }
+
+  # ---- answers --------------------------------------------------------------
+  # answer_words: the words of the answer in upper case, one per line, sorted
+  # (anything but letters, digits and _ separates words)
+  answer_words() { answer | tr '[:lower:]' '[:upper:]' | tr -cs 'A-Z0-9_' '\n' | sed '/^$/d' | sort -u; }
+  # env_exported: the names from ~/envlab/variables.txt that are exported in
+  # the learner's shell; env_given: the names from it in the answer
+  env_exported() {
+    local n
+    for n in $(state_get env-names); do shell_var_exported "$n" && echo "$n"; done | sort -u
+  }
+  env_given() { comm -12 <(answer_words) <(state_get env-names | tr ' ' '\n' | sed '/^$/d' | sort -u); }
+  env_expected() { env_exported | tr '\n' ' ' | sed 's/ $//'; }
+  # answer_is_startup FILE...: the answer names one of the files: its path,
+  # or for a file in the home its name alone (.bashrc)
+  answer_is_startup() {
+    local f
+    for f in "$@"; do
+      answer_is_path "$f" && return 0
+      case "$f" in "$LL_HOME"/*) answer_is "${f##*/}" && return 0 ;; esac
+    done
+    return 1
+  }
+  # startup_with TEXT: the four startup files of lesson 5 that contain TEXT
+  startup_with() {
+    local f
+    for f in /etc/profile /etc/bash.bashrc "$LL_HOME/.profile" "$LL_HOME/.bashrc"; do
+      [ -n "$1" ] && grep -qF -- "$1" "$f" 2>/dev/null && echo "$f"
+    done
+  }
+
+  # ---- lesson checks --------------------------------------------------------
+  # team_time_words: the words of the team's time zone (Asia Tokyo)
+  team_time_words() { state_get env-zone | tr '/_' '  '; }
+  # backup_cmd: what "backup" is in a new terminal - the alias text, the
+  # function, or "same-program" for a copy of (or link to) backup-notes
+  backup_cmd() {
+    new_shell 'case $(type -t backup) in
+      alias) printf "%s" "${BASH_ALIASES[backup]}" ;;
+      function) declare -f backup ;;
+      file) p=$(type -P backup) && [ -x "$p" ] && cmp -s -- "$p" "$HOME/envlab/tools/backup-notes" && echo same-program ;;
+    esac'
+  }
+  backup_ok() { local c; c=$(backup_cmd); [[ "$c" == *backup-notes* || "$c" == *same-program* ]]; }
+  # la_ok TEXT: TEXT (what an alias stands for) is ls -A
+  la_ok() { [[ "$1" =~ ^[[:space:]]*ls([[:space:]]+--color=auto)?[[:space:]]+(-A|--almost-all)([[:space:]]+--color=auto)?[[:space:]]*$ ]]; }
+  # today_here: the learner's running shell knows the command today
+  today_here() {
+    if shell_alias today >/dev/null; then
+      [ "$(shell_eval 'shopt -s expand_aliases; eval today' 2>/dev/null)" = "$(date +%F)" ]
+    else
+      shell_function_exists today || { shell_path_has "$LL_HOME/bin" && user_can_exec "$LL_HOME/bin/today"; }
+    fi
+  }
+  # reports_ok TEXT: TEXT (what an alias stands for) is ls -lt for
+  # ~/envlab/reports
+  reports_ok() {
+    local re="^[[:space:]]*ls[[:space:]]+(-lt|-tl|-l[[:space:]]+-t|-t[[:space:]]+-l)[[:space:]]+(~|[$]HOME|$LL_HOME)/envlab/reports/?[[:space:]]*$"
+    [[ "$1" =~ $re ]]
+  }
+  # stray_shopping: a shopping list with milk was made during this task, but
+  # not in ~/envlab - in the home or in the current directory
+  stray_shopping() {
+    local f
+    for f in "$LL_HOME/shopping.txt" "${LL_CWD:-$LL_HOME}/shopping.txt"; do
+      [ "$f" != "$LL_HOME/envlab/shopping.txt" ] && changed_since_task "$f" && file_has_line "$f" milk && return 0
+    done
+    return 1
+  }
+  # new_backup: a backup made during this task
+  new_backup() {
+    local f
+    for f in "$LL_HOME"/envlab/backups/notes-*.txt; do
+      [ -f "$f" ] && changed_since_task "$f" && return 0
+    done
+    return 1
+  }
+  # hist_time_ok: HISTTIMEFORMAT in the learner's shell makes history show
+  # the time like 2026-12-19 14:05:47
+  hist_time_ok() {
+    local v
+    v=$(shell_var HISTTIMEFORMAT) && [ -n "$v" ] || return 1
+    [[ "$(date +"$v")" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}[[:space:]]*$ ]]
+  }
+
+lessons:
+  # ---------------------------------------------------------------- 12.1 --
+  - id: export
+    title:
+      de: Variablen an Programme weitergeben
+      en: Passing variables on to programs
+    explain:
+      de: |
+        Jeder Befehl, den du startest, ist ein eigenes Programm. Eine Variable wie `city=Hamburg` kennt aber nur die Shell selbst – sie ist eine **Shell-Variable** (englisch *shell variable*). Damit gestartete Programme sie auch bekommen, nimmst du sie mit `export` in die **Umgebung** (englisch *environment*) auf. Dann ist sie eine **Umgebungsvariable** (englisch *environment variable*).
+
+        `printenv NAME` ist so ein Programm: Es gibt eine Umgebungsvariable aus.
+
+        ```
+        {user}@rootcamp:~$ city=Hamburg
+        {user}@rootcamp:~$ printenv city
+        {user}@rootcamp:~$ export city
+        {user}@rootcamp:~$ printenv city
+        Hamburg
+        ```
+
+        Das erste `printenv` gibt nichts aus: `city` war noch nicht exportiert. Anlegen und exportieren geht auch in einem Schritt: `export city=Hamburg`. Ohne Namen listen `printenv` und `env` die ganze Umgebung auf. `unset city` entfernt die Variable wieder.
+      en: |
+        Every command you start is a program of its own. But a variable like `city=Hamburg` is only known to the shell itself – it is a **shell variable**. For the programs you start to get it, too, you add it to the **environment** with `export`. Then it is an **environment variable**.
+
+        `printenv NAME` is such a program: it prints an environment variable.
+
+        ```
+        {user}@rootcamp:~$ city=Hamburg
+        {user}@rootcamp:~$ printenv city
+        {user}@rootcamp:~$ export city
+        {user}@rootcamp:~$ printenv city
+        Hamburg
+        ```
+
+        The first `printenv` prints nothing: `city` was not exported yet. Creating and exporting also works in one step: `export city=Hamburg`. Without a name, `printenv` and `env` list the whole environment. `unset city` removes the variable again.
+    more:
+      de: |
+        **Vererbung:** Ein gestartetes Programm bekommt eine *Kopie* der Umgebung. Ändert es eine Variable, merkt deine Shell davon nichts – es geht nur in eine Richtung, von der Shell zum Programm. Darum kann auch ein Skript, das du startest, nie die Variablen deiner Shell ändern.
+
+        **Groß oder klein?** Umgebungsvariablen schreibt man meist groß (`HOME`, `LANG`, `PATH`), eigene Shell-Variablen klein. Das ist nur eine Gewohnheit – aber sie verhindert, dass du aus Versehen eine wichtige Variable überschreibst.
+
+        **Was ist exportiert?** `declare -p NAME` zeigt es: `declare -x` heißt exportiert, `declare --` heißt nur in der Shell. `export -n NAME` nimmt eine Variable wieder aus der Umgebung, ohne sie zu löschen.
+      en: |
+        **Inheritance:** a program you start gets a *copy* of the environment. If it changes a variable, your shell does not notice – it only works in one direction, from the shell to the program. That is also why a script you start can never change the variables of your shell.
+
+        **Upper or lower case?** Environment variables are usually written in upper case (`HOME`, `LANG`, `PATH`), your own shell variables in lower case. This is only a habit – but it keeps you from overwriting an important variable by accident.
+
+        **What is exported?** `declare -p NAME` shows it: `declare -x` means exported, `declare --` means only in the shell. `export -n NAME` takes a variable out of the environment again without deleting it.
+    glossary:
+      - term: environment variable
+        de: "Umgebungsvariable – eine Variable, die jedes aus der Shell gestartete Programm bekommt, z. B. `HOME` oder `PATH`. Eigene macht `export` daraus."
+        en: "A variable that every program started from the shell gets, e.g. `HOME` or `PATH`. `export` turns your own variables into one."
+      - term: shell variable
+        de: "Shell-Variable – eine Variable, die nur die Shell selbst kennt, z. B. `PS1`. Gestartete Programme bekommen sie nicht."
+        en: "A variable that only the shell itself knows, e.g. `PS1`. Programs you start do not get it."
+      - term: environment
+        de: "Umgebung – die Liste der Umgebungsvariablen, die ein Programm beim Start mitbekommt. `env` oder `printenv` zeigen sie."
+        en: "The list of environment variables that a program receives when it starts. `env` or `printenv` show it."
+    reference:
+      - { cmd: "export NAME", de: "macht eine Shell-Variable zur Umgebungsvariable", en: "turns a shell variable into an environment variable" }
+      - { cmd: "export NAME=value", de: "legt eine Variable an und exportiert sie", en: "creates a variable and exports it" }
+      - { cmd: "printenv NAME", de: "gibt eine Umgebungsvariable aus (ohne NAME: alle)", en: "prints an environment variable (without NAME: all)" }
+      - { cmd: "env", de: "listet die ganze Umgebung auf", en: "lists the whole environment" }
+      - { cmd: "unset NAME", de: "entfernt eine Variable", en: "removes a variable" }
+    setup: |
+      env_tools
+    tasks:
+      - id: export-trip
+        goal:
+          de: |
+            In `~/envlab/trip.txt` steht ein Reiseziel. Lege die Variable `trip` mit diesem Wert an und exportiere sie. Prüfe danach mit `printenv trip`: Es soll das Reiseziel ausgeben.
+          en: |
+            `~/envlab/trip.txt` contains a destination. Create the variable `trip` with this value and export it. Then check with `printenv trip`: it should print the destination.
+        setup: |
+          t=$(rand_pick lisbon oslo vienna dublin prague madrid athens warsaw helsinki budapest)
+          state_set env-trip "$t"
+          printf '%s\n' "$t" | put_file "$LL_HOME/envlab/trip.txt"
+        objectives:
+          - text: { de: "`trip` hat den Wert aus `trip.txt`", en: "`trip` has the value from `trip.txt`" }
+            check: shell_var_is trip "$(state_get env-trip)"
+          - text: { de: "`trip` ist exportiert: `printenv trip` gibt den Wert aus", en: "`trip` is exported: `printenv trip` prints the value" }
+            check: shell_var_exported trip
+        feedback:
+          - when: last_cmd_matches '^[[:space:]]*(export[[:space:]]+)?trip([[:space:]]+=|=[[:space:]])'
+            de: "In deinem letzten Befehl stehen Leerzeichen um das `=`. Dann ist es keine Zuweisung mehr, sondern drei einzelne Wörter."
+            en: "Your last command has spaces around the `=`. Then it is no longer an assignment but three separate words."
+          - when: |
+              v=$(shell_var trip) && [[ "$v" == *trip.txt ]]
+            de: "`trip` enthält den Namen der Datei, nicht das Reiseziel, das in ihr steht."
+            en: "`trip` contains the name of the file, not the destination written in it."
+          - when: shell_var_exported "$(state_get env-trip)" && ! shell_var_exported trip
+            de: "Exportiert ist jetzt eine Variable, die so heißt wie das Reiseziel: Wegen des `$` hat die Shell den Wert eingesetzt, bevor `export` ihn sah."
+            en: "What is exported now is a variable named like the destination: because of the `$`, the shell inserted the value before `export` saw it."
+          - when: shell_var_is trip "$(state_get env-trip)" && ! shell_var_exported trip
+            de: "`trip` hat den richtigen Wert, ist aber nur eine Shell-Variable – `printenv` bekommt sie nicht."
+            en: "`trip` has the right value but is only a shell variable – `printenv` does not get it."
+          - when: shell_var_set TRIP && ! shell_var_set trip
+            de: "Es gibt `TRIP`, aber kein `trip`: Die Shell unterscheidet Groß- und Kleinschreibung."
+            en: "There is `TRIP` but no `trip`: the shell is case-sensitive."
+          - when: shell_var_set trip && ! shell_var_is trip "$(state_get env-trip)"
+            de: "`trip` hat nicht genau den Wert aus `trip.txt` – schon ein einziger Großbuchstabe ergibt einen anderen Wert."
+            en: "`trip` does not have exactly the value from `trip.txt` – even a single capital letter makes it a different value."
+        hints:
+          - de: "Zeig dir den Wert mit `cat ~/envlab/trip.txt` an. Dann zwei Schritte: die Variable anlegen und sie exportieren – oder beides in einem Befehl."
+            en: "Show the value with `cat ~/envlab/trip.txt`. Then two steps: create the variable and export it – or both in one command."
+          - de: "`export` bekommt den Namen ohne `$`. `export NAME=Wert` legt die Variable an und exportiert sie zugleich – ohne Leerzeichen um das `=`."
+            en: "`export` gets the name without `$`. `export NAME=value` creates the variable and exports it at the same time – without spaces around the `=`."
+          - de: "Steht in der Datei zum Beispiel `oslo`: `export trip=oslo`. Danach zeigt `printenv trip` den Wert."
+            en: "If the file says `oslo`, for example: `export trip=oslo`. Then `printenv trip` shows the value."
+        solution:
+          commands: |
+            cat ~/envlab/trip.txt
+            export trip=$(cat ~/envlab/trip.txt)
+            printenv trip
+          note:
+            de: "`$(cat …)` setzt den Inhalt der Datei ein (Modul 9); du kannst das Ziel auch abtippen, etwa `export trip=oslo`. Genauso zählt erst `trip=oslo` und dann `export trip`."
+            en: "`$(cat …)` inserts the content of the file (module 9); you can also type the destination, e.g. `export trip=oslo`. First `trip=oslo` and then `export trip` counts just the same."
+        debrief:
+          de: "Jedes Programm, das du aus dieser Shell startest, bekommt jetzt `trip` mit – auch eine neue `bash`, die du darin öffnest. Mit `declare -p trip` siehst du es direkt: Das `-x` heißt exportiert."
+          en: "Every program you start from this shell now gets `trip` – even a new `bash` that you open in it. `declare -p trip` shows it directly: the `-x` means exported."
+        tests:
+          pass:
+            - run: export trip=$(cat ~/envlab/trip.txt)
+            - run: |
+                trip=$(cat ~/envlab/trip.txt)
+                export trip
+            - run: |
+                read -r trip < ~/envlab/trip.txt
+                declare -x trip
+          fail:
+            - run: trip = $(cat ~/envlab/trip.txt)
+              feedback: 0
+            - run: export trip=~/envlab/trip.txt
+              feedback: 1
+            - run: |
+                trip=$(cat ~/envlab/trip.txt)
+                export $trip
+              feedback: 2
+            - run: trip=$(cat ~/envlab/trip.txt)
+              feedback: 3
+            - run: export TRIP=$(cat ~/envlab/trip.txt)
+              feedback: 4
+            - run: export trip=$(sed 's/^./\U&/' ~/envlab/trip.txt)
+              feedback: 5
+
+      - id: report
+        goal:
+          de: |
+            Das Programm `~/envlab/tools/report` schreibt einen Bericht nach `~/envlab/reports/status.txt`. Den Namen des Autors liest es aus der Umgebungsvariable `REPORT_AUTHOR`. Starte es zuerst ohne die Variable und lies die Meldung. Sorge dann dafür, dass der Bericht dich als Autor nennt.
+          en: |
+            The program `~/envlab/tools/report` writes a report to `~/envlab/reports/status.txt`. It reads the author's name from the environment variable `REPORT_AUTHOR`. First start it without the variable and read the message. Then make sure that the report names you as the author.
+        setup: |
+          remove "$LL_HOME/envlab/reports/status.txt"
+        objectives:
+          - text: { de: "`~/envlab/reports/status.txt` nennt dich als Autor (`Author: {user}`)", en: "`~/envlab/reports/status.txt` names you as the author (`Author: {user}`)" }
+            check: |
+              f=$LL_HOME/envlab/reports/status.txt
+              changed_since_task "$f" && file_has_line "$f" "Author: $LL_USER"
+        feedback:
+          - when: last_exit_is 127 && last_cmd_matches '(^|[;&|])[[:space:]]*report([[:space:]]|$)'
+            de: "Die Shell kennt keinen Befehl `report`: Für einen Namen ohne `/` sucht sie nicht in `~/envlab/tools`."
+            en: "The shell knows no command `report`: for a name without a `/` it does not look in `~/envlab/tools`."
+          - when: shell_var_set REPORT_AUTHOR && ! shell_var_exported REPORT_AUTHOR
+            de: "`REPORT_AUTHOR` ist in deiner Shell gesetzt, aber nicht exportiert – `report` bekommt die Variable darum nicht."
+            en: "`REPORT_AUTHOR` is set in your shell but not exported – so `report` does not get the variable."
+          - when: |
+              f=$LL_HOME/envlab/reports/status.txt
+              changed_since_task "$f" && file_matches "$f" '^Author: ' && ! file_has_line "$f" "Author: $LL_USER"
+            de: "Der Bericht nennt einen anderen Autor als `{user}`."
+            en: "The report names an author other than `{user}`."
+        hints:
+          - de: "Starte `~/envlab/tools/report` und lies die Fehlermeldung: Welche Variable fehlt dem Programm?"
+            en: "Start `~/envlab/tools/report` and read the error message: which variable is the program missing?"
+          - de: "`report` ist ein eigenes Programm und bekommt nur exportierte Variablen. Deinen Benutzernamen enthält `$USER`."
+            en: "`report` is a program of its own and only gets exported variables. `$USER` contains your user name."
+          - de: "`export REPORT_AUTHOR=$USER`, danach noch einmal `~/envlab/tools/report`. Den Bericht zeigt `cat ~/envlab/reports/status.txt`."
+            en: "`export REPORT_AUTHOR=$USER`, then `~/envlab/tools/report` once more. `cat ~/envlab/reports/status.txt` shows the report."
+        solution:
+          commands: |
+            ~/envlab/tools/report
+            export REPORT_AUTHOR=$USER
+            ~/envlab/tools/report
+            cat ~/envlab/reports/status.txt
+          note:
+            de: "Der erste Aufruf scheitert mit `report: REPORT_AUTHOR is not set`. Nach `export` bekommt das Programm die Variable; `$USER` setzt deinen Namen ein. Andere Wege, etwa `REPORT_AUTHOR={user}` und danach `export REPORT_AUTHOR`, zählen genauso."
+            en: "The first call fails with `report: REPORT_AUTHOR is not set`. After `export` the program gets the variable; `$USER` inserts your name. Other ways, such as `REPORT_AUTHOR={user}` followed by `export REPORT_AUTHOR`, count just the same."
+        debrief:
+          de: "So arbeiten viele echte Programme: Sie lesen Einstellungen aus Umgebungsvariablen, etwa `EDITOR` oder `LANG`. Meldet ein Programm, eine Variable sei nicht gesetzt, obwohl `echo` sie zeigt, fehlt meist nur das `export`."
+          en: "Many real programs work like this: they read settings from environment variables, such as `EDITOR` or `LANG`. If a program says a variable is not set although `echo` shows it, usually just the `export` is missing."
+        tests:
+          pass:
+            - run: |
+                export REPORT_AUTHOR=$USER
+                ~/envlab/tools/report
+            - run: |
+                REPORT_AUTHOR={user}
+                export REPORT_AUTHOR
+                cd ~/envlab/tools && ./report
+            - run: REPORT_AUTHOR=$(whoami) ~/envlab/tools/report
+          fail:
+            - run: report
+              feedback: 0
+            - run: |
+                REPORT_AUTHOR=$USER
+                ~/envlab/tools/report
+              feedback: 1
+            - run: |
+                export REPORT_AUTHOR=USER
+                ~/envlab/tools/report
+              feedback: 2
+            - run: ~/envlab/tools/report
+              feedback: none
+
+      - id: unset
+        goal:
+          de: |
+            Die Reise fällt aus. Entferne die Variable `trip` mit `unset` und prüfe mit `printenv trip` und `echo $trip`, dass sie weg ist. Gibt es `trip` in deinem Terminal nicht mehr (etwa nach einem Neustart der Shell), lege die Variable vorher noch einmal an.
+          en: |
+            The trip is cancelled. Remove the variable `trip` with `unset` and check with `printenv trip` and `echo $trip` that it is gone. If your terminal has no `trip` any more (for example after restarting the shell), create the variable again first.
+        objectives:
+          - text: { de: "`trip` war in deiner Shell gesetzt", en: "`trip` was set in your shell" }
+            sticky: true
+            check: shell_var_set trip
+          - text: { de: "`trip` gibt es nicht mehr", en: "`trip` no longer exists" }
+            check: shell_var_unset trip
+        feedback:
+          - when: shell_var_set trip && last_cmd_matches '^[[:space:]]*unset[[:space:]]+(-v[[:space:]]+)?"?\$\{?trip'
+            de: "`trip` gibt es noch: Wegen des `$` hat `unset` den Wert bekommen, nicht den Namen der Variable."
+            en: "`trip` still exists: because of the `$`, `unset` got the value, not the name of the variable."
+          - when: shell_var_is trip ''
+            de: "`trip` ist jetzt leer, aber noch vorhanden: Eine leere Variable ist nicht dasselbe wie keine Variable."
+            en: "`trip` is empty now but still there: an empty variable is not the same as no variable."
+          - when: shell_var_set trip && last_cmd_matches '^[[:space:]]*export[[:space:]]+-n[[:space:]]+trip'
+            de: "`export -n` hat `trip` nur aus der Umgebung genommen – als Shell-Variable gibt es `trip` noch."
+            en: "`export -n` only took `trip` out of the environment – `trip` still exists as a shell variable."
+        hints:
+          - de: "`echo $trip` zeigt, ob die Variable noch einen Wert hat. `unset` bekommt – wie `export` – den Namen der Variable."
+            en: "`echo $trip` shows whether the variable still has a value. Like `export`, `unset` gets the name of the variable."
+          - de: "`unset` ist in die Shell eingebaut, Hilfe gibt `help unset`."
+            en: "`unset` is built into the shell; `help unset` gives help on it."
+          - de: "`unset trip` – ohne `$`. Danach gibt `printenv trip` nichts mehr aus."
+            en: "`unset trip` – without `$`. After that, `printenv trip` prints nothing any more."
+        solution:
+          commands: |
+            unset trip
+            printenv trip
+            echo $trip
+          note:
+            de: "`unset trip` entfernt die Variable ganz. Danach gibt `printenv trip` nichts aus und `echo $trip` nur eine leere Zeile."
+            en: "`unset trip` removes the variable completely. After that, `printenv trip` prints nothing and `echo $trip` just an empty line."
+        debrief:
+          de: "Leer und nicht vorhanden ist ein Unterschied: Nach `trip=` gibt es `trip` noch, mit leerem Wert. Manche Programme prüfen nur, *ob* eine Variable existiert – dann hilft nur `unset`."
+          en: "Empty and not there are two different things: after `trip=`, `trip` still exists, with an empty value. Some programs only check *whether* a variable exists – then only `unset` helps."
+        tests:
+          pass:
+            - steps:
+                - run: export trip=oslo
+                - run: unset trip
+            - steps:
+                - run: trip=lisbon
+                - run: |
+                    trip=lisbon
+                    unset -v trip
+                    printenv trip
+          fail:
+            - run: unset trip
+              feedback: none
+            - steps:
+                - run: export trip=oslo
+                - run: |
+                    export trip=oslo
+                    unset $trip
+              feedback: 0
+            - steps:
+                - run: export trip=oslo
+                - run: |
+                    export trip=oslo
+                    trip=
+              feedback: 1
+            - steps:
+                - run: export trip=oslo
+                - run: |
+                    export trip=oslo
+                    export -n trip
+              feedback: 2
+
+      - id: which-exported
+        goal:
+          de: |
+            In `~/envlab/variables.txt` stehen sechs Variablen, die in deinem Terminal alle einen Wert haben. Welche davon sind Umgebungsvariablen, die auch gestartete Programme bekommen? Trage nur diese Namen ins Antwortfeld ein.
+
+            Werkzeuge, die helfen können: `cat`, `echo`, `printenv`, `env`, `grep`.
+          en: |
+            `~/envlab/variables.txt` lists six variables that all have a value in your terminal. Which of them are environment variables that programs you start get, too? Enter only these names in the answer field.
+
+            Tools that may help: `cat`, `echo`, `printenv`, `env`, `grep`.
+        setup: |
+          names=$( { shuf -n 3 -e HOME USER SHELL PATH LANG LOGNAME; shuf -n 3 -e PS1 HISTSIZE HISTFILE HISTCONTROL BASH_VERSION HOSTNAME OSTYPE; } | shuf | tr '\n' ' ')
+          state_set env-names "$names"
+          printf '%s\n' $names | put_file "$LL_HOME/envlab/variables.txt"
+        objectives:
+          - text: { de: "Die Umgebungsvariablen aus `variables.txt`", en: "The environment variables from `variables.txt`" }
+            answer: true
+            check: |
+              e=$(env_exported)
+              [ -n "$e" ] && [ "$(env_given)" = "$e" ]
+        feedback:
+          - when: comm -23 <(env_given) <(env_exported) | grep -q .
+            de: "Mindestens ein Name in deiner Antwort ist nur eine Shell-Variable: Programme wie `printenv` bekommen sie nicht."
+            en: "At least one name in your answer is only a shell variable: programs like `printenv` do not get it."
+          - when: '[ -n "$(env_given)" ] && comm -13 <(env_given) <(env_exported) | grep -q .'
+            de: "Es fehlen noch Umgebungsvariablen aus der Liste."
+            en: "Some environment variables from the list are still missing."
+        hints:
+          - de: "`echo $NAME` hilft hier nicht: Alle sechs haben in der Shell einen Wert. Es kommt darauf an, ob ein *Programm* sie bekommt."
+            en: "`echo $NAME` does not help here: all six have a value in the shell. What matters is whether a *program* gets them."
+          - de: "`printenv` ist ein eigenes Programm und kennt nur Umgebungsvariablen. `env` listet alle auf; mit `grep` suchst du darin."
+            en: "`printenv` is a program of its own and only knows environment variables. `env` lists all of them; search them with `grep`."
+          - de: "Für jeden Namen: `printenv NAME`. Gibt es eine Ausgabe, ist es eine Umgebungsvariable."
+            en: "For each name: `printenv NAME`. If there is output, it is an environment variable."
+        solution:
+          commands: |
+            cat ~/envlab/variables.txt
+            env | grep -f ~/envlab/variables.txt
+          note:
+            de: "`grep -f DATEI` nimmt die Suchmuster aus einer Datei (`man grep`). `env` listet nur Umgebungsvariablen – die Namen in den Treffern sind die Antwort. Einzeln mit `printenv NAME` geht es genauso."
+            en: "`grep -f FILE` takes the search patterns from a file (`man grep`). `env` lists only environment variables – the names in the matches are the answer. One by one with `printenv NAME` works just as well."
+        debrief:
+          de: "`PS1`, `HISTSIZE` und Co. braucht nur die Shell selbst – darum sind sie nicht exportiert. `declare -p NAME` zeigt es auch direkt: `declare -x` heißt exportiert."
+          en: "`PS1`, `HISTSIZE` and friends are only needed by the shell itself – that is why they are not exported. `declare -p NAME` shows it directly, too: `declare -x` means exported."
+        tests:
+          pass:
+            - answer_cmd: env_expected
+            - answer_cmd: env_expected | tr 'A-Z ' 'a-z,'
+            - run: env | grep -f ~/envlab/variables.txt
+              answer_cmd: printf '$%s and ' $(env_expected)
+          fail:
+            - answer_cmd: state_get env-names
+              feedback: 0
+            - answer_cmd: env_expected | cut -d' ' -f1
+              feedback: 1
+            - answer: none
+              feedback: none
+
+  # ---------------------------------------------------------------- 12.2 --
+  - id: one-command
+    title:
+      de: Eine Variable nur für einen Befehl setzen
+      en: Setting a variable for one command only
+    explain:
+      de: |
+        Viele Programme richten sich nach Umgebungsvariablen. Einige setzt das System schon beim Anmelden:
+
+        | Variable | Inhalt |
+        |---|---|
+        | `HOME` | dein persönliches Verzeichnis |
+        | `USER` | dein Benutzername |
+        | `PWD` | das aktuelle Verzeichnis |
+        | `SHELL` | deine Login-Shell, hier `/bin/bash` |
+        | `LANG` | Sprache und Ländereinstellungen (*locale*) |
+        | `PATH` | wo die Shell Befehle sucht (Lektion 3) |
+
+        Schreibst du `NAME=Wert` direkt vor einen Befehl, bekommt **nur dieser Befehl** die Variable – die Shell selbst behält ihren Wert. `LC_ALL=C` stellt zum Beispiel für einen Befehl neutrale Ländereinstellungen ein:
+
+        ```
+        {user}@rootcamp:~$ date
+        Sat Dec 19 02:05:47 PM CET 2026
+        {user}@rootcamp:~$ LC_ALL=C date
+        Sat Dec 19 14:05:47 CET 2026
+        {user}@rootcamp:~$ echo $LC_ALL
+
+        ```
+
+        Die Uhrzeit steht jetzt im 24-Stunden-Format, und `LC_ALL` ist in der Shell danach immer noch leer.
+      en: |
+        Many programs follow environment variables. The system sets some of them when you log in:
+
+        | Variable | Content |
+        |---|---|
+        | `HOME` | your personal directory |
+        | `USER` | your user name |
+        | `PWD` | the current directory |
+        | `SHELL` | your login shell, here `/bin/bash` |
+        | `LANG` | language and regional settings (*locale*) |
+        | `PATH` | where the shell looks for commands (lesson 3) |
+
+        If you write `NAME=value` directly in front of a command, **only this command** gets the variable – the shell itself keeps its value. `LC_ALL=C`, for example, sets neutral regional settings for one command:
+
+        ```
+        {user}@rootcamp:~$ date
+        Sat Dec 19 02:05:47 PM CET 2026
+        {user}@rootcamp:~$ LC_ALL=C date
+        Sat Dec 19 14:05:47 CET 2026
+        {user}@rootcamp:~$ echo $LC_ALL
+
+        ```
+
+        The time is now in 24-hour format, and afterwards `LC_ALL` is still empty in the shell.
+    more:
+      de: |
+        **Locale:** `LANG` legt Sprache, Zahlen-, Datums- und Sortierformat fest. Einzelne Teile lassen sich mit `LC_TIME`, `LC_COLLATE` (Sortierung) und Co. überschreiben; `LC_ALL` überschreibt alles. `locale` zeigt die aktuellen Werte, `locale -a` die eingerichteten Locales – hier nur `C`, `C.utf8`, `en_US.utf8` und `POSIX`. Für deutsche Meldungen müsste erst eine deutsche Locale erzeugt werden; darum bleibt dieser Kurs bei Englisch, der Sprache der Handbücher und Foren.
+
+        **`env`:** `env NAME=Wert Befehl` macht dasselbe wie `NAME=Wert Befehl` und funktioniert in jeder Shell. `env -i Befehl` startet ein Programm mit ganz leerer Umgebung.
+
+        **Mehrere auf einmal:** Vor einem Befehl dürfen mehrere Zuweisungen stehen: `NAME1=Wert NAME2=Wert Befehl`.
+      en: |
+        **Locale:** `LANG` sets the language and the formats of numbers, dates and sorting. Single parts can be overridden with `LC_TIME`, `LC_COLLATE` (sorting) and friends; `LC_ALL` overrides everything. `locale` shows the current values, `locale -a` the locales that are set up – here only `C`, `C.utf8`, `en_US.utf8` and `POSIX`. For German messages a German locale would have to be generated first; that is why this course sticks to English, the language of the manuals and forums.
+
+        **`env`:** `env NAME=value command` does the same as `NAME=value command` and works in every shell. `env -i command` starts a program with a completely empty environment.
+
+        **Several at once:** several assignments can go in front of one command: `NAME1=value NAME2=value command`.
+    glossary:
+      - term: locale
+        de: "Sprach- und Ländereinstellungen eines Programms: Sprache der Meldungen, Datums- und Zahlenformat, Sortierung. Gesteuert über `LANG`, `LC_*` und `LC_ALL`."
+        en: "The language and regional settings of a program: language of messages, date and number format, sorting. Controlled by `LANG`, `LC_*` and `LC_ALL`."
+    reference:
+      - { cmd: "NAME=value COMMAND", de: "gibt NAME nur diesem einen Befehl mit", en: "passes NAME to this one command only" }
+      - { cmd: "LC_ALL=C COMMAND", de: "startet einen Befehl mit neutralen Ländereinstellungen", en: "starts a command with neutral regional settings" }
+      - { cmd: "TZ=Region/City date", de: "zeigt die Uhrzeit einer anderen Zeitzone", en: "shows the time of another time zone" }
+      - { cmd: "locale", de: "zeigt die aktuellen Ländereinstellungen", en: "shows the current regional settings" }
+    setup: |
+      env_tools
+    tasks:
+      - id: sort-c
+        goal:
+          de: |
+            `~/envlab/guests.txt` enthält Namen, mal groß, mal klein geschrieben. Sortiere sie mit `LC_ALL=C sort` und speichere das Ergebnis in `~/envlab/guests-c.txt`. Vergleiche mit einem normalen `sort`: Mit `LC_ALL=C` stehen alle großgeschriebenen Namen vorn.
+          en: |
+            `~/envlab/guests.txt` contains names, some written in upper case, some in lower case. Sort them with `LC_ALL=C sort` and save the result in `~/envlab/guests-c.txt`. Compare with a normal `sort`: with `LC_ALL=C`, all names in upper case come first.
+        setup: |
+          while :; do
+            list=$(shuf -n 6 -e anna Ben clara David emil Frieda greta Hugo ida Jonas karl Lena)
+            [ "$(printf '%s\n' "$list" | LC_ALL=C sort)" != "$(printf '%s\n' "$list" | sort)" ] && break
+          done
+          printf '%s\n' "$list" | put_file "$LL_HOME/envlab/guests.txt"
+          remove "$LL_HOME/envlab/guests-c.txt"
+        objectives:
+          - text: { de: "`~/envlab/guests-c.txt` enthält die Namen in der Reihenfolge von `LC_ALL=C sort`", en: "`~/envlab/guests-c.txt` contains the names in the order of `LC_ALL=C sort`" }
+            check: file_lines_are "$LL_HOME/envlab/guests-c.txt" "$(LC_ALL=C sort "$LL_HOME/envlab/guests.txt")"
+          - text: { de: "`LC_ALL` ist in deiner Shell nicht gesetzt", en: "`LC_ALL` is not set in your shell" }
+            check: shell_var_unset LC_ALL
+        feedback:
+          - when: file_lines_are "$LL_HOME/envlab/guests-c.txt" "$(sort "$LL_HOME/envlab/guests.txt")"
+            de: "`guests-c.txt` ist normal sortiert: `sort` hat `LC_ALL=C` nicht bekommen."
+            en: "`guests-c.txt` is sorted the normal way: `sort` did not get `LC_ALL=C`."
+          - when: shell_var_set LC_ALL
+            de: "In deiner Shell ist jetzt `LC_ALL` gesetzt: Die Einstellung gilt damit für alles, was du danach startest – nicht nur für einen Befehl."
+            en: "`LC_ALL` is now set in your shell: the setting applies to everything you start from now on – not just to one command."
+        hints:
+          - de: "`LC_ALL=C` steht direkt vor `sort`, in derselben Zeile – ohne `;` dazwischen."
+            en: "`LC_ALL=C` goes directly in front of `sort`, on the same line – without a `;` in between."
+          - de: "Die Ausgabe leitest du wie gewohnt mit `>` in die Datei um (Modul 7)."
+            en: "Redirect the output into the file with `>` as usual (module 7)."
+          - de: "`LC_ALL=C sort DATEI > ZIELDATEI`. Ist `LC_ALL` in deiner Shell schon gesetzt, entfernt `unset LC_ALL` die Variable wieder."
+            en: "`LC_ALL=C sort FILE > TARGETFILE`. If `LC_ALL` is already set in your shell, `unset LC_ALL` removes it again."
+        solution:
+          commands: |
+            LC_ALL=C sort ~/envlab/guests.txt > ~/envlab/guests-c.txt
+            sort ~/envlab/guests.txt
+          note:
+            de: "`LC_ALL=C` gilt nur für dieses eine `sort`. Es sortiert nach Bytes, und darin stehen alle Großbuchstaben (A–Z) vor den Kleinbuchstaben (a–z). Das zweite `sort` zeigt zum Vergleich die normale Reihenfolge."
+            en: "`LC_ALL=C` applies to this one `sort` only. It sorts by bytes, where all capital letters (A–Z) come before the small letters (a–z). The second `sort` shows the normal order for comparison."
+        debrief:
+          de: "`LC_ALL=C` ist ein Klassiker in Skripten: Die Ausgabe ist dann auf jedem Rechner gleich, egal welche Sprache dort eingestellt ist. `LC_COLLATE=C` würde nur die Sortierung umstellen."
+          en: "`LC_ALL=C` is a classic in scripts: the output is then the same on every computer, whatever language is set there. `LC_COLLATE=C` would only change the sorting."
+        tests:
+          pass:
+            - run: LC_ALL=C sort ~/envlab/guests.txt > ~/envlab/guests-c.txt
+            - run: cd ~/envlab && LC_COLLATE=C sort -o guests-c.txt guests.txt
+            - run: LANG=C sort < ~/envlab/guests.txt > ~/envlab/guests-c.txt
+            - run: |
+                export LC_ALL=C
+                sort ~/envlab/guests.txt > ~/envlab/guests-c.txt
+                unset LC_ALL
+          fail:
+            - run: LC_ALL=C; sort ~/envlab/guests.txt > ~/envlab/guests-c.txt
+              feedback: 0
+            - run: |
+                export LC_ALL=C
+                sort ~/envlab/guests.txt > ~/envlab/guests-c.txt
+              feedback: 1
+
+      - id: team-time
+        goal:
+          de: |
+            Dein Team arbeitet in einer anderen Zeitzone; welche, steht in `~/envlab/meeting.txt`. Speichere die Ausgabe von `date` für die Zeitzone des Teams in `~/envlab/team-time.txt` – deine Shell soll dabei in deiner eigenen Zeitzone bleiben. Wie du `date` eine andere Zeitzone vorgibst, zeigt ein Beispiel in `man date`.
+          en: |
+            Your team works in another time zone; which one is written in `~/envlab/meeting.txt`. Save the output of `date` for the team's time zone in `~/envlab/team-time.txt` – your shell should stay in your own time zone. An example in `man date` shows how to give `date` another time zone.
+        setup: |
+          # (not America/Los_Angeles: that is the example in man date)
+          here=$(date +%Z)
+          zones=()
+          for z in Asia/Tokyo America/New_York America/Chicago Australia/Sydney Pacific/Auckland Asia/Kolkata Asia/Seoul Pacific/Honolulu Africa/Johannesburg Europe/Moscow; do
+            a=$(TZ=$z date +%Z)
+            [[ "$a" =~ ^[A-Z]{3,5}$ ]] && [ "$a" != "$here" ] && zones+=("$z")
+          done
+          z=$(rand_pick "${zones[@]}")
+          state_set env-zone "$z"
+          city=${z#*/}
+          printf 'Weekly call with the %s office\nTime zone: %s\n' "${city//_/ }" "$z" | put_file "$LL_HOME/envlab/meeting.txt"
+          remove "$LL_HOME/envlab/team-time.txt"
+        objectives:
+          - text: { de: "`~/envlab/team-time.txt` zeigt die Uhrzeit in der Zeitzone des Teams", en: "`~/envlab/team-time.txt` shows the time in the team's time zone" }
+            check: |
+              f=$LL_HOME/envlab/team-time.txt
+              changed_since_task "$f" && grep -qw -- "$(TZ=$(state_get env-zone) date +%Z)" "$f"
+          - text: { de: "Deine Shell bleibt in deiner eigenen Zeitzone", en: "Your shell stays in your own time zone" }
+            check: shell_var_unset TZ
+        feedback:
+          - when: |
+              f=$LL_HOME/envlab/team-time.txt
+              changed_since_task "$f" && ! grep -qw -- "$(TZ=$(state_get env-zone) date +%Z)" "$f" || exit 1
+              for w in $(team_time_words); do grep -qiw -- "$w" "$f" && exit 0; done
+              exit 1
+            de: "In `team-time.txt` steht als Zeitzone nur ein Stück ihres Namens: So kennt `date` die Zone nicht und zeigt die Weltzeit UTC."
+            en: "`team-time.txt` shows just a piece of the zone's name as its time zone: written like that, `date` does not know the zone and shows the world time UTC."
+          - when: changed_since_task "$LL_HOME/envlab/team-time.txt" && shell_var_set TZ && ! shell_var_exported TZ
+            de: "`TZ` steht nur in deiner Shell: `date` hat die Variable nicht bekommen und deine eigene Zeitzone benutzt."
+            en: "`TZ` is only in your shell: `date` did not get the variable and used your own time zone."
+          - when: changed_since_task "$LL_HOME/envlab/team-time.txt" && grep -qw -- "$(date +%Z)" "$LL_HOME/envlab/team-time.txt"
+            de: "`team-time.txt` zeigt die Uhrzeit deiner eigenen Zeitzone, nicht die des Teams."
+            en: "`team-time.txt` shows the time of your own time zone, not the team's."
+          - when: shell_var_set TZ
+            de: "In deiner Shell ist jetzt `TZ` gesetzt: Alle Programme, die du von hier aus startest, rechnen in der Zeitzone des Teams."
+            en: "`TZ` is now set in your shell: all programs you start from here use the team's time zone."
+          - when: |
+              f=$LL_HOME/envlab/team-time.txt
+              changed_since_task "$f" && ! grep -qw -- "$(TZ=$(state_get env-zone) date +%Z)" "$f"
+            de: "`team-time.txt` zeigt die Uhrzeit einer anderen Zeitzone als der aus `meeting.txt`."
+            en: "`team-time.txt` shows the time of a different time zone than the one in `meeting.txt`."
+        hints:
+          - de: "Lies die Zeitzone mit `cat ~/envlab/meeting.txt`. Sie hat die Form `Region/Stadt`, wie `Europe/Berlin` – genau so schreibst du sie."
+            en: "Read the time zone with `cat ~/envlab/meeting.txt`. It has the form `Region/City`, like `Europe/Berlin` – that is exactly how you write it."
+          - de: "Im Abschnitt *EXAMPLES* von `man date` steht ein Beispiel für die Uhrzeit an der Westküste der USA – suche mit `/west`. Die Variable davor gilt nur für dieses eine `date`, wie bei `LC_ALL=C sort`."
+            en: "The section *EXAMPLES* of `man date` has an example for the time on the west coast of the US – search with `/west`. The variable in front applies to this one `date` only, as with `LC_ALL=C sort`."
+          - de: "`TZ=Region/Stadt date > ~/envlab/team-time.txt` – mit der Zeitzone aus `meeting.txt`. Ist `TZ` in deiner Shell schon gesetzt, entfernt `unset TZ` die Variable wieder."
+            en: "`TZ=Region/City date > ~/envlab/team-time.txt` – with the time zone from `meeting.txt`. If `TZ` is already set in your shell, `unset TZ` removes it again."
+        solution:
+          commands: |
+            cat ~/envlab/meeting.txt
+            man date
+            TZ=Asia/Tokyo date > ~/envlab/team-time.txt
+            cat ~/envlab/team-time.txt
+          note:
+            de: "Das Beispiel in `man date` lautet `TZ='America/Los_Angeles' date`. Setze die Zeitzone aus deiner `meeting.txt` ein (hier als Beispiel `Asia/Tokyo`). `TZ` gilt nur für dieses `date`; die Abkürzung am Ende, etwa `JST`, zeigt die Zeitzone. `env TZ=… date` geht genauso."
+            en: "The example in `man date` is `TZ='America/Los_Angeles' date`. Use the time zone from your `meeting.txt` (here `Asia/Tokyo` as an example). `TZ` applies to this `date` only; the abbreviation at the end, such as `JST`, shows the time zone. `env TZ=… date` works just as well."
+        debrief:
+          de: "Die Namen der Zeitzonen sind Dateien unter `/usr/share/zoneinfo` – `ls /usr/share/zoneinfo/Asia` zeigt die asiatischen. Mit einem falschen Namen meldet `date` keinen Fehler, sondern rechnet still in UTC: Prüfe die Abkürzung in der Ausgabe."
+          en: "The names of the time zones are files under `/usr/share/zoneinfo` – `ls /usr/share/zoneinfo/Asia` shows the Asian ones. With a wrong name, `date` reports no error but silently uses UTC: check the abbreviation in the output."
+        tests:
+          pass:
+            - run: TZ=$(grep 'Time zone' ~/envlab/meeting.txt | cut -d' ' -f3) date > ~/envlab/team-time.txt
+            - run: |
+                z=$(tail -n 1 ~/envlab/meeting.txt | cut -d' ' -f3)
+                env TZ=$z date >> ~/envlab/team-time.txt
+            - run: cd ~/envlab && TZ="$(grep -o '[A-Za-z_]*/[A-Za-z_]*' meeting.txt)" date | tee team-time.txt
+          fail:
+            - run: TZ=$(grep 'Time zone' ~/envlab/meeting.txt | cut -d' ' -f3 | cut -d/ -f2) date > ~/envlab/team-time.txt
+              feedback: 0
+            - run: TZ=$(grep 'Time zone' ~/envlab/meeting.txt | cut -d' ' -f3); date > ~/envlab/team-time.txt
+              feedback: 1
+            - run: date > ~/envlab/team-time.txt
+              feedback: 2
+            - run: |
+                export TZ=$(grep 'Time zone' ~/envlab/meeting.txt | cut -d' ' -f3)
+                date > ~/envlab/team-time.txt
+              feedback: 3
+            # the example from man date, copied without the team's zone
+            - run: TZ='America/Los_Angeles' date > ~/envlab/team-time.txt
+              feedback: 4
+
+      - id: colleague-report
+        goal:
+          de: |
+            Eine Kollegin bittet dich, den Bericht in ihrem Namen zu erstellen: `~/envlab/reports/status.txt` soll als Autor den Namen aus `~/envlab/colleague.txt` nennen. In deiner Shell soll `REPORT_AUTHOR` aber nicht ihren Namen bekommen – deine eigenen Berichte nennen weiter dich.
+          en: |
+            A colleague asks you to create the report in her name: `~/envlab/reports/status.txt` should name the author from `~/envlab/colleague.txt`. But `REPORT_AUTHOR` in your shell should not get her name – your own reports keep naming you.
+        setup: |
+          c=$(rand_pick mia lena sara nora emma lisa julia anna)
+          state_set env-colleague "$c"
+          printf '%s\n' "$c" | put_file "$LL_HOME/envlab/colleague.txt"
+          remove "$LL_HOME/envlab/reports/status.txt"
+        objectives:
+          - text: { de: "`status.txt` nennt die Kollegin als Autorin", en: "`status.txt` names your colleague as the author" }
+            check: |
+              f=$LL_HOME/envlab/reports/status.txt
+              changed_since_task "$f" && file_has_line "$f" "Author: $(state_get env-colleague)"
+          - text: { de: "`REPORT_AUTHOR` in deiner Shell enthält nicht ihren Namen", en: "`REPORT_AUTHOR` in your shell does not contain her name" }
+            check: '! shell_var_is REPORT_AUTHOR "$(state_get env-colleague)"'
+        feedback:
+          - when: shell_var_is REPORT_AUTHOR "$(state_get env-colleague)"
+            de: "In deiner Shell steht jetzt der Name der Kollegin in `REPORT_AUTHOR` – jeder weitere Bericht aus diesem Terminal würde sie nennen."
+            en: "`REPORT_AUTHOR` in your shell now holds your colleague's name – every further report from this terminal would name her."
+          - when: |
+              f=$LL_HOME/envlab/reports/status.txt
+              changed_since_task "$f" && file_has_line "$f" "Author: $LL_USER"
+            de: "Der Bericht nennt dich als Autor, nicht deine Kollegin."
+            en: "The report names you as the author, not your colleague."
+        hints:
+          - de: "Das Programm kennst du aus Lektion 1: `~/envlab/tools/report`. Den Namen zeigt `cat ~/envlab/colleague.txt`."
+            en: "You know the program from lesson 1: `~/envlab/tools/report`. `cat ~/envlab/colleague.txt` shows the name."
+          - de: "`export` wäre hier zu viel: Die Variable soll nur für diesen einen Aufruf gelten – wie `LC_ALL=C sort`."
+            en: "`export` would be too much here: the variable should only apply to this one call – like `LC_ALL=C sort`."
+          - de: "`REPORT_AUTHOR=NAME ~/envlab/tools/report` – mit dem Namen aus der Datei. Steht ihr Name schon in deiner Shell, entfernt `unset REPORT_AUTHOR` ihn wieder."
+            en: "`REPORT_AUTHOR=NAME ~/envlab/tools/report` – with the name from the file. If her name is already in your shell, `unset REPORT_AUTHOR` removes it again."
+        solution:
+          commands: |
+            cat ~/envlab/colleague.txt
+            REPORT_AUTHOR=mia ~/envlab/tools/report
+            echo $REPORT_AUTHOR
+          note:
+            de: "Setze den Namen aus deiner `colleague.txt` ein (hier als Beispiel `mia`). Nur dieser Aufruf von `report` bekommt ihn; `echo` zeigt danach den alten Wert – oder nichts. `REPORT_AUTHOR=$(cat ~/envlab/colleague.txt) ~/envlab/tools/report` geht auch."
+            en: "Use the name from your `colleague.txt` (here `mia` as an example). Only this call of `report` gets it; afterwards `echo` shows the old value – or nothing. `REPORT_AUTHOR=$(cat ~/envlab/colleague.txt) ~/envlab/tools/report` works, too."
+        debrief:
+          de: "Merkregel: `export` für Einstellungen, die bleiben sollen; `NAME=Wert Befehl` für eine Ausnahme. Vorsicht: Ist eine Variable schon exportiert, ändert ein einfaches `NAME=Wert` ohne Befehl dahinter sie für alle folgenden Programme."
+          en: "Rule of thumb: `export` for settings that should stay; `NAME=value command` for an exception. Careful: if a variable is already exported, a plain `NAME=value` without a command after it changes it for all programs that follow."
+        tests:
+          pass:
+            - run: REPORT_AUTHOR=$(cat ~/envlab/colleague.txt) ~/envlab/tools/report
+            - run: |
+                export REPORT_AUTHOR=$USER
+                REPORT_AUTHOR="$(cat ~/envlab/colleague.txt)" ~/envlab/tools/report
+            - run: env REPORT_AUTHOR=$(cat ~/envlab/colleague.txt) ~/envlab/tools/report
+          fail:
+            - run: |
+                export REPORT_AUTHOR=$(cat ~/envlab/colleague.txt)
+                ~/envlab/tools/report
+              feedback: 0
+            - run: REPORT_AUTHOR=$USER ~/envlab/tools/report
+              feedback: 1
+
+  # ---------------------------------------------------------------- 12.3 --
+  - id: path
+    title:
+      de: Eigene Befehle überall starten
+      en: Running your own commands from anywhere
+    explain:
+      de: |
+        Im Verzeichnis `~/envlab/tools` liegt das Programm `todo`. Trotzdem passiert das:
+
+        ```
+        {user}@rootcamp:~/envlab/tools$ todo
+        -bash: todo: command not found
+        {user}@rootcamp:~/envlab/tools$ ./todo
+        Your list is empty.
+        ```
+
+        Für einen Namen ohne `/` sucht die Shell nur in den Verzeichnissen, die in der Variable **`PATH`** stehen – der Reihe nach, getrennt durch `:`. Das aktuelle Verzeichnis gehört mit Absicht nicht dazu: Sonst könnte ein fremdes Programm namens `ls` in einem Download-Ordner dein `ls` ersetzen. `./todo` ist ein Pfad, darum klappt es.
+
+        ```
+        {user}@rootcamp:~$ echo $PATH
+        /usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games
+        ```
+
+        Für dieses Terminal hängst du ein Verzeichnis so an: `PATH="$PATH:$HOME/envlab/tools"`. Ohne das `$PATH:` vorn wäre die alte Liste weg. Dauerhaft geht es mit dem Verzeichnis `~/bin`: Gibt es das beim Start einer Shell, nimmt Debians `~/.profile` es in `PATH` auf.
+      en: |
+        The program `todo` is in the directory `~/envlab/tools`. Still, this happens:
+
+        ```
+        {user}@rootcamp:~/envlab/tools$ todo
+        -bash: todo: command not found
+        {user}@rootcamp:~/envlab/tools$ ./todo
+        Your list is empty.
+        ```
+
+        For a name without a `/`, the shell only searches the directories listed in the variable **`PATH`** – in order, separated by `:`. The current directory is deliberately not one of them: otherwise a foreign program called `ls` in a download folder could replace your `ls`. `./todo` is a path, that is why it works.
+
+        ```
+        {user}@rootcamp:~$ echo $PATH
+        /usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games
+        ```
+
+        For this terminal, you add a directory like this: `PATH="$PATH:$HOME/envlab/tools"`. Without the `$PATH:` at the front, the old list would be gone. For good, use the directory `~/bin`: if it exists when a shell starts, Debian's `~/.profile` adds it to `PATH`.
+    more:
+      de: |
+        **Reihenfolge:** Gibt es zwei Programme mit demselben Namen, gewinnt das aus dem Verzeichnis, das in `PATH` weiter vorn steht. `type -a todo` zeigt alle Treffer in dieser Reihenfolge. `PATH="$HOME/envlab/tools:$PATH"` stellt ein Verzeichnis nach vorn.
+
+        **PATH kaputt?** Findet die Shell nicht einmal mehr `ls`, fehlt `/usr/bin` in `PATH`. `PATH=/usr/local/bin:/usr/bin:/bin` repariert das laufende Terminal; auch *Terminal → Shell neu starten* hilft, solange keine Startdatei den Fehler enthält.
+
+        **`~/.local/bin`:** Debians `~/.profile` nimmt auch dieses Verzeichnis auf. Viele Installationsprogramme legen dort Befehle für einen einzelnen Benutzer ab. Andere Systeme machen es ähnlich, nicht alle nehmen aber `~/bin` automatisch auf.
+      en: |
+        **Order:** if there are two programs with the same name, the one from the directory further to the front in `PATH` wins. `type -a todo` shows all matches in this order. `PATH="$HOME/envlab/tools:$PATH"` puts a directory at the front.
+
+        **PATH broken?** If the shell cannot even find `ls` any more, `/usr/bin` is missing from `PATH`. `PATH=/usr/local/bin:/usr/bin:/bin` repairs the running terminal; *Terminal → Restart shell* helps, too, as long as no startup file contains the mistake.
+
+        **`~/.local/bin`:** Debian's `~/.profile` adds this directory as well. Many installers put commands for a single user there. Other systems do it similarly, but not all of them add `~/bin` automatically.
+    glossary:
+      - term: PATH
+        de: "Umgebungsvariable mit den Verzeichnissen, in denen die Shell nach Befehlen sucht, getrennt durch `:`. Das erste passende Programm gewinnt."
+        en: "Environment variable with the directories in which the shell looks for commands, separated by `:`. The first matching program wins."
+    reference:
+      - { cmd: "echo $PATH", de: "zeigt, wo die Shell nach Befehlen sucht", en: "shows where the shell looks for commands" }
+      - { cmd: "PATH=\"$PATH:DIR\"", de: "hängt DIR für dieses Terminal hinten an", en: "appends DIR for this terminal" }
+      - { cmd: "~/bin", de: "eigene Befehle; Debian nimmt das Verzeichnis beim Start der Shell in PATH auf", en: "your own commands; Debian adds the directory to PATH when the shell starts" }
+    setup: |
+      env_tools
+      drop_everywhere 'envlab/tools'
+      env_bin_clean
+    tasks:
+      - id: todo-here
+        goal:
+          de: |
+            Wechsle nach `~/envlab/tools` und tippe `todo` – nur den Namen. Lies die Meldung. Füge danach mit diesem Programm die Aufgabe `water the plants` zu deiner Liste hinzu, zum Beispiel mit `./todo water the plants`.
+          en: |
+            Change to `~/envlab/tools` and type `todo` – just the name. Read the message. Then use this program to add the task `water the plants` to your list, for example with `./todo water the plants`.
+        setup: |
+          drop_lines "$LL_HOME/envlab/todo.txt" '^water the plants$'
+        objectives:
+          - text: { de: "`~/envlab/todo.txt` enthält die Zeile `water the plants`", en: "`~/envlab/todo.txt` contains the line `water the plants`" }
+            check: file_has_line "$LL_HOME/envlab/todo.txt" "water the plants"
+        feedback:
+          - when: last_exit_is 127 && last_cmd_matches '(^|[;&|])[[:space:]]*todo([[:space:]]|$)'
+            de: "`command not found`: Für einen Namen ohne `/` sucht die Shell nur in den Verzeichnissen aus `PATH`, nicht im aktuellen Verzeichnis."
+            en: "`command not found`: for a name without a `/` the shell only searches the directories in `PATH`, not the current directory."
+        hints:
+          - de: "`cd ~/envlab/tools`, dann `ls`: Das Programm ist da. Tippe trotzdem nur `todo`."
+            en: "`cd ~/envlab/tools`, then `ls`: the program is there. Still, type just `todo`."
+          - de: "Mit einem `/` im Namen sucht die Shell nicht in `PATH`, sondern nimmt den Pfad: `./todo` heißt *todo hier in diesem Verzeichnis*."
+            en: "With a `/` in the name, the shell does not search `PATH` but takes the path: `./todo` means *todo here in this directory*."
+        solution:
+          commands: |
+            cd ~/envlab/tools
+            todo
+            ./todo water the plants
+            ./todo
+          note:
+            de: "`todo` allein scheitert mit `command not found`, `./todo` startet das Programm über seinen Pfad. Ohne Text zeigt es die Liste. `~/envlab/tools/todo water the plants` von überall geht genauso."
+            en: "`todo` alone fails with `command not found`, `./todo` starts the program by its path. Without text it shows the list. `~/envlab/tools/todo water the plants` from anywhere works just as well."
+        debrief:
+          de: "Daher kommt das `./` vor eigenen Skripten: Es ist kein Teil des Befehls, sondern ein Pfad zur Datei. In Modul 4 hast du gesehen, dass die Shell einen Namen zuerst als Alias und builtin prüft – danach kommt `PATH`."
+          en: "That is where the `./` in front of your own scripts comes from: it is not part of the command but a path to the file. In module 4 you saw that the shell first checks a name as an alias and a builtin – `PATH` comes after that."
+        tests:
+          pass:
+            - run: cd ~/envlab/tools && ./todo water the plants
+            - run: ~/envlab/tools/todo "water the plants"
+          fail:
+            - run: cd ~/envlab/tools && todo water the plants
+              feedback: 0
+            - run: cd ~/envlab/tools && ./todo water plants
+              feedback: none
+
+      - id: extend-path
+        goal:
+          de: |
+            Hänge `~/envlab/tools` an `PATH` an, sodass du `todo` in diesem Terminal von überall nur mit seinem Namen startest. Füge dann aus deinem Home-Verzeichnis heraus die Aufgabe `call the bank` hinzu.
+          en: |
+            Add `~/envlab/tools` to `PATH` so that you can start `todo` from anywhere in this terminal with just its name. Then add the task `call the bank` from your home directory.
+        setup: |
+          drop_everywhere 'envlab/tools'
+          drop_lines "$LL_HOME/envlab/todo.txt" '^call the bank$'
+        objectives:
+          - text: { de: "`PATH` enthält `~/envlab/tools`", en: "`PATH` contains `~/envlab/tools`" }
+            check: shell_path_has "$LL_HOME/envlab/tools"
+          - text: { de: "`PATH` enthält weiterhin `/usr/bin`", en: "`PATH` still contains `/usr/bin`" }
+            check: shell_path_has /usr/bin
+          - text: { de: "Die Liste enthält `call the bank`", en: "The list contains `call the bank`" }
+            check: file_has_line "$LL_HOME/envlab/todo.txt" "call the bank"
+        feedback:
+          - when: shell_var_set PATH && ! shell_path_has /usr/bin
+            de: "In `PATH` fehlt jetzt `/usr/bin`: Die Shell findet Programme wie `ls` nicht mehr."
+            en: "`/usr/bin` is now missing from `PATH`: the shell no longer finds programs like `ls`."
+          - when: shell_path_has "$LL_HOME/envlab/tools/todo"
+            de: "In `PATH` steht die Datei `todo` selbst. `PATH` listet aber Verzeichnisse, in denen die Shell sucht."
+            en: "`PATH` contains the file `todo` itself. But `PATH` lists directories in which the shell searches."
+          - when: shell_var PATH | tr ':' '\n' | grep -qE '^(\./)?envlab/tools/?$'
+            de: "In `PATH` steht `envlab/tools` ohne `/` am Anfang – ein relativer Pfad, der nur gilt, solange du in deinem Home-Verzeichnis bist."
+            en: "`PATH` contains `envlab/tools` without a `/` at the start – a relative path that only works while you are in your home directory."
+          - when: shell_var PATH | grep -qF '$HOME'
+            de: "In `PATH` steht wörtlich `$HOME`: In einfachen Anführungszeichen setzt die Shell keine Variablen ein."
+            en: "`PATH` contains a literal `$HOME`: inside single quotes the shell does not insert variables."
+        hints:
+          - de: "`echo $PATH` zeigt die Liste. Das neue Verzeichnis kommt hinten dazu, getrennt durch `:` – die alte Liste muss erhalten bleiben."
+            en: "`echo $PATH` shows the list. The new directory is added at the end, separated by `:` – the old list must stay."
+          - de: "Die Zeile aus der Erklärung oben macht genau das. Findet die Shell danach nichts mehr, hilft *Terminal → Shell neu starten*."
+            en: "The line from the explanation above does exactly that. If the shell finds nothing any more afterwards, *Terminal → Restart shell* helps."
+          - de: "`PATH=\"$PATH:$HOME/envlab/tools\"`, dann `cd` und `todo call the bank`."
+            en: "`PATH=\"$PATH:$HOME/envlab/tools\"`, then `cd` and `todo call the bank`."
+        solution:
+          commands: |
+            PATH="$PATH:$HOME/envlab/tools"
+            cd
+            todo call the bank
+            type todo
+          note:
+            de: "`$PATH` setzt die alte Liste ein, dahinter kommt nach einem `:` das neue Verzeichnis. Jetzt findet die Shell `todo` von überall, und `type todo` zeigt, wo. `PATH=$PATH:~/envlab/tools` geht genauso."
+            en: "`$PATH` inserts the old list, followed by `:` and the new directory. Now the shell finds `todo` from anywhere, and `type todo` shows where. `PATH=$PATH:~/envlab/tools` works just as well."
+        debrief:
+          de: "`PATH` ist schon exportiert – jedes Programm, das du startest, sucht mit derselben Liste. Die Änderung gilt aber nur, bis du das Terminal schließt; dauerhaft wird sie in Lektion 5."
+          en: "`PATH` is already exported – every program you start searches with the same list. But the change only lasts until you close the terminal; you will make it permanent in lesson 5."
+        tests:
+          pass:
+            - run: |
+                PATH="$PATH:$HOME/envlab/tools"
+                todo call the bank
+            - run: |
+                export PATH=$PATH:~/envlab/tools
+                cd /tmp && todo "call the bank"
+            - run: |
+                PATH=$HOME/envlab/tools/:$PATH
+                todo call the bank
+          fail:
+            - run: |
+                PATH=$HOME/envlab/tools
+                todo call the bank
+              feedback: 0
+            - run: |
+                PATH=$PATH:$HOME/envlab/tools/todo
+                ~/envlab/tools/todo call the bank
+              feedback: 1
+            - run: cd ~ && PATH=$PATH:envlab/tools && todo call the bank
+              feedback: 2
+            - run: |
+                PATH=$PATH:'$HOME/envlab/tools'
+                ~/envlab/tools/todo call the bank
+              feedback: 3
+
+      - id: sbin
+        goal:
+          de: |
+            In `~/envlab/ticket.txt` beschwert sich ein Kollege: Seine Shell findet einen Befehl nicht, den es auf diesem Rechner geben soll. Finde heraus, wo das Programm liegt, und trage seinen vollständigen Pfad ins Antwortfeld ein.
+
+            Werkzeuge, die helfen können: `type`, `which`, `whereis`, `ls`, `echo $PATH`.
+          en: |
+            In `~/envlab/ticket.txt` a colleague complains: his shell does not find a command that is supposed to exist on this computer. Find out where the program is and enter its full path in the answer field.
+
+            Tools that may help: `type`, `which`, `whereis`, `ls`, `echo $PATH`.
+        setup: |
+          cands=()
+          for p in useradd usermod groupadd groupdel visudo fdisk sysctl chpasswd nft; do
+            [ -f "/usr/sbin/$p" ] && [ ! -L "/usr/sbin/$p" ] && [ ! -e "/usr/bin/$p" ] && cands+=("$p")
+          done
+          p=$(rand_pick "${cands[@]}")
+          state_set env-sbin "$p"
+          printf 'Hi,\nI wanted to try %s, but my shell says:\n-bash: %s: command not found\nIs it not installed? Where is it?\nThanks, Morgan\n' "$p" "$p" | put_file "$LL_HOME/envlab/ticket.txt"
+        objectives:
+          - text: { de: "Vollständiger Pfad des Programms", en: "Full path of the program" }
+            answer: true
+            check: |
+              p=$(state_get env-sbin)
+              [ -n "$p" ] && { answer_is_path "/usr/sbin/$p" || answer_is_path "/sbin/$p"; }
+        feedback:
+          - when: answer_is_path /usr/sbin || answer_is_path /sbin
+            de: "Das ist das Verzeichnis. Gesucht ist der Pfad des Programms selbst."
+            en: "That is the directory. The path of the program itself is wanted."
+          - when: answer_matches '/share/man/'
+            de: "Das ist die Handbuchseite des Programms, nicht das Programm selbst."
+            en: "That is the manual page of the program, not the program itself."
+          - when: |
+              p=$(state_get env-sbin)
+              answer_is_path "/usr/bin/$p" || answer_is_path "/bin/$p" || answer_is_path "/usr/local/bin/$p"
+            de: "Unter diesem Pfad gibt es das Programm nicht."
+            en: "The program does not exist at this path."
+        hints:
+          - de: "Den Namen nennt das Ticket: `cat ~/envlab/ticket.txt`. `type` und `which` suchen nur in deinem `PATH` – und finden ihn darum nicht."
+            en: "The ticket names it: `cat ~/envlab/ticket.txt`. `type` and `which` only search your `PATH` – that is why they do not find it."
+          - de: "`whereis NAME` sucht in den üblichen Verzeichnissen für Programme, auch außerhalb von `PATH` (Modul 11). Die Handbuchseite gehört nicht zur Antwort."
+            en: "`whereis NAME` searches the usual directories for programs, also outside `PATH` (module 11). The manual page is not part of the answer."
+          - de: "Vergleiche das Verzeichnis aus der Ausgabe von `whereis` mit `echo $PATH`: Es steht nicht darin."
+            en: "Compare the directory from the output of `whereis` with `echo $PATH`: it is not in there."
+        solution:
+          commands: |
+            cat ~/envlab/ticket.txt
+            type useradd
+            whereis useradd
+          note:
+            de: "Setze den Namen aus deinem Ticket ein (hier als Beispiel `useradd`). `whereis` zeigt zuerst das Programm, `/usr/sbin/useradd`, dann die Handbuchseite."
+            en: "Use the name from your ticket (here `useradd` as an example). `whereis` first shows the program, `/usr/sbin/useradd`, then the manual page."
+        debrief:
+          de: "`/usr/sbin` (*system binaries*) enthält Programme zur Verwaltung des Systems. Es steht im `PATH` von root, nicht in deinem – die meisten davon funktionieren ohnehin nur als root. Wie du als root arbeitest, lernst du in Modul 13."
+          en: "`/usr/sbin` (*system binaries*) holds programs for administering the system. It is in root's `PATH`, not in yours – most of them only work as root anyway. You will learn how to work as root in module 13."
+        tests:
+          pass:
+            - answer_cmd: echo /usr/sbin/$(state_get env-sbin)
+            - run: whereis $(state_get env-sbin)
+              answer_cmd: whereis -b $(state_get env-sbin) | cut -d' ' -f2
+            - answer_cmd: echo /sbin/$(state_get env-sbin)
+          fail:
+            - answer: /usr/sbin
+              feedback: 0
+            - answer_cmd: whereis -m $(state_get env-sbin) | cut -d' ' -f2
+              feedback: 1
+            - answer_cmd: echo /usr/bin/$(state_get env-sbin)
+              feedback: 2
+            - answer_cmd: state_get env-sbin
+              feedback: none
+
+      - id: own-bin
+        goal:
+          de: |
+            Mach `todo` zu einem eigenen Befehl, den auch neue Terminals kennen: Lege das Verzeichnis `~/bin` an, kopiere `todo` hinein und starte die Shell neu (*Terminal → Shell neu starten*). Danach soll `type todo` den Pfad in `~/bin` zeigen.
+          en: |
+            Make `todo` a command of your own that new terminals know, too: create the directory `~/bin`, copy `todo` into it and restart the shell (*Terminal → Restart shell*). Afterwards `type todo` should show the path in `~/bin`.
+        objectives:
+          - text: { de: "`~/bin/todo` ist ein ausführbares Programm", en: "`~/bin/todo` is an executable program" }
+            check: test -f "$LL_HOME/bin/todo" && user_can_exec "$LL_HOME/bin/todo"
+          - text: { de: "Der `PATH` deiner Shell enthält `~/bin`", en: "The `PATH` of your shell contains `~/bin`" }
+            check: shell_path_has "$LL_HOME/bin"
+        feedback:
+          - when: test -f "$LL_HOME/bin"
+            de: "`~/bin` ist eine Datei, kein Verzeichnis: `cp` hat `todo` unter dem Namen `bin` kopiert."
+            en: "`~/bin` is a file, not a directory: `cp` copied `todo` under the name `bin`."
+          - when: test -f "$LL_HOME/bin/todo" && ! user_can_exec "$LL_HOME/bin/todo"
+            de: "`~/bin/todo` ist nicht ausführbar – anders als das Original in `~/envlab/tools`."
+            en: "`~/bin/todo` is not executable – unlike the original in `~/envlab/tools`."
+          - when: test -f "$LL_HOME/bin/todo" && user_can_exec "$LL_HOME/bin/todo" && ! shell_path_has "$LL_HOME/bin"
+            de: "`todo` liegt in `~/bin`, aber deine Shell kennt das Verzeichnis noch nicht: `~/.profile` liest sie nur beim Start."
+            en: "`todo` is in `~/bin`, but your shell does not know the directory yet: it reads `~/.profile` only when it starts."
+        hints:
+          - de: "Drei Schritte: Verzeichnis anlegen, Datei hineinkopieren, Shell neu starten. `ls -l ~/bin` zeigt, ob die Kopie da ist."
+            en: "Three steps: create the directory, copy the file into it, restart the shell. `ls -l ~/bin` shows whether the copy is there."
+          - de: "`mkdir` und `cp` kennst du aus Modul 5. Eine neue Kopie bekommt die Rechte des Originals und ist damit ausführbar. Überschreibt `cp` eine vorhandene Datei, behält diese ihre alten Rechte."
+            en: "You know `mkdir` and `cp` from module 5. A new copy gets the permissions of the original, so it is executable. If `cp` overwrites an existing file, that file keeps its old permissions."
+          - de: "`mkdir ~/bin`, dann `cp ~/envlab/tools/todo ~/bin/`, dann *Terminal → Shell neu starten* und `type todo`. Ein nicht ausführbares `~/bin/todo` löschst du vorher mit `rm`."
+            en: "`mkdir ~/bin`, then `cp ~/envlab/tools/todo ~/bin/`, then *Terminal → Restart shell* and `type todo`. Delete a `~/bin/todo` that is not executable with `rm` first."
+        solution:
+          commands: |
+            mkdir ~/bin
+            cp ~/envlab/tools/todo ~/bin/
+            type todo
+          note:
+            de: "Zwischen `cp` und `type` startest du die Shell über *Terminal → Shell neu starten* neu. Die neue Shell liest `~/.profile`, findet `~/bin` und nimmt es vorn in `PATH` auf."
+            en: "Between `cp` and `type`, restart the shell with *Terminal → Restart shell*. The new shell reads `~/.profile`, finds `~/bin` and puts it at the front of `PATH`."
+        debrief:
+          de: "In `~/bin` gehören deine eigenen Befehle und Skripte (Modul 20). Weil es vorn in `PATH` steht, gewinnt ein Programm dort gegen gleichnamige Programme des Systems – praktisch, aber wähle eindeutige Namen."
+          en: "`~/bin` is the place for your own commands and scripts (module 20). Because it is at the front of `PATH`, a program there wins against system programs of the same name – handy, but choose unique names."
+        tests:
+          pass:
+            - steps:
+                - run: |
+                    mkdir ~/bin
+                    cp ~/envlab/tools/todo ~/bin/
+                - run: type todo
+            - run: |
+                mkdir -p ~/bin && cp -p ~/envlab/tools/todo ~/bin/todo
+                source ~/.profile
+            - run: |
+                mkdir ~/bin; cp ~/envlab/tools/todo ~/bin
+                PATH=~/bin:$PATH
+            # ~/bin is already there with a file of the learner, and an old todo
+            - before: |
+                mkdir -p {home}/bin && printf 'keep me\n' > {home}/bin/notes.txt
+                cp /etc/hostname {home}/bin/todo && chown -R {user}: {home}/bin
+              steps:
+                - run: test -f ~/bin/notes.txt && cp ~/envlab/tools/todo ~/bin/
+                - run: type todo && rm ~/bin/notes.txt
+          fail:
+            - run: cp ~/envlab/tools/todo ~/bin
+              feedback: 0
+            - run: |
+                mkdir ~/bin
+                cat ~/envlab/tools/todo > ~/bin/todo
+                source ~/.profile
+              feedback: 1
+            - run: |
+                mkdir ~/bin
+                cp ~/envlab/tools/todo ~/bin/
+              feedback: 2
+
+  # ---------------------------------------------------------------- 12.4 --
+  - id: aliases
+    title:
+      de: Abkürzungen mit Aliasen anlegen
+      en: Creating shortcuts with aliases
+    explain:
+      de: |
+        Ein **Alias** ist ein Kurzname für einen Befehl. Du legst ihn mit `alias` an – ohne Leerzeichen um das `=` und mit Anführungszeichen, sobald der Befehl Leerzeichen enthält:
+
+        ```
+        {user}@rootcamp:~$ alias now='date +%T'
+        {user}@rootcamp:~$ now
+        14:37:34
+        {user}@rootcamp:~$ type now
+        now is aliased to `date +%T'
+        ```
+
+        `alias` allein listet alle Aliase auf, `unalias now` entfernt einen wieder. Wie eine Variable gilt ein Alias nur im laufenden Terminal. Dauerhaft wird er in der Datei `~/.bash_aliases`: Debians `~/.bashrc` liest sie in jedem neuen Terminal ein – also auch nach *Terminal → Shell neu starten*.
+      en: |
+        An **alias** is a short name for a command. You create it with `alias` – without spaces around the `=`, and with quotes as soon as the command contains spaces:
+
+        ```
+        {user}@rootcamp:~$ alias now='date +%T'
+        {user}@rootcamp:~$ now
+        14:37:34
+        {user}@rootcamp:~$ type now
+        now is aliased to `date +%T'
+        ```
+
+        `alias` alone lists all aliases, `unalias now` removes one again. Like a variable, an alias only lasts in the running terminal. It becomes permanent in the file `~/.bash_aliases`: Debian's `~/.bashrc` reads it in every new terminal – so also after *Terminal → Restart shell*.
+    more:
+      de: |
+        **Alias umgehen:** `\ls` oder `command ls` starten das Programm `ls` ohne Alias – praktisch, wenn ein Alias Optionen hinzufügt, die du gerade nicht willst.
+
+        **Grenzen:** Ein Alias ersetzt nur das erste Wort eines Befehls, und nur in einer interaktiven Shell – Skripte kennen deine Aliase nicht. Mehr können Funktionen wie `today() { date +%F; }` – sie setzen zum Beispiel ihre Argumente an beliebiger Stelle ein (Modul 21).
+
+        **Vorschläge von Debian:** In `~/.bashrc` stehen auskommentiert schon `ll`, `la` und `l`. Entfernst du das `#` vor einer Zeile, gibt es den Alias in jedem neuen Terminal.
+
+        **`>>`, nicht `>`:** `>` ersetzt den ganzen Inhalt einer Datei – in `~/.bash_aliases` wären deine anderen Aliase weg, in `~/.bashrc` auch Debians Einstellungen. `cp /etc/skel/.bashrc ~/` stellt ein überschriebenes `~/.bashrc` wieder her.
+      en: |
+        **Bypassing an alias:** `\ls` or `command ls` start the program `ls` without the alias – handy when an alias adds options that you do not want right now.
+
+        **Limits:** an alias only replaces the first word of a command, and only in an interactive shell – scripts do not know your aliases. Functions like `today() { date +%F; }` can do more – for example, they put their arguments anywhere (module 21).
+
+        **Suggestions from Debian:** `~/.bashrc` already contains `ll`, `la` and `l`, commented out. If you remove the `#` in front of a line, the alias exists in every new terminal.
+
+        **`>>`, not `>`:** `>` replaces the whole content of a file – in `~/.bash_aliases` your other aliases would be gone, in `~/.bashrc` Debian's settings, too. `cp /etc/skel/.bashrc ~/` restores an overwritten `~/.bashrc`.
+    reference:
+      - { cmd: "alias NAME='COMMAND'", de: "legt einen Alias an", en: "creates an alias" }
+      - { cmd: "alias", de: "listet alle Aliase auf", en: "lists all aliases" }
+      - { cmd: "unalias NAME", de: "entfernt einen Alias", en: "removes an alias" }
+      - { cmd: "~/.bash_aliases", de: "Aliase für jedes neue Terminal (Debian)", en: "aliases for every new terminal (Debian)" }
+    setup: |
+      env_tools
+    tasks:
+      - id: alias-la
+        goal:
+          de: |
+            Lege den Alias `la` für `ls -A` an (*almost all*: alle Dateien außer `.` und `..`). Probiere ihn in deinem Home-Verzeichnis aus und schau mit `type la` nach, wofür er steht.
+          en: |
+            Create the alias `la` for `ls -A` (*almost all*: all files except `.` and `..`). Try it in your home directory and check with `type la` what it stands for.
+        objectives:
+          - text: { de: "`la` ist ein Alias für `ls -A`", en: "`la` is an alias for `ls -A`" }
+            check: la_ok "$(shell_alias la)"
+        feedback:
+          - when: shell_alias_is la ls
+            de: "`la` steht nur für `ls`: Ohne Anführungszeichen endet der Alias am ersten Leerzeichen."
+            en: "`la` stands for just `ls`: without quotes, the alias ends at the first space."
+          - when: last_cmd_matches '^[[:space:]]*alias[[:space:]]+la[[:space:]]+='
+            de: "Um das `=` stehen Leerzeichen: `alias` hat `la`, `=` und den Befehl als einzelne Namen gelesen."
+            en: "There are spaces around the `=`: `alias` read `la`, `=` and the command as separate names."
+          - when: shell_alias la | grep -qE '^[[:space:]]*ls[[:space:]]+(-a|--all)[[:space:]]*$'
+            de: "`la` steht für `ls -a` – das kleine `a` zeigt auch `.` und `..` und ist eine andere Option als `-A`."
+            en: "`la` stands for `ls -a` – the small `a` also shows `.` and `..` and is a different option from `-A`."
+        hints:
+          - de: "Das Beispiel oben zeigt die Form: `alias`, der Name, `=`, der Befehl in Anführungszeichen."
+            en: "The example above shows the form: `alias`, the name, `=`, the command in quotes."
+          - de: "Der Befehl `ls -A` enthält ein Leerzeichen – darum braucht er Anführungszeichen. Um das `=` steht keins."
+            en: "The command `ls -A` contains a space – that is why it needs quotes. There is none around the `=`."
+          - de: "`alias la='ls -A'`, danach `la` und `type la`."
+            en: "`alias la='ls -A'`, then `la` and `type la`."
+        solution:
+          commands: |
+            alias la='ls -A'
+            la
+            type la
+          note:
+            de: "Die Anführungszeichen halten `ls -A` zusammen. `type la` antwortet mit ``la is aliased to `ls -A'``."
+            en: "The quotes keep `ls -A` together. `type la` answers ``la is aliased to `ls -A'``."
+        debrief:
+          de: "Aliase können auch andere Aliase enthalten: `la` wird zu `ls -A`, und das `ls` darin ist bei Debian selbst ein Alias – darum hat auch `la` Farben."
+          en: "Aliases can contain other aliases: `la` becomes `ls -A`, and the `ls` in it is an alias itself on Debian – that is why `la` has colours, too."
+        tests:
+          pass:
+            - run: alias la='ls -A'
+            - run: alias la="ls --almost-all"
+            - run: |
+                alias la='ls -A'
+                type la
+          fail:
+            - run: alias la=ls -A
+              feedback: 0
+            - run: alias la = 'ls -A'
+              feedback: 1
+            - run: alias la='ls -a'
+              feedback: 2
+
+      - id: unalias-ls
+        goal:
+          de: |
+            In Debian ist `ls` selbst ein Alias – `type ls` zeigt es. Entferne diesen Alias in deinem Terminal mit `unalias` und vergleiche: Danach zeigt `ls` keine Farben mehr. Ein neues Terminal (*Terminal → Shell neu starten*) hat den Alias wieder.
+          en: |
+            On Debian, `ls` itself is an alias – `type ls` shows it. Remove this alias in your terminal with `unalias` and compare: afterwards `ls` shows no colours any more. A new terminal (*Terminal → Restart shell*) has the alias again.
+        objectives:
+          - text: { de: "`ls` war in deinem Terminal ein Alias", en: "`ls` was an alias in your terminal" }
+            sticky: true
+            check: shell_alias ls >/dev/null
+          - text: { de: "`ls` ist kein Alias mehr", en: "`ls` is no longer an alias" }
+            check: shell_eval '! [[ -v BASH_ALIASES[ls] ]]'
+        feedback:
+          - when: shell_alias_is ls ''
+            de: "`ls` ist jetzt ein leerer Alias – damit tut `ls` gar nichts mehr."
+            en: "`ls` is an empty alias now – so `ls` does nothing at all any more."
+          - when: shell_alias ls >/dev/null && last_cmd_matches '^[[:space:]]*unset[[:space:]]+(-[fv][[:space:]]+)?ls[[:space:]]*$'
+            de: "`unset` entfernt Variablen und Funktionen. `ls` ist aber ein Alias – und darum noch da."
+            en: "`unset` removes variables and functions. But `ls` is an alias – so it is still there."
+        hints:
+          - de: "`type ls` zeigt, wofür der Alias steht. `alias` allein listet alle Aliase auf."
+            en: "`type ls` shows what the alias stands for. `alias` alone lists all aliases."
+          - de: "`unalias` bekommt den Namen des Alias; `help unalias` erklärt den Befehl."
+            en: "`unalias` gets the name of the alias; `help unalias` explains the command."
+          - de: "`unalias ls`, danach `type ls` und `ls`."
+            en: "`unalias ls`, then `type ls` and `ls`."
+        solution:
+          commands: |
+            type ls
+            unalias ls
+            type ls
+            ls
+          note:
+            de: "Nach `unalias ls` startet `ls` direkt das Programm, und `type ls` zeigt seinen Pfad `/usr/bin/ls`. Ohne `--color=auto` gibt es keine Farben."
+            en: "After `unalias ls`, `ls` starts the program directly, and `type ls` shows its path `/usr/bin/ls`. Without `--color=auto` there are no colours."
+        debrief:
+          de: "Für einen einzigen Aufruf musst du den Alias nicht entfernen: `\\ls` oder `command ls` umgehen ihn. Den Alias `ls` holt sich jedes neue Terminal aus `~/.bashrc` zurück."
+          en: "For a single call you do not have to remove the alias: `\\ls` or `command ls` bypass it. Every new terminal gets the alias `ls` back from `~/.bashrc`."
+        tests:
+          pass:
+            - steps:
+                - { interactive: true, run: type ls }
+                - { interactive: true, run: unalias ls }
+            - steps:
+                - { interactive: true, run: alias }
+                - { interactive: true, run: "unalias -a; ls" }
+          fail:
+            - run: unalias ls
+              feedback: none
+            - steps:
+                - { interactive: true, run: type ls }
+                - { interactive: true, run: unset ls }
+              feedback: 1
+            - steps:
+                - { interactive: true, run: type ls }
+                - { interactive: true, run: "alias ls=''" }
+              feedback: 0
+
+      - id: permanent-la
+        goal:
+          de: |
+            Mach den Alias `la` dauerhaft: Schreibe die Zeile `alias la='ls -A'` in die Datei `~/.bash_aliases` – mit `nano` oder mit `echo` und `>>`. Starte dann die Shell neu und prüfe mit `type la`.
+          en: |
+            Make the alias `la` permanent: write the line `alias la='ls -A'` into the file `~/.bash_aliases` – with `nano` or with `echo` and `>>`. Then restart the shell and check with `type la`.
+        setup: |
+          drop_everywhere '^[[:space:]]*alias[[:space:]]+la([[:space:]]|=)'
+          keep_aliases
+        objectives:
+          - text: { de: "In einem neuen Terminal ist `la` ein Alias für `ls -A`", en: "In a new terminal, `la` is an alias for `ls -A`" }
+            check: la_ok "$(new_alias la)"
+          - text: { de: "Neue Terminals starten ohne Fehlermeldung und behalten alle bisherigen Einstellungen", en: "New terminals start without an error message and keep all earlier settings" }
+            check: new_shell_clean && rc_kept
+        feedback:
+          - when: rc_has '^[[:space:]]*alias[[:space:]]+la=ls[[:space:]]'
+            de: "In der Datei steht `alias la=ls -A` ohne Anführungszeichen: Die Shell hat sie entfernt, bevor `echo` die Zeile bekam."
+            en: "The file says `alias la=ls -A` without quotes: the shell removed them before `echo` got the line."
+          - when: rc_has '^[[:space:]]*alias[[:space:]]+la[[:space:]]+='
+            de: "In der Datei stehen Leerzeichen um das `=`."
+            en: "The file has spaces around the `=`."
+          - when: grep -qsE '^[[:space:]]*alias[[:space:]]+la=' "$LL_HOME/.bash_alias" "$LL_HOME/bash_aliases"
+            de: "Die Zeile steht in einer Datei mit anderem Namen – `~/.bashrc` liest nur `~/.bash_aliases`."
+            en: "The line is in a file with a different name – `~/.bashrc` only reads `~/.bash_aliases`."
+          - when: '! rc_kept'
+            de: "Neuen Terminals fehlt jetzt etwas, das vorher da war: der Alias `ls`, `~/bin` in `PATH` oder ein früherer Alias. Das passiert, wenn `>` eine Startdatei überschreibt, statt mit `>>` etwas anzuhängen."
+            en: "New terminals now lack something they had before: the alias `ls`, `~/bin` in `PATH` or an earlier alias. That happens when `>` overwrites a startup file instead of `>>` appending to it."
+        hints:
+          - de: "`cat ~/.bash_aliases` zeigt, was in der Datei steht. Gibt es sie noch nicht, legt `>>` oder `nano` sie an."
+            en: "`cat ~/.bash_aliases` shows what is in the file. If it does not exist yet, `>>` or `nano` creates it."
+          - de: "Mit `echo` schützt du die ganze Zeile mit doppelten Anführungszeichen, damit die einfachen darin erhalten bleiben."
+            en: "With `echo`, protect the whole line with double quotes so that the single quotes inside it survive."
+          - de: "`echo \"alias la='ls -A'\" >> ~/.bash_aliases`, dann *Terminal → Shell neu starten* und `type la`."
+            en: "`echo \"alias la='ls -A'\" >> ~/.bash_aliases`, then *Terminal → Restart shell* and `type la`."
+        solution:
+          commands: |
+            echo "alias la='ls -A'" >> ~/.bash_aliases
+            cat ~/.bash_aliases
+            type la
+          note:
+            de: "Die doppelten Anführungszeichen schützen die Zeile mitsamt den einfachen. Vor `type la` startest du die Shell neu. Mit `nano ~/.bash_aliases` geht es genauso."
+            en: "The double quotes protect the line including the single quotes. Restart the shell before `type la`. `nano ~/.bash_aliases` works just as well."
+        debrief:
+          de: "Prüfe nach jeder Änderung an einer Startdatei ein neues Terminal: Ein Fehler darin erscheint sonst erst beim nächsten Anmelden. Aliase direkt in `~/.bashrc` funktionieren auch – die eigene Datei hält sie nur übersichtlich."
+          en: "Check a new terminal after every change to a startup file: otherwise a mistake in it only shows up at the next login. Aliases directly in `~/.bashrc` work, too – their own file just keeps them tidy."
+        tests:
+          pass:
+            - run: echo "alias la='ls -A'" >> ~/.bash_aliases
+            - run: printf '%s\n' "alias la='ls --almost-all'" >> ~/.bash_aliases
+            - run: |
+                cat >> ~/.bashrc <<'EOF'
+                alias la='ls -A'
+                EOF
+          fail:
+            - run: echo alias la='ls -A' >> ~/.bash_aliases
+              feedback: 0
+            - run: echo "alias la = 'ls -A'" >> ~/.bash_aliases
+              feedback: 1
+            - run: echo "alias la='ls -A'" >> ~/.bash_alias
+              feedback: 2
+            # > instead of >>: the alias ll that was in the file is gone
+            - before: |
+                echo "alias ll='ls -l'" >> {home}/.bash_aliases
+                chown {user}: {home}/.bash_aliases
+              run: echo "alias la='ls -A'" > ~/.bash_aliases
+              feedback: 3
+
+      - id: today
+        goal:
+          de: |
+            Richte einen dauerhaften Befehl `today` ein, der das heutige Datum in der Form `2026-12-19` ausgibt (`date +%F`). Er soll in neuen Terminals und auch in deinem jetzigen Terminal funktionieren.
+          en: |
+            Set up a permanent command `today` that prints today's date in the form `2026-12-19` (`date +%F`). It should work in new terminals and in your current terminal, too.
+        setup: |
+          # functions first: drop_everywhere then removes a ~/.bash_profile
+          # that is left empty
+          while read -r f; do drop_function "$f" today; done < <(env_rc_files)
+          drop_everywhere '^[[:space:]]*alias[[:space:]]+today([[:space:]]|=)'
+          remove "$LL_HOME/bin/today"
+          keep_aliases
+        objectives:
+          - text: { de: "In einem neuen Terminal gibt `today` das Datum aus", en: "In a new terminal, `today` prints the date" }
+            check: '[ "$(new_shell today)" = "$(date +%F)" ]'
+          - text: { de: "Dein jetziges Terminal kennt `today`", en: "Your current terminal knows `today`" }
+            check: today_here
+          - text: { de: "Neue Terminals starten ohne Fehlermeldung und behalten alle bisherigen Einstellungen", en: "New terminals start without an error message and keep all earlier settings" }
+            check: new_shell_clean && rc_kept
+        feedback:
+          - when: rc_has '^[[:space:]]*alias[[:space:]]+today=date[[:space:]]'
+            de: "In einer Startdatei steht `alias today=date +%F` ohne Anführungszeichen – darum steht `today` nur für `date`."
+            en: "A startup file says `alias today=date +%F` without quotes – that is why `today` stands for just `date`."
+          - when: '! rc_kept'
+            de: "Neuen Terminals fehlt jetzt etwas, das vorher da war: der Alias `ls`, `~/bin` in `PATH` oder ein früherer Alias. Das passiert, wenn `>` eine Startdatei überschreibt, statt mit `>>` etwas anzuhängen."
+            en: "New terminals now lack something they had before: the alias `ls`, `~/bin` in `PATH` or an earlier alias. That happens when `>` overwrites a startup file instead of `>>` appending to it."
+          - when: '[ "$(new_shell today)" = "$(date +%F)" ] && ! today_here'
+            de: "Neue Terminals kennen `today`, dein jetziges Terminal aber noch nicht: Es hat seine Startdateien vor deiner Änderung gelesen."
+            en: "New terminals know `today`, but your current terminal does not yet: it read its startup files before your change."
+          - when: today_here && [ "$(new_shell today)" != "$(date +%F)" ]
+            de: "`today` gibt es nur in diesem Terminal – in keiner Startdatei steht es."
+            en: "`today` only exists in this terminal – it is not in any startup file."
+        hints:
+          - de: "Zwei Teile: eine Zeile in `~/.bash_aliases` für neue Terminals, und dasselbe in deinem jetzigen Terminal – von Hand oder durch einen Neustart der Shell."
+            en: "Two parts: a line in `~/.bash_aliases` for new terminals, and the same in your current terminal – by hand or by restarting the shell."
+          - de: "Die Zeile hat dieselbe Form wie bei `la` – mit dem Befehl `date +%F` in einfachen Anführungszeichen."
+            en: "The line has the same form as for `la` – with the command `date +%F` in single quotes."
+          - de: "`echo \"alias today='date +%F'\" >> ~/.bash_aliases`, dann *Terminal → Shell neu starten* und `today`."
+            en: "`echo \"alias today='date +%F'\" >> ~/.bash_aliases`, then *Terminal → Restart shell* and `today`."
+        solution:
+          commands: |
+            echo "alias today='date +%F'" >> ~/.bash_aliases
+            today
+          note:
+            de: "Zwischen den beiden Zeilen startest du die Shell neu, damit dein Terminal die Datei liest. Eine Funktion `today() { date +%F; }` in `~/.bashrc` oder ein Programm `~/bin/today` zählen genauso."
+            en: "Between the two lines, restart the shell so that your terminal reads the file. A function `today() { date +%F; }` in `~/.bashrc` or a program `~/bin/today` count just the same."
+        debrief:
+          de: "`date +%F` ist praktisch für Dateinamen: `cp notes.txt notes-$(today).txt` geht im Terminal – in Skripten nicht, denn die kennen keine Aliase. Dort schreibst du `$(date +%F)`."
+          en: "`date +%F` is handy for file names: `cp notes.txt notes-$(today).txt` works in the terminal – not in scripts, because they know no aliases. There you write `$(date +%F)`."
+        tests:
+          pass:
+            - steps:
+                - run: echo "alias today='date +%F'" >> ~/.bash_aliases
+                - { interactive: true, run: today }
+            - steps:
+                - run: echo 'today() { date +%F; }' >> ~/.bashrc
+                - { interactive: true, run: type today }
+            - run: |
+                alias today='date +%F'
+                echo "alias today='date +%F'" >> ~/.bashrc
+          fail:
+            - run: echo alias today='date +%F' >> ~/.bash_aliases
+              feedback: 0
+            - run: echo "alias today='date +%F'" >> ~/.bash_aliases
+              feedback: 2
+            - run: alias today='date +%F'
+              feedback: 3
+            # > instead of >>: the alias la that was in the file is gone
+            - before: |
+                echo "alias la='ls -A'" >> {home}/.bash_aliases
+                chown {user}: {home}/.bash_aliases
+              run: |
+                echo "alias today='date +%F'" > ~/.bash_aliases
+                alias today='date +%F'
+              feedback: 1
+
+  # ---------------------------------------------------------------- 12.5 --
+  - id: startup
+    title:
+      de: Einstellungen dauerhaft speichern
+      en: Saving settings permanently
+    explain:
+      de: |
+        Beim Start liest bash **Startdateien** (englisch *startup files*). Welche, hängt von der Art der Shell ab:
+
+        | Datei | liest bash … | gilt für |
+        |---|---|---|
+        | `/etc/profile` | beim Anmelden (Login-Shell) | alle Benutzer |
+        | `~/.profile` | beim Anmelden | nur dich |
+        | `/etc/bash.bashrc` | in jeder interaktiven Shell | alle Benutzer |
+        | `~/.bashrc` | in jeder interaktiven Shell | nur dich |
+
+        Dein Terminal hier ist eine **Login-Shell**, und Debians `~/.profile` liest zusätzlich `~/.bashrc`. Faustregel: Umgebungsvariablen wie `PATH` gehören in `~/.profile`, Aliase und Einstellungen der Shell in `~/.bashrc`.
+
+        Eine Änderung gilt erst in neuen Shells. `source DATEI` (kurz `. DATEI`) liest eine Datei sofort in die laufende Shell ein:
+
+        ```
+        {user}@rootcamp:~$ echo "alias ..='cd ..'" >> ~/.bashrc
+        {user}@rootcamp:~$ source ~/.bashrc
+        {user}@rootcamp:~$ cd /usr/share
+        {user}@rootcamp:/usr/share$ ..
+        {user}@rootcamp:/usr$
+        ```
+      en: |
+        When it starts, bash reads **startup files**. Which ones depends on the kind of shell:
+
+        | File | bash reads it … | applies to |
+        |---|---|---|
+        | `/etc/profile` | at login (login shell) | all users |
+        | `~/.profile` | at login | only you |
+        | `/etc/bash.bashrc` | in every interactive shell | all users |
+        | `~/.bashrc` | in every interactive shell | only you |
+
+        Your terminal here is a **login shell**, and Debian's `~/.profile` also reads `~/.bashrc`. Rule of thumb: environment variables like `PATH` belong in `~/.profile`, aliases and settings of the shell in `~/.bashrc`.
+
+        A change only applies to new shells. `source FILE` (short: `. FILE`) reads a file into the running shell right away:
+
+        ```
+        {user}@rootcamp:~$ echo "alias ..='cd ..'" >> ~/.bashrc
+        {user}@rootcamp:~$ source ~/.bashrc
+        {user}@rootcamp:~$ cd /usr/share
+        {user}@rootcamp:/usr/share$ ..
+        {user}@rootcamp:/usr$
+        ```
+    more:
+      de: |
+        **Interaktiv, Login, beides?** *Interaktiv* ist eine Shell, in die du tippst. *Login-Shell* ist die erste Shell nach dem Anmelden – hier dein Terminal, auf einem Server die Shell nach `ssh`. Tippst du im Terminal `bash`, startet eine interaktive Shell, die keine Login-Shell ist: Sie liest nur `/etc/bash.bashrc` und `~/.bashrc`. Skripte lesen keine dieser Dateien. `shopt login_shell` zeigt, was die laufende Shell ist.
+
+        **Vorsicht mit `~/.bash_profile`:** Gibt es diese Datei, liest bash sie beim Anmelden *statt* `~/.profile` – dann liest bash auch `~/.bashrc` nicht mehr, und `~/bin` fehlt in `PATH`. Debian legt sie nicht an; lege sie auch selbst nicht an.
+
+        **Startdatei überschrieben?** `>` statt `>>` ersetzt den ganzen Inhalt. Debian legt jedem neuen Benutzer Kopien aus `/etc/skel` an: `cp /etc/skel/.profile ~/` (oder `.bashrc`) holt das Original zurück. Deine eigenen Zeilen hängst du danach wieder an.
+
+        **Andere Systeme:** Fedora und RHEL legen statt `~/.profile` eine `~/.bash_profile` an, die `~/.bashrc` einliest, und statt `/etc/bash.bashrc` gibt es dort `/etc/bashrc`. Das Prinzip ist dasselbe.
+
+        **Die Eingabeaufforderung** steht in der Shell-Variable `PS1`. `PS1='\A \w\$ '` am Ende von `~/.bashrc` zeigt zum Beispiel die Uhrzeit vor dem Verzeichnis.
+      en: |
+        **Interactive, login, both?** An *interactive* shell is one you type into. A *login shell* is the first shell after logging in – here your terminal, on a server the shell after `ssh`. If you type `bash` in the terminal, an interactive shell starts that is not a login shell: it only reads `/etc/bash.bashrc` and `~/.bashrc`. Scripts read none of these files. `shopt login_shell` shows what the running shell is.
+
+        **Careful with `~/.bash_profile`:** if this file exists, bash reads it at login *instead of* `~/.profile` – and so no longer reads `~/.bashrc` or adds `~/bin` to `PATH`. Debian does not create it; do not create it yourself either.
+
+        **Overwrote a startup file?** `>` instead of `>>` replaces the whole content. Debian gives every new user copies from `/etc/skel`: `cp /etc/skel/.profile ~/` (or `.bashrc`) brings back the original. Then append your own lines again.
+
+        **Other systems:** instead of `~/.profile`, Fedora and RHEL create a `~/.bash_profile` that reads `~/.bashrc`, and instead of `/etc/bash.bashrc` they have `/etc/bashrc`. The principle is the same.
+
+        **The prompt** is in the shell variable `PS1`. `PS1='\A \w\$ '` at the end of `~/.bashrc`, for example, shows the time in front of the directory.
+    glossary:
+      - term: startup file
+        de: "Startdatei – Datei mit Befehlen, die bash beim Start ausführt, z. B. `~/.bashrc` oder `~/.profile`. Darin stehen Aliase, Variablen und Einstellungen."
+        en: "A file with commands that bash runs when it starts, e.g. `~/.bashrc` or `~/.profile`. It holds aliases, variables and settings."
+      - term: login shell
+        de: "Login-Shell – die erste Shell nach dem Anmelden. Sie liest `/etc/profile` und `~/.profile`."
+        en: "The first shell after logging in. It reads `/etc/profile` and `~/.profile`."
+      - term: source
+        de: "Builtin, das eine Datei in der laufenden Shell ausführt (kurz: `.`). So gelten Änderungen an `~/.bashrc` sofort."
+        en: "A builtin that runs a file in the running shell (short: `.`). That way changes to `~/.bashrc` apply right away."
+    reference:
+      - { cmd: "source FILE", de: "führt FILE in der laufenden Shell aus (kurz: `. FILE`)", en: "runs FILE in the running shell (short: `. FILE`)" }
+      - { cmd: "~/.bashrc", de: "Aliase und Shell-Einstellungen für jedes interaktive Terminal", en: "aliases and shell settings for every interactive terminal" }
+      - { cmd: "~/.profile", de: "Umgebungsvariablen beim Anmelden, z. B. PATH", en: "environment variables at login, e.g. PATH" }
+    setup: |
+      env_tools
+    tasks:
+      - id: editor
+        goal:
+          de: |
+            Viele Programme lesen aus der Umgebungsvariable `EDITOR`, welchen Editor sie öffnen sollen. Sorge dafür, dass `EDITOR` in jedem neuen Terminal den Wert `nano` hat und exportiert ist – und lade die Einstellung mit `source` auch in dein jetziges Terminal.
+          en: |
+            Many programs look at the environment variable `EDITOR` to decide which editor to open. Make sure that `EDITOR` has the value `nano` and is exported in every new terminal – and load the setting into your current terminal with `source`, too.
+        setup: |
+          drop_everywhere '^[[:space:]]*(export[[:space:]]+)?EDITOR([[:space:]]*=|[[:space:]]*$)'
+          keep_aliases
+        objectives:
+          - text: { de: "In neuen Terminals ist `EDITOR=nano` exportiert", en: "In new terminals, `EDITOR=nano` is exported" }
+            check: '[ "$(new_shell "printenv EDITOR")" = nano ]'
+          - text: { de: "In deinem jetzigen Terminal ist `EDITOR=nano` exportiert", en: "In your current terminal, `EDITOR=nano` is exported" }
+            check: shell_var_is EDITOR nano && shell_var_exported EDITOR
+          - text: { de: "Neue Terminals starten ohne Fehlermeldung und behalten alle bisherigen Einstellungen", en: "New terminals start without an error message and keep all earlier settings" }
+            check: new_shell_clean && rc_kept
+        feedback:
+          - when: rc_has '^[[:space:]]*(export[[:space:]]+)?EDITOR([[:space:]]+=|=[[:space:]])'
+            de: "In einer Startdatei stehen Leerzeichen um das `=` bei `EDITOR`."
+            en: "A startup file has spaces around the `=` of `EDITOR`."
+          - when: test -f "$LL_HOME/.bash_profile" && ! rc_kept
+            de: "Es gibt jetzt eine `~/.bash_profile`: bash liest sie beim Anmelden *statt* `~/.profile`. Neue Terminals lesen darum `~/.bashrc` nicht mehr, und `~/bin` fehlt in ihrem `PATH`."
+            en: "There is a `~/.bash_profile` now: at login, bash reads it *instead of* `~/.profile`. So new terminals no longer read `~/.bashrc`, and `~/bin` is missing from their `PATH`."
+          - when: '! rc_kept'
+            de: "Neuen Terminals fehlt jetzt etwas, das vorher da war: der Alias `ls`, `~/bin` in `PATH` oder ein früherer Alias. Das passiert, wenn `>` eine Startdatei überschreibt, statt mit `>>` etwas anzuhängen."
+            en: "New terminals now lack something they had before: the alias `ls`, `~/bin` in `PATH` or an earlier alias. That happens when `>` overwrites a startup file instead of `>>` appending to it."
+          - when: '[ "$(new_var EDITOR)" = nano ] && ! new_exported EDITOR'
+            de: "In neuen Terminals hat `EDITOR` den Wert `nano`, ist aber nicht exportiert – Programme bekommen die Variable nicht."
+            en: "In new terminals `EDITOR` has the value `nano` but is not exported – programs do not get the variable."
+          - when: '[ "$(new_shell "printenv EDITOR")" = nano ] && ! { shell_var_is EDITOR nano && shell_var_exported EDITOR; }'
+            de: "Neue Terminals haben `EDITOR`, dein jetziges Terminal aber noch nicht: Es hat die Startdateien vor deiner Änderung gelesen."
+            en: "New terminals have `EDITOR`, but your current terminal does not yet: it read the startup files before your change."
+          - when: shell_var_is EDITOR nano && [ "$(new_var EDITOR)" != nano ]
+            de: "`EDITOR` gilt nur in diesem Terminal – in keiner Startdatei steht es."
+            en: "`EDITOR` only applies in this terminal – it is not in any startup file."
+        hints:
+          - de: "Gesucht ist eine Zeile in einer Startdatei, die `EDITOR` anlegt und exportiert – so wie du es in Lektion 1 im Terminal getan hast."
+            en: "You need a line in a startup file that creates and exports `EDITOR` – just as you did in the terminal in lesson 1."
+          - de: "Nach der Faustregel oben gehört die Zeile in `~/.profile`. Du hängst sie mit `echo '…' >>` an (zwei `>`: ein einzelnes ersetzt den ganzen Inhalt) oder schreibst sie mit `nano`. Danach liest `source ~/.profile` die Datei ein."
+            en: "According to the rule of thumb above, the line belongs in `~/.profile`. Append it with `echo '…' >>` (two `>`: a single one replaces the whole content) or write it with `nano`. Then `source ~/.profile` reads the file."
+          - de: "`echo 'export EDITOR=nano' >> ~/.profile`, dann `source ~/.profile` und `printenv EDITOR`. Hat `>` die Datei überschrieben, holt `cp /etc/skel/.profile ~/` Debians Original zurück."
+            en: "`echo 'export EDITOR=nano' >> ~/.profile`, then `source ~/.profile` and `printenv EDITOR`. If `>` overwrote the file, `cp /etc/skel/.profile ~/` brings back Debian's original."
+        solution:
+          commands: |
+            echo 'export EDITOR=nano' >> ~/.profile
+            source ~/.profile
+            printenv EDITOR
+          note:
+            de: "Die Zeile legt `EDITOR` an und exportiert sie; `source` führt `~/.profile` sofort aus. Die Zeile in `~/.bashrc` geht genauso."
+            en: "The line creates `EDITOR` and exports it; `source` runs `~/.profile` right away. The line in `~/.bashrc` works just as well."
+        debrief:
+          de: "`crontab -e` (Modul 22) öffnet jetzt gleich `nano`, statt erst zu fragen, welchen Editor du willst. Manche Programme lesen statt `EDITOR` die Variable `VISUAL` – wer sichergehen will, setzt beide."
+          en: "`crontab -e` (module 22) now opens `nano` right away instead of first asking which editor you want. Some programs read the variable `VISUAL` instead of `EDITOR` – to be safe, set both."
+        tests:
+          pass:
+            - run: |
+                echo 'export EDITOR=nano' >> ~/.profile
+                source ~/.profile
+            - steps:
+                - run: echo 'export EDITOR=nano' >> ~/.profile
+                - run: printenv EDITOR
+            - interactive: true
+              run: |
+                echo 'export EDITOR=nano' >> ~/.bashrc
+                source ~/.bashrc
+            - interactive: true
+              run: |
+                printf 'EDITOR=nano\nexport EDITOR\n' >> ~/.bashrc
+                . ~/.bashrc
+          fail:
+            - run: echo 'EDITOR = nano' >> ~/.bashrc
+              feedback: 0
+            - interactive: true
+              run: |
+                echo 'EDITOR=nano' >> ~/.bashrc
+                source ~/.bashrc
+              feedback: 3
+            - run: echo 'export EDITOR=nano' >> ~/.profile
+              feedback: 4
+            # (the setup of the next case removes this ~/.bash_profile again)
+            - run: |
+                echo 'export EDITOR=nano' > ~/.bash_profile
+                source ~/.bash_profile
+              feedback: 1
+            # > instead of >>: ~/.profile loses Debian's lines. Jump mode only
+            # (app mode skips cases with "before"): the next case puts the
+            # saved file back, so keep the two together.
+            - before: cp -p {home}/.profile /root/profile.keep
+              run: |
+                echo 'export EDITOR=nano' > ~/.profile
+                source ~/.profile
+              feedback: 2
+            - before: cat /root/profile.keep > {home}/.profile && rm /root/profile.keep
+              run: export EDITOR=nano
+              feedback: 5
+
+      - id: which-file
+        goal:
+          de: |
+            `~/envlab/question.txt` nennt einen Begriff. In welcher der vier Startdateien aus der Tabelle kommt er vor? Trage den Pfad der Datei ins Antwortfeld ein.
+
+            Werkzeuge, die helfen können: `cat`, `less`, `grep`.
+          en: |
+            `~/envlab/question.txt` names a term. In which of the four startup files from the table does it appear? Enter the path of the file in the answer field.
+
+            Tools that may help: `cat`, `less`, `grep`.
+        setup: |
+          cands=()
+          for t in HISTCONTROL dircolors lesspipe .local/bin umask /usr/local/games profile.d command_not_found_handle SUDO_USER; do
+            [ "$(startup_with "$t" | wc -l)" -eq 1 ] && cands+=("$t")
+          done
+          t=$(rand_pick "${cands[@]}")
+          state_set env-term "$t"
+          printf 'Which of the four startup files mentions %s?\n' "$t" | put_file "$LL_HOME/envlab/question.txt"
+        objectives:
+          - text: { de: "Pfad der Startdatei", en: "Path of the startup file" }
+            answer: true
+            check: answer_is_startup $(startup_with "$(state_get env-term)")
+        feedback:
+          - when: answer_is_startup /etc/profile /etc/bash.bashrc "$LL_HOME/.profile" "$LL_HOME/.bashrc"
+            de: "Das ist eine der vier Startdateien, aber der Begriff kommt in ihr nicht vor."
+            en: "That is one of the four startup files, but the term does not appear in it."
+          - when: answer_is profile bash.bashrc etc/profile etc/bash.bashrc
+            de: "Das ist noch kein vollständiger Pfad – der fängt mit `/` oder `~/` an."
+            en: "That is not a full path yet – one starts with `/` or `~/`."
+        hints:
+          - de: "Den Begriff zeigt `cat ~/envlab/question.txt`. Die vier Dateien stehen in der Tabelle oben."
+            en: "`cat ~/envlab/question.txt` shows the term. The four files are in the table above."
+          - de: "`grep` kann mehrere Dateien auf einmal durchsuchen und schreibt dann vor jeden Treffer den Namen der Datei."
+            en: "`grep` can search several files at once and then writes the name of the file in front of every match."
+          - de: "`grep BEGRIFF /etc/profile /etc/bash.bashrc ~/.profile ~/.bashrc`"
+            en: "`grep TERM /etc/profile /etc/bash.bashrc ~/.profile ~/.bashrc`"
+        solution:
+          commands: |
+            cat ~/envlab/question.txt
+            grep -F umask /etc/profile /etc/bash.bashrc ~/.profile ~/.bashrc
+          note:
+            de: "Setze den Begriff aus deiner Frage ein (hier als Beispiel `umask`). `-F` sucht den Text wörtlich; der Dateiname vor dem `:` ist die Antwort, hier `/home/{user}/.profile`."
+            en: "Use the term from your question (here `umask` as an example). `-F` searches for the text literally; the file name before the `:` is the answer, here `/home/{user}/.profile`."
+        debrief:
+          de: "Die Dateien in `/etc` gelten für alle Benutzer und gehören root; ändern würdest du sie nur als Administrator. Deine eigenen Einstellungen gehören in die Dateien in deinem Home-Verzeichnis."
+          en: "The files in `/etc` apply to all users and belong to root; you would only change them as an administrator. Your own settings belong in the files in your home directory."
+        tests:
+          pass:
+            - answer_cmd: startup_with "$(state_get env-term)"
+            - run: grep -F "$(cut -d' ' -f8 ~/envlab/question.txt | tr -d '?')" /etc/profile /etc/bash.bashrc ~/.profile ~/.bashrc
+              answer_cmd: startup_with "$(state_get env-term)" | sed "s#^{home}/#~/#"
+          fail:
+            - answer_cmd: |
+                for f in /etc/profile /etc/bash.bashrc {home}/.profile {home}/.bashrc; do
+                  grep -qF -- "$(state_get env-term)" "$f" || { echo "$f"; break; }
+                done
+              feedback: 0
+            - answer: profile
+              feedback: 1
+            - answer: ~/.bash_aliases
+              feedback: none
+
+      - id: path-permanent
+        goal:
+          de: |
+            `todo` soll in jedem neuen Terminal mit seinem Namen starten, ohne dass du es kopierst: Nimm `~/envlab/tools` dauerhaft in `PATH` auf – und auch in dein jetziges Terminal.
+          en: |
+            `todo` should start by its name in every new terminal without you copying it: add `~/envlab/tools` to `PATH` permanently – and to your current terminal, too.
+        setup: |
+          drop_everywhere 'envlab/tools'
+          keep_aliases
+        objectives:
+          - text: { de: "In neuen Terminals enthält `PATH` das Verzeichnis `~/envlab/tools`", en: "In new terminals, `PATH` contains the directory `~/envlab/tools`" }
+            check: new_path_has "$LL_HOME/envlab/tools"
+          - text: { de: "In neuen Terminals enthält `PATH` weiterhin `/usr/bin`", en: "In new terminals, `PATH` still contains `/usr/bin`" }
+            check: new_path_has /usr/bin
+          - text: { de: "Dein jetziges Terminal hat `~/envlab/tools` in `PATH`", en: "Your current terminal has `~/envlab/tools` in `PATH`" }
+            check: shell_path_has "$LL_HOME/envlab/tools" && shell_path_has /usr/bin
+          - text: { de: "Neue Terminals starten ohne Fehlermeldung und behalten alle bisherigen Einstellungen", en: "New terminals start without an error message and keep all earlier settings" }
+            check: new_shell_clean && rc_kept
+        feedback:
+          - when: '[ -n "$(new_var PATH)" ] && ! new_path_has /usr/bin'
+            de: "In neuen Terminals fehlt `/usr/bin` in `PATH`: Dort fände die Shell Befehle wie `ls` nicht mehr."
+            en: "In new terminals, `/usr/bin` is missing from `PATH`: the shell would no longer find commands like `ls` there."
+          - when: new_var PATH | tr ':' '\n' | grep -q 'envlab/tools' && ! new_path_has "$LL_HOME/envlab/tools"
+            de: "In neuen Terminals steht in `PATH` ein Eintrag mit `envlab/tools`, aber nicht der Pfad `{home}/envlab/tools`."
+            en: "In new terminals, `PATH` has an entry with `envlab/tools`, but not the path `{home}/envlab/tools`."
+          - when: test -f "$LL_HOME/.bash_profile" && ! rc_kept
+            de: "Es gibt jetzt eine `~/.bash_profile`: bash liest sie beim Anmelden *statt* `~/.profile`. Neue Terminals lesen darum `~/.bashrc` nicht mehr, und `~/bin` fehlt in ihrem `PATH`."
+            en: "There is a `~/.bash_profile` now: at login, bash reads it *instead of* `~/.profile`. So new terminals no longer read `~/.bashrc`, and `~/bin` is missing from their `PATH`."
+          - when: '! rc_kept'
+            de: "Neuen Terminals fehlt jetzt etwas, das vorher da war: der Alias `ls`, `~/bin` in `PATH` oder ein früherer Alias. Das passiert, wenn `>` eine Startdatei überschreibt, statt mit `>>` etwas anzuhängen."
+            en: "New terminals now lack something they had before: the alias `ls`, `~/bin` in `PATH` or an earlier alias. That happens when `>` overwrites a startup file instead of `>>` appending to it."
+          - when: new_path_has "$LL_HOME/envlab/tools" && new_path_has /usr/bin && ! shell_path_has "$LL_HOME/envlab/tools"
+            de: "Neue Terminals finden `todo`, dein jetziges Terminal aber noch nicht: Es hat die Startdateien vor deiner Änderung gelesen."
+            en: "New terminals find `todo`, but your current terminal does not yet: it read the startup files before your change."
+        hints:
+          - de: "Die Zeile aus Lektion 3, die `PATH` verlängert, kommt jetzt in eine Startdatei. Nach der Tabelle oben passt `~/.profile`."
+            en: "The line from lesson 3 that extends `PATH` now goes into a startup file. According to the table above, `~/.profile` fits."
+          - de: "Mit `echo` schützt du die Zeile mit einfachen Anführungszeichen: Dann landen `$PATH` und `$HOME` als Text in der Datei und werden erst beim Start eingesetzt. Danach `source ~/.profile`."
+            en: "With `echo`, protect the line with single quotes: then `$PATH` and `$HOME` end up in the file as text and are only inserted at startup. Then `source ~/.profile`."
+          - de: "`echo 'PATH=\"$PATH:$HOME/envlab/tools\"' >> ~/.profile`, dann `source ~/.profile`. Findet die Shell danach nichts mehr, repariert `PATH=/usr/local/bin:/usr/bin:/bin` das Terminal; hat `>` die Datei überschrieben, holt `cp /etc/skel/.profile ~/` Debians Original zurück."
+            en: "`echo 'PATH=\"$PATH:$HOME/envlab/tools\"' >> ~/.profile`, then `source ~/.profile`. If the shell finds nothing any more afterwards, `PATH=/usr/local/bin:/usr/bin:/bin` repairs the terminal; if `>` overwrote the file, `cp /etc/skel/.profile ~/` brings back Debian's original."
+        solution:
+          commands: |
+            echo 'PATH="$PATH:$HOME/envlab/tools"' >> ~/.profile
+            source ~/.profile
+            type todo
+          note:
+            de: "Die einfachen Anführungszeichen schreiben die Zeile unverändert in die Datei; erst beim Start setzt die Shell `$PATH` und `$HOME` ein. `source` führt `~/.profile` sofort aus. Die Zeile in `~/.bashrc` geht genauso."
+            en: "The single quotes write the line into the file unchanged; only at startup does the shell insert `$PATH` and `$HOME`. `source` runs `~/.profile` right away. The line in `~/.bashrc` works just as well."
+        debrief:
+          de: "Hast du `todo` in Lektion 3 nach `~/bin` kopiert, findet die Shell jetzt zwei – und nimmt das aus `~/bin`, weil es weiter vorn in `PATH` steht. `type -a todo` zeigt beide."
+          en: "If you copied `todo` to `~/bin` in lesson 3, the shell now finds two – and takes the one from `~/bin` because it is further to the front in `PATH`. `type -a todo` shows both."
+        tests:
+          pass:
+            - steps:
+                - run: echo 'PATH="$PATH:$HOME/envlab/tools"' >> ~/.profile
+                - run: todo
+            - interactive: true
+              run: |
+                echo 'export PATH=$PATH:~/envlab/tools' >> ~/.bashrc
+                source ~/.bashrc
+            - run: |
+                printf '%s\n' 'PATH="$HOME/envlab/tools:$PATH"' >> ~/.profile
+                source ~/.profile
+          fail:
+            - run: echo 'PATH=$HOME/envlab/tools' >> ~/.profile
+              feedback: 0
+            - run: echo 'PATH=$PATH:/envlab/tools' >> ~/.profile
+              feedback: 1
+            - run: echo 'PATH=$PATH:$HOME/envlab/tools' >> ~/.profile
+              feedback: 4
+            # (the setup of the next case removes this ~/.bash_profile again)
+            - run: |
+                echo 'PATH="$PATH:$HOME/envlab/tools"' > ~/.bash_profile
+                source ~/.bash_profile
+              feedback: 2
+            # > instead of >>: ~/.profile loses Debian's lines. Jump mode only
+            # (app mode skips cases with "before"): the next case puts the
+            # saved file back, so keep the two together.
+            - before: cp -p {home}/.profile /root/profile.keep
+              run: |
+                echo 'PATH="$PATH:$HOME/envlab/tools"' > ~/.profile
+                source ~/.profile
+              feedback: 3
+            - before: cat /root/profile.keep > {home}/.profile && rm /root/profile.keep
+              run: PATH=$PATH:$HOME/envlab/tools
+              feedback: none
+
+  # ---------------------------------------------------------------- 12.6 --
+  - id: history
+    title:
+      de: Frühere Befehle wiederverwenden
+      en: Reusing earlier commands
+    explain:
+      de: |
+        Die Shell merkt sich deine Befehle in der **History** – [[↑]], `history` und `!NUMMER` kennst du aus Modul 1. Statt Befehle neu zu tippen, holst du sie so zurück:
+
+        | Eingabe | wiederholt … |
+        |---|---|
+        | `!!` | den letzten Befehl |
+        | `!42` | den Befehl mit der Nummer 42 aus `history` |
+        | [[Ctrl+R]] | den letzten Befehl, der den Text enthält, den du danach tippst |
+
+        Bevor `!!` oder `!42` laufen, zeigt die Shell den fertigen Befehl:
+
+        ```
+        {user}@rootcamp:~$ ls /nothing
+        ls: cannot access '/nothing': No such file or directory
+        {user}@rootcamp:~$ !!
+        ls /nothing
+        ls: cannot access '/nothing': No such file or directory
+        ```
+
+        Bei [[Ctrl+R]] springt jedes weitere [[Ctrl+R]] zum nächstälteren Treffer, [[Enter]] führt ihn aus, [[Ctrl+C]] bricht ab. Wie viele Befehle die Shell sich merkt, steht in der Shell-Variable `HISTSIZE`. Debians `~/.bashrc` setzt außerdem `HISTCONTROL=ignoreboth`: Befehle mit einem Leerzeichen vorn und direkte Wiederholungen landen nicht in der History.
+      en: |
+        The shell remembers your commands in the **history** – you know [[↑]], `history` and `!NUMBER` from module 1. Instead of typing commands again, you bring them back like this:
+
+        | Input | repeats … |
+        |---|---|
+        | `!!` | the last command |
+        | `!42` | the command with number 42 from `history` |
+        | [[Ctrl+R]] | the last command that contains the text you type next |
+
+        Before `!!` or `!42` run, the shell shows the finished command:
+
+        ```
+        {user}@rootcamp:~$ ls /nothing
+        ls: cannot access '/nothing': No such file or directory
+        {user}@rootcamp:~$ !!
+        ls /nothing
+        ls: cannot access '/nothing': No such file or directory
+        ```
+
+        With [[Ctrl+R]], each further [[Ctrl+R]] jumps to the next older match, [[Enter]] runs it, [[Ctrl+C]] cancels. How many commands the shell remembers is in the shell variable `HISTSIZE`. Debian's `~/.bashrc` also sets `HISTCONTROL=ignoreboth`: commands with a space in front and direct repeats do not go into the history.
+    more:
+      de: |
+        **Die History-Datei:** Beim Beenden hängt die Shell ihre Befehle an `~/.bash_history` an (`shopt -s histappend` in `~/.bashrc`); eine neue Shell liest die Datei beim Start. `HISTFILESIZE` begrenzt, wie viele Zeilen die Datei behält. `history -a` schreibt sofort, `history -r` liest die Datei neu ein.
+
+        **Mehr Abkürzungen:** `!$` setzt das letzte Wort des vorigen Befehls ein – praktisch nach `mkdir -p ~/very/long/path` für `cd !$`. `!ls` wiederholt den letzten Befehl, der mit `ls` begann.
+
+        **Ein Ausrufezeichen im Text:** In doppelten Anführungszeichen sucht die Shell nach `!` in der History: `echo "Hello!world"` meldet `event not found`. In einfachen Anführungszeichen passiert das nicht.
+
+        **Geheimes nie in die History:** Ein Passwort auf der Befehlszeile landet in `~/.bash_history`. Ein Leerzeichen vor dem Befehl verhindert das bei Debians Einstellung – besser ist, Passwörter gar nicht erst auf die Befehlszeile zu schreiben.
+      en: |
+        **The history file:** when it ends, the shell appends its commands to `~/.bash_history` (`shopt -s histappend` in `~/.bashrc`); a new shell reads the file when it starts. `HISTFILESIZE` limits how many lines the file keeps. `history -a` writes right away, `history -r` reads the file again.
+
+        **More shortcuts:** `!$` inserts the last word of the previous command – handy after `mkdir -p ~/very/long/path` for `cd !$`. `!ls` repeats the last command that started with `ls`.
+
+        **An exclamation mark in text:** inside double quotes the shell looks up `!` in the history: `echo "Hello!world"` reports `event not found`. Inside single quotes this does not happen.
+
+        **Never put secrets into the history:** a password on the command line ends up in `~/.bash_history`. With Debian's settings, a space in front of the command prevents that – it is better not to put passwords on the command line at all.
+    reference:
+      - { cmd: "history", de: "zeigt die History mit Nummern", en: "shows the history with numbers" }
+      - { cmd: "!!", de: "wiederholt den letzten Befehl", en: "repeats the last command" }
+      - { cmd: "!N", de: "wiederholt Befehl Nummer N", en: "repeats command number N" }
+      - { cmd: "Ctrl+R", de: "sucht rückwärts in der History", en: "searches backwards in the history" }
+      - { cmd: "HISTSIZE", de: "wie viele Befehle die Shell sich merkt", en: "how many commands the shell remembers" }
+      - { cmd: "HISTTIMEFORMAT='%F %T '", de: "`history` zeigt Datum und Uhrzeit vor jedem Befehl", en: "`history` shows the date and time in front of every command" }
+    setup: |
+      env_tools
+    tasks:
+      - id: repeat-last
+        goal:
+          de: |
+            Hänge mit `date +%T >> ~/envlab/times.txt` die Uhrzeit an eine Datei an. Wiederhole den Befehl danach zweimal mit `!!`, sodass die Datei drei Zeilen hat. Achte darauf, was die Shell nach `!!` als Erstes ausgibt.
+          en: |
+            Append the time to a file with `date +%T >> ~/envlab/times.txt`. Then repeat the command twice with `!!`, so that the file has three lines. Watch what the shell prints first after `!!`.
+        setup: |
+          remove "$LL_HOME/envlab/times.txt"
+        objectives:
+          - text: { de: "`~/envlab/times.txt` hat drei Zeilen mit je einer Uhrzeit", en: "`~/envlab/times.txt` has three lines with a time each" }
+            check: |
+              f=$LL_HOME/envlab/times.txt
+              changed_since_task "$f" && line_count_is "$f" 3 && ! grep -vqE '^[0-9]{2}:[0-9]{2}:[0-9]{2}$' "$f"
+        feedback:
+          - when: test -f "$LL_HOME/envlab/times.txt" && grep -vqE '^[0-9]{2}:[0-9]{2}:[0-9]{2}$' "$LL_HOME/envlab/times.txt"
+            de: "In `times.txt` steht eine Zeile, die nicht nur aus der Uhrzeit besteht – so wie die Ausgabe von `date` ohne `+%T`."
+            en: "`times.txt` contains a line that is more than just the time – like the output of `date` without `+%T`."
+          - when: test -f "$LL_HOME/envlab/times.txt" && [ "$(wc -l < "$LL_HOME/envlab/times.txt")" -gt 3 ]
+            de: "`times.txt` hat schon mehr als drei Zeilen."
+            en: "`times.txt` already has more than three lines."
+        hints:
+          - de: "`!!` steht für den letzten Befehl. Tippe es allein und drücke [[Enter]]."
+            en: "`!!` stands for the last command. Type it on its own and press [[Enter]]."
+          - de: "Tippe zwischendurch keinen anderen Befehl – sonst wiederholt `!!` diesen. Schau dir die Datei erst am Ende mit `cat` an."
+            en: "Do not type any other command in between – otherwise `!!` repeats that one. Look at the file with `cat` only at the end."
+          - de: "Zu viele Zeilen? `rm ~/envlab/times.txt` und noch einmal von vorn."
+            en: "Too many lines? `rm ~/envlab/times.txt` and start over."
+        solution:
+          commands: |
+            date +%T >> ~/envlab/times.txt
+            !!
+            !!
+            cat ~/envlab/times.txt
+          note:
+            de: "Vor jeder Wiederholung zeigt die Shell den Befehl, den sie aus `!!` gemacht hat. Mit [[↑]] und [[Enter]] kommst du zum selben Ergebnis."
+            en: "Before each repeat, the shell shows the command it made from `!!`. [[↑]] and [[Enter]] lead to the same result."
+        debrief:
+          de: "Besonders praktisch ist `!!`, wenn einem Befehl etwas fehlt: `sudo !!` wiederholt den letzten Befehl mit Administratorrechten (Modul 13). Die angezeigte Zeile ist dein Kontrollblick, was gerade läuft."
+          en: "`!!` is especially handy when something is missing from a command: `sudo !!` repeats the last command with administrator rights (module 13). The line it shows is your check of what is running."
+        tests:
+          pass:
+            - run: |
+                date +%T >> ~/envlab/times.txt
+                date +%T >> ~/envlab/times.txt
+                date +%T >> ~/envlab/times.txt
+            - run: for i in 1 2 3; do date +%T >> ~/envlab/times.txt; done
+          fail:
+            - run: for i in 1 2 3 4; do date +%T >> ~/envlab/times.txt; done
+              feedback: 1
+            - run: for i in 1 2 3; do date >> ~/envlab/times.txt; done
+              feedback: 0
+            - run: date +%T >> ~/envlab/times.txt
+              feedback: none
+
+      - id: search
+        goal:
+          de: |
+            In deiner History-Datei `~/.bash_history` steht ein langer Befehl, der die Termine (*deadlines*) aus `~/envlab/notes.txt` in eine Datei schreibt. Starte die Shell neu, damit sie die History-Datei einliest. Hole den Befehl dann mit [[Ctrl+R]] zurück und führe ihn noch einmal aus.
+          en: |
+            Your history file `~/.bash_history` contains a long command that writes the deadlines from `~/envlab/notes.txt` into a file. Restart the shell so that it reads the history file. Then bring the command back with [[Ctrl+R]] and run it once more.
+        setup: |
+          printf '%s\n' "Notes from the team meeting" "Deadline for the report: Friday" "Lunch with Sam on Tuesday" "deadline for the backup test: next month" "The new printer arrives on Monday" "DEADLINE: renew the domain in March" | put_file "$LL_HOME/envlab/notes.txt"
+          remove "$LL_HOME"/envlab/deadlines*.txt
+          # the same code on "Re-prepare task": an older copy of the command
+          # that the running shell adds to the history file stays the right one
+          c=$(state_get env-hcode)
+          [[ "$c" =~ ^[A-Z0-9]{4}$ ]] || c=$(rand_code 4)
+          state_set env-hcode "$c"
+          h=$LL_HOME/.bash_history
+          if [ -L "$h" ] || { [ -e "$h" ] && [ ! -f "$h" ]; }; then remove "$h"; fi
+          [ -e "$h" ] || put_file "$h" 600 </dev/null
+          drop_lines "$h" 'deadlines-[A-Z0-9]+\.txt'
+          [ "$(stat -c %U -- "$h")" = "$LL_USER" ] && printf '%s\n' "grep -i -n deadline ~/envlab/notes.txt > ~/envlab/deadlines-$c.txt" >> "$h"
+        objectives:
+          - text: { de: "Der Befehl aus der History hat seine Datei geschrieben", en: "The command from the history has written its file" }
+            check: |
+              f=$LL_HOME/envlab/deadlines-$(state_get env-hcode).txt
+              changed_since_task "$f" && [ "$(cat "$f")" = "$(grep -i -n deadline "$LL_HOME/envlab/notes.txt")" ]
+        feedback:
+          - when: |
+              want=$LL_HOME/envlab/deadlines-$(state_get env-hcode).txt
+              for f in "$LL_HOME"/envlab/deadlines*.txt; do
+                [ "$f" != "$want" ] && changed_since_task "$f" && exit 0
+              done
+              exit 1
+            de: "Die neue Datei heißt anders als die im Befehl aus der History."
+            en: "The new file has a different name from the one in the command from the history."
+          - when: |
+              f=$LL_HOME/envlab/deadlines-$(state_get env-hcode).txt
+              changed_since_task "$f" && [ "$(cat "$f")" != "$(grep -i -n deadline "$LL_HOME/envlab/notes.txt")" ]
+            de: "Die Datei hat einen anderen Inhalt: Der Befehl war nicht genau der aus der History."
+            en: "The file has different content: the command was not exactly the one from the history."
+        hints:
+          - de: "Nach *Terminal → Shell neu starten* drücke [[Ctrl+R]] und tippe `deadline`: Die Shell zeigt den letzten Befehl, der das Wort enthält."
+            en: "After *Terminal → Restart shell*, press [[Ctrl+R]] and type `deadline`: the shell shows the last command that contains the word."
+          - de: "Ist es nicht der richtige Befehl, drücke noch einmal [[Ctrl+R]]. [[Enter]] führt den angezeigten aus."
+            en: "If it is not the right command, press [[Ctrl+R]] again. [[Enter]] runs the one shown."
+          - de: "Auch ohne [[Ctrl+R]]: `history | grep deadline` zeigt den Befehl mit seiner Nummer, `!NUMMER` führt ihn aus."
+            en: "Without [[Ctrl+R]], too: `history | grep deadline` shows the command with its number, `!NUMBER` runs it."
+        solution:
+          commands: |
+            history | grep deadline
+            !512
+          note:
+            de: "Vorher startest du die Shell neu. Setze die Nummer aus deiner History ein (hier als Beispiel 512). Schneller: [[Ctrl+R]], `deadline` tippen, [[Enter]]."
+            en: "Restart the shell first. Use the number from your history (here 512 as an example). Faster: [[Ctrl+R]], type `deadline`, [[Enter]]."
+        debrief:
+          de: "[[Ctrl+R]] lohnt sich für alles, was lang oder schwer zu merken ist. Dass der Befehl nach dem Neustart noch da war, liegt an `~/.bash_history`: Jede Shell hängt ihre Befehle beim Beenden dort an."
+          en: "[[Ctrl+R]] pays off for everything that is long or hard to remember. The command was still there after the restart because of `~/.bash_history`: every shell appends its commands there when it ends."
+        tests:
+          pass:
+            - run: eval "$(grep 'deadlines-' ~/.bash_history | tail -n 1)"
+            - run: |
+                line=$(grep -m 1 'deadlines-' ~/.bash_history)
+                bash -c "$line"
+          fail:
+            - run: grep -i -n deadline ~/envlab/notes.txt > ~/envlab/deadlines.txt
+              feedback: 0
+            - run: |
+                f=$(grep -o 'deadlines-[A-Z0-9]*\.txt' ~/.bash_history | tail -n 1)
+                grep deadline ~/envlab/notes.txt > ~/envlab/$f
+              feedback: 1
+            - run: cat ~/.bash_history
+              feedback: none
+
+      - id: histsize
+        goal:
+          de: |
+            In `~/envlab/history-size.txt` steht, wie viele Befehle deine Shell sich merken soll. Stelle `HISTSIZE` dauerhaft auf diesen Wert – für neue Terminals und für dein jetziges.
+          en: |
+            `~/envlab/history-size.txt` says how many commands your shell should remember. Set `HISTSIZE` to this value permanently – for new terminals and for your current one.
+        setup: |
+          # all HISTSIZE lines outside ~/.bashrc, there only broken ones
+          # (Debian's own line stays); drop_everywhere last, so that it removes
+          # a ~/.bash_profile that is left empty
+          for f in "$LL_HOME/.profile" "$LL_HOME/.bash_aliases" "$LL_HOME/.bash_profile"; do
+            drop_lines "$f" '^[[:space:]]*(export[[:space:]]+)?HISTSIZE[[:space:]]*='
+          done
+          drop_everywhere '^[[:space:]]*(export[[:space:]]+)?HISTSIZE([[:space:]]+=|=[[:space:]])'
+          keep_aliases
+          # a value that no startup file and no shell has yet
+          cur=$(new_var HISTSIZE); here=$(shell_var HISTSIZE 2>/dev/null)
+          cands=()
+          for c in 3000 4000 5000 6000 7000 8000 9000; do
+            [ "$c" = "$cur" ] || [ "$c" = "$here" ] && continue
+            grep -qsE "HISTSIZE=[\"']?$c([^0-9]|$)" "$LL_HOME/.bashrc" "$LL_HOME/.profile" && continue
+            cands+=("$c")
+          done
+          [ ${#cands[@]} -gt 0 ] || cands=(2500 3500 4500 5500)
+          n=$(rand_pick "${cands[@]}")
+          state_set env-histsize "$n"
+          printf 'Keep the last %s commands in the history.\n' "$n" | put_file "$LL_HOME/envlab/history-size.txt"
+        objectives:
+          - text: { de: "Neue Terminals merken sich so viele Befehle, wie `history-size.txt` sagt", en: "New terminals remember as many commands as `history-size.txt` says" }
+            check: '[ "$(new_var HISTSIZE)" = "$(state_get env-histsize)" ]'
+          - text: { de: "Dein jetziges Terminal auch", en: "Your current terminal, too" }
+            check: shell_var_is HISTSIZE "$(state_get env-histsize)"
+          - text: { de: "Neue Terminals starten ohne Fehlermeldung und behalten alle bisherigen Einstellungen", en: "New terminals start without an error message and keep all earlier settings" }
+            check: new_shell_clean && rc_kept
+        feedback:
+          - when: rc_has '^[[:space:]]*(export[[:space:]]+)?HISTSIZE([[:space:]]+=|=[[:space:]])'
+            de: "In einer Startdatei stehen Leerzeichen um das `=` bei `HISTSIZE`."
+            en: "A startup file has spaces around the `=` of `HISTSIZE`."
+          - when: |
+              n=$(state_get env-histsize)
+              changed_since_task "$LL_HOME/.bashrc" && [ "$(new_var HISTSIZE)" != "$n" ] &&
+                grep -qE "^[[:space:]]*(export[[:space:]]+)?HISTSIZE=[\"']?$n[\"']?[[:space:]]*$" "$LL_HOME/.bashrc"
+            de: "Deine Zeile steht in `~/.bashrc`, aber eine Zeile weiter unten setzt `HISTSIZE` wieder auf einen anderen Wert."
+            en: "Your line is in `~/.bashrc`, but a line further down sets `HISTSIZE` to another value again."
+          - when: '! rc_kept'
+            de: "Neuen Terminals fehlt jetzt etwas, das vorher da war: der Alias `ls`, `~/bin` in `PATH` oder ein früherer Alias. Das passiert, wenn `>` eine Startdatei überschreibt, statt mit `>>` etwas anzuhängen."
+            en: "New terminals now lack something they had before: the alias `ls`, `~/bin` in `PATH` or an earlier alias. That happens when `>` overwrites a startup file instead of `>>` appending to it."
+          - when: '[ "$(new_var HISTSIZE)" = "$(state_get env-histsize)" ] && ! shell_var_is HISTSIZE "$(state_get env-histsize)"'
+            de: "Neue Terminals haben den neuen Wert, dein jetziges Terminal aber noch nicht."
+            en: "New terminals have the new value, but your current terminal does not yet."
+          - when: shell_var_is HISTSIZE "$(state_get env-histsize)" && [ "$(new_var HISTSIZE)" != "$(state_get env-histsize)" ]
+            de: "Der neue Wert gilt nur in diesem Terminal – neue Terminals haben noch den alten."
+            en: "The new value only applies in this terminal – new terminals still have the old one."
+        hints:
+          - de: "`echo $HISTSIZE` zeigt den jetzigen Wert. `grep -n HISTSIZE ~/.bashrc` zeigt, wo Debian ihn setzt."
+            en: "`echo $HISTSIZE` shows the current value. `grep -n HISTSIZE ~/.bashrc` shows where Debian sets it."
+          - de: "Ändere die Zeile in `~/.bashrc` mit `nano` – oder hänge eine neue an: Von zwei Zeilen gilt die spätere. `HISTSIZE` braucht kein `export`, nur die Shell benutzt sie."
+            en: "Change the line in `~/.bashrc` with `nano` – or append a new one: of two lines, the later one applies. `HISTSIZE` needs no `export`, only the shell uses it."
+          - de: "`echo 'HISTSIZE=ZAHL' >> ~/.bashrc`, dann `source ~/.bashrc` und `echo $HISTSIZE`. Hat `>` die Datei überschrieben, holt `cp /etc/skel/.bashrc ~/` Debians Original zurück."
+            en: "`echo 'HISTSIZE=NUMBER' >> ~/.bashrc`, then `source ~/.bashrc` and `echo $HISTSIZE`. If `>` overwrote the file, `cp /etc/skel/.bashrc ~/` brings back Debian's original."
+        solution:
+          commands: |
+            cat ~/envlab/history-size.txt
+            echo 'HISTSIZE=5000' >> ~/.bashrc
+            source ~/.bashrc
+            echo $HISTSIZE
+          note:
+            de: "Setze die Zahl aus deiner `history-size.txt` ein (hier als Beispiel 5000). Die neue Zeile steht hinter Debians `HISTSIZE=1000` und gewinnt darum. Die Zeile mit `nano` zu ändern geht genauso."
+            en: "Use the number from your `history-size.txt` (here 5000 as an example). The new line comes after Debian's `HISTSIZE=1000` and therefore wins. Changing the line with `nano` works just as well."
+        debrief:
+          de: "`HISTSIZE` zählt die Befehle im Speicher der Shell, `HISTFILESIZE` die Zeilen in `~/.bash_history` (bei Debian 2000). Sollen mehr Befehle auch einen Neustart überstehen, erhöhst du beide."
+          en: "`HISTSIZE` counts the commands in the shell's memory, `HISTFILESIZE` the lines in `~/.bash_history` (2000 on Debian). If more commands should survive a restart, too, raise both."
+        tests:
+          pass:
+            - steps:
+                - run: echo "HISTSIZE=$(grep -o '[0-9]*' ~/envlab/history-size.txt)" >> ~/.bashrc
+                - { interactive: true, run: echo $HISTSIZE }
+            - run: |
+                n=$(grep -o '[0-9]*' ~/envlab/history-size.txt)
+                sed -i "s/^HISTSIZE=.*/HISTSIZE=$n/" ~/.bashrc
+                HISTSIZE=$n
+            - steps:
+                - run: echo "HISTSIZE=$(grep -o '[0-9]*' ~/envlab/history-size.txt)" >> ~/.profile
+                - run: source ~/.profile
+          fail:
+            - run: echo "HISTSIZE = $(grep -o '[0-9]*' ~/envlab/history-size.txt)" >> ~/.bashrc
+              feedback: 0
+            - run: sed -i "1i HISTSIZE=$(grep -o '[0-9]*' ~/envlab/history-size.txt)" ~/.bashrc
+              feedback: 1
+            - run: echo "HISTSIZE=$(grep -o '[0-9]*' ~/envlab/history-size.txt)" >> ~/.bashrc
+              feedback: 3
+            # > instead of >>: ~/.bashrc loses Debian's lines. Jump mode only
+            # (app mode skips cases with "before"): the next case puts the
+            # saved file back, so keep the two together.
+            - before: cp -p {home}/.bashrc /root/bashrc.keep
+              run: |
+                echo "HISTSIZE=$(grep -o '[0-9]*' ~/envlab/history-size.txt)" > ~/.bashrc
+                source ~/.bashrc
+              feedback: 2
+            - before: cat /root/bashrc.keep > {home}/.bashrc && rm /root/bashrc.keep
+              run: HISTSIZE=$(grep -o '[0-9]*' ~/envlab/history-size.txt)
+              feedback: 4
+
+      - id: history-time
+        goal:
+          de: |
+            `history` zeigt nur Nummern und Befehle. Bring es dazu, vor jedem Befehl auch Datum und Uhrzeit anzuzeigen, in der Form `2026-12-19 14:05:47`. Welche Variable das steuert, verrät `help history`. Es genügt, wenn es in deinem jetzigen Terminal klappt.
+          en: |
+            `history` only shows numbers and commands. Make it show the date and time in front of every command, too, in the form `2026-12-19 14:05:47`. `help history` tells you which variable controls this. It is enough if it works in your current terminal.
+        objectives:
+          - text: { de: "`history` zeigt Datum und Uhrzeit in der Form `2026-12-19 14:05:47`", en: "`history` shows the date and time in the form `2026-12-19 14:05:47`" }
+            check: hist_time_ok
+        feedback:
+          - when: shell_var_unset HISTTIMEFORMAT && last_cmd_matches '^[[:space:]]*HISTTIMEFORMAT=%[^[:space:]]*[[:space:]]+[^[:space:]]'
+            de: "Ohne Anführungszeichen endet der Wert am Leerzeichen: Die Shell hat den Rest als eigenen Befehl gestartet – daher die seltsame Meldung von `fg` – und `HISTTIMEFORMAT` nur diesem Befehl mitgegeben."
+            en: "Without quotes, the value ends at the space: the shell started the rest as a command of its own – hence the strange message from `fg` – and passed `HISTTIMEFORMAT` to that command only."
+          - when: v=$(shell_var HISTTIMEFORMAT) && [ -n "$v" ] && ! hist_time_ok
+            de: "`HISTTIMEFORMAT` ist gesetzt, aber mit diesem Format zeigt `history` die Zeit nicht in der Form `2026-12-19 14:05:47`."
+            en: "`HISTTIMEFORMAT` is set, but with this format `history` does not show the time in the form `2026-12-19 14:05:47`."
+        hints:
+          - de: "Gesucht ist eine Shell-Variable, so wie `HISTSIZE` die Zahl der Befehle festlegt. `history` ist in die Shell eingebaut – darum hilft `help history`, nicht `man`."
+            en: "You need a shell variable, just as `HISTSIZE` sets the number of commands. `history` is built into the shell – that is why `help history` helps, not `man`."
+          - de: "In `help history` nennt der Absatz vor *Exit Status* die Variable für die Zeitstempel (*time stamp*). Ihr Wert ist ein Format für `strftime` – mit denselben Zeichen wie bei `date +…`."
+            en: "In `help history`, the paragraph before *Exit Status* names the variable for the time stamps. Its value is a format for `strftime` – with the same characters as `date +…`."
+          - de: "`%F` ist das Datum, `%T` die Uhrzeit. Das Format enthält Leerzeichen und braucht darum Anführungszeichen: `NAME='%F %T '`, danach `history`."
+            en: "`%F` is the date, `%T` the time. The format contains spaces and therefore needs quotes: `NAME='%F %T '`, then `history`."
+        solution:
+          commands: |
+            help history
+            HISTTIMEFORMAT='%F %T '
+            history | tail -n 3
+          note:
+            de: "`help history` nennt `HISTTIMEFORMAT`. `%F` und `%T` kennst du von `date`; die Anführungszeichen halten das Format zusammen, und das Leerzeichen am Ende trennt die Zeit vom Befehl. `export` braucht es nicht, nur die Shell liest die Variable. `'%Y-%m-%d %H:%M:%S '` geht genauso."
+            en: "`help history` names `HISTTIMEFORMAT`. You know `%F` and `%T` from `date`; the quotes keep the format together, and the space at the end separates the time from the command. No `export` is needed, only the shell reads the variable. `'%Y-%m-%d %H:%M:%S '` works just as well."
+        debrief:
+          de: "Solange `HISTTIMEFORMAT` gesetzt ist, speichert bash die Zeiten beim Beenden mit in `~/.bash_history`. Dauerhaft wird die Einstellung wie `HISTSIZE` mit einer Zeile in `~/.bashrc`; `unset HISTTIMEFORMAT` schaltet sie im Terminal wieder ab."
+          en: "As long as `HISTTIMEFORMAT` is set, bash also saves the times in `~/.bash_history` when it ends. Like `HISTSIZE`, the setting becomes permanent with a line in `~/.bashrc`; `unset HISTTIMEFORMAT` switches it off again in the terminal."
+        tests:
+          pass:
+            - run: HISTTIMEFORMAT='%F %T '
+            - run: export HISTTIMEFORMAT="%Y-%m-%d %H:%M:%S "
+            - run: HISTTIMEFORMAT=%F\ %T
+          fail:
+            - run: HISTTIMEFORMAT=%F %T
+              feedback: 0
+            - run: HISTTIMEFORMAT='%T '
+              feedback: 1
+            - run: HISTFORMAT='%F %T '
+              feedback: none
+
+  # ---------------------------------------------------------------- 12.7 --
+  - id: review
+    title:
+      de: Wiederholung
+      en: Review
+    explain:
+      de: |
+        Diese Lektion mischt alles aus dem Modul: exportieren oder nur für einen Befehl setzen, `PATH` und `~/bin`, Aliase und Startdateien. Die Aufgaben sagen nur noch, was am Ende gelten soll – den Weg wählst du.
+
+        Zur Erinnerung:
+
+        | Ziel | Werkzeug |
+        |---|---|
+        | Variable für alle folgenden Programme | `export NAME=Wert` |
+        | Variable für einen Befehl | `NAME=Wert Befehl` |
+        | eigener Befehl für jedes Terminal | Programm in `~/bin` |
+        | Abkürzung für jedes Terminal | Alias in `~/.bash_aliases` |
+        | Datei sofort neu einlesen | `source DATEI` |
+
+        Nach jeder Änderung an einer Startdatei prüfst du ein neues Terminal: *Terminal → Shell neu starten*.
+      en: |
+        This lesson mixes everything from the module: exporting or setting only for one command, `PATH` and `~/bin`, aliases and startup files. The tasks only say what should be true at the end – you choose the way.
+
+        As a reminder:
+
+        | Goal | Tool |
+        |---|---|
+        | variable for all programs that follow | `export NAME=value` |
+        | variable for one command | `NAME=value command` |
+        | own command for every terminal | program in `~/bin` |
+        | shortcut for every terminal | alias in `~/.bash_aliases` |
+        | read a file again right away | `source FILE` |
+
+        After every change to a startup file, check a new terminal: *Terminal → Restart shell*.
+    setup: |
+      env_tools
+    tasks:
+      - id: team-aliases
+        goal:
+          de: |
+            Ein Kollege hat dir Aliase in `~/.bash_aliases` eingetragen. Seitdem zeigt jedes neue Terminal Fehlermeldungen – probiere es mit *Terminal → Shell neu starten* aus. Finde die Ursache und behebe sie: Neue Terminals sollen ohne Fehler starten, und beide Aliase des Kollegen sollen funktionieren.
+          en: |
+            A colleague added aliases to your `~/.bash_aliases`. Since then, every new terminal shows error messages – try it with *Terminal → Restart shell*. Find the cause and fix it: new terminals should start without errors, and both of your colleague's aliases should work.
+        setup: |
+          drop_everywhere '^# aliases from the team$|^[[:space:]]*alias[[:space:]]+(lab|reports)([[:space:]]|=)'
+          f=$LL_HOME/.bash_aliases
+          [ -e "$f" ] || [ -L "$f" ] || put_file "$f" </dev/null
+          if [ -f "$f" ] && [ ! -L "$f" ]; then
+            printf '%s\n' '# aliases from the team' "alias lab='cd ~/envlab'" "alias reports = 'ls -lt ~/envlab/reports'" >> "$f"
+          fi
+          ensure_dir "$LL_HOME/envlab/reports"
+        objectives:
+          - text: { de: "Neue Terminals starten ohne Fehlermeldung", en: "New terminals start without an error message" }
+            check: new_shell_clean
+          - text: { de: "In neuen Terminals ist `reports` ein Alias für `ls -lt ~/envlab/reports`", en: "In new terminals, `reports` is an alias for `ls -lt ~/envlab/reports`" }
+            check: reports_ok "$(new_alias reports)"
+          - text: { de: "Den Alias `lab` gibt es weiterhin", en: "The alias `lab` still exists" }
+            check: '[ -n "$(new_alias lab)" ]'
+        feedback:
+          - when: '[ -z "$(new_alias lab)" ]'
+            de: "Den Alias `lab` gibt es in neuen Terminals nicht mehr – dabei war er in Ordnung."
+            en: "New terminals no longer have the alias `lab` – although it was fine."
+          - when: new_shell_clean && [ -z "$(new_alias reports)" ]
+            de: "Neue Terminals starten jetzt ohne Fehler, aber den Alias `reports` gibt es nicht mehr."
+            en: "New terminals now start without errors, but the alias `reports` is gone."
+          - when: v=$(new_alias reports) && [ -n "$v" ] && ! reports_ok "$v"
+            de: "`reports` steht in neuen Terminals nicht für `ls -lt ~/envlab/reports`."
+            en: "In new terminals, `reports` does not stand for `ls -lt ~/envlab/reports`."
+        hints:
+          - de: "Alle drei Meldungen kommen vom Befehl `alias`, der etwas nicht findet (*not found*). `grep -n reports ~/.bash_aliases` zeigt die Zeile mit ihrer Nummer."
+            en: "All three messages come from the command `alias`, which does not find something (*not found*). `grep -n reports ~/.bash_aliases` shows the line with its number."
+          - de: "Die Zeile verstößt gegen eine Regel für `alias` aus Lektion 4. Korrigieren kannst du sie mit `nano ~/.bash_aliases`."
+            en: "The line breaks a rule for `alias` from lesson 4. You can correct it with `nano ~/.bash_aliases`."
+          - de: "Richtig lautet sie `alias reports='ls -lt ~/envlab/reports'` – ohne Leerzeichen um das `=`. Danach die Shell neu starten und `reports` ausprobieren."
+            en: "Correctly it reads `alias reports='ls -lt ~/envlab/reports'` – without spaces around the `=`. Then restart the shell and try `reports`."
+        solution:
+          commands: |
+            grep -n reports ~/.bash_aliases
+            nano ~/.bash_aliases
+          note:
+            de: "In `nano` entfernst du die beiden Leerzeichen um das `=`, speicherst mit [[Ctrl+O]] und beendest mit [[Ctrl+X]]. Danach startet die Shell ohne Fehler, und `reports` listet die Berichte."
+            en: "In `nano`, remove the two spaces around the `=`, save with [[Ctrl+O]] and quit with [[Ctrl+X]]. After that the shell starts without errors, and `reports` lists the reports."
+        debrief:
+          de: "Fehler in Startdateien nennen selten die Datei. Ein Wort aus der Meldung und `grep -n` über die Startdateien führen dich fast immer zur Zeile – `bash -n DATEI` dagegen findet nur Syntaxfehler und hätte diese Zeile durchgelassen."
+          en: "Errors in startup files rarely name the file. A word from the message and `grep -n` across the startup files almost always lead you to the line – `bash -n FILE`, on the other hand, only finds syntax errors and would have let this line pass."
+        tests:
+          pass:
+            - run: sed -i "s/^alias reports = /alias reports=/" ~/.bash_aliases
+            - run: |
+                grep -v '^alias reports' ~/.bash_aliases > ~/aliases.tmp
+                cat ~/aliases.tmp > ~/.bash_aliases && rm ~/aliases.tmp
+                echo 'alias reports="ls -lt ~/envlab/reports"' >> ~/.bash_aliases
+          fail:
+            - run: sed -i "s/^alias reports = .*/alias reports=ls -lt ~\/envlab\/reports/" ~/.bash_aliases
+              feedback: 2
+            - run: sed -i '/reports/d' ~/.bash_aliases
+              feedback: 1
+            - run: rm ~/.bash_aliases
+              feedback: 0
+
+      - id: shopping
+        goal:
+          de: |
+            `todo` kann auch eine zweite Liste führen – wie, verrät `~/envlab/tools/todo --help`. Schreibe mit `todo` den Eintrag `milk` auf die Einkaufsliste `~/envlab/shopping.txt`. Deine normale Liste `todo.txt` soll dabei unverändert bleiben, und in deiner Shell soll `todo` danach weiter die normale Liste benutzen.
+          en: |
+            `todo` can also keep a second list – `~/envlab/tools/todo --help` tells you how. Use `todo` to put the entry `milk` on the shopping list `~/envlab/shopping.txt`. Your normal list `todo.txt` should stay unchanged, and in your shell `todo` should keep using the normal list afterwards.
+        setup: |
+          printf 'water the plants\ncall the bank\n' | ensure_file "$LL_HOME/envlab/todo.txt"
+          remove "$LL_HOME/envlab/shopping.txt"
+        objectives:
+          - text: { de: "`~/envlab/shopping.txt` enthält die Zeile `milk`", en: "`~/envlab/shopping.txt` contains the line `milk`" }
+            check: file_has_line "$LL_HOME/envlab/shopping.txt" milk
+          - text: { de: "`todo.txt` ist unverändert", en: "`todo.txt` is unchanged" }
+            check: test -f "$LL_HOME/envlab/todo.txt" && ! changed_since_task "$LL_HOME/envlab/todo.txt"
+          - text: { de: "In deiner Shell ist `TODO_FILE` nicht gesetzt", en: "`TODO_FILE` is not set in your shell" }
+            check: shell_var_unset TODO_FILE
+        feedback:
+          - when: changed_since_task "$LL_HOME/envlab/todo.txt" && file_has_line "$LL_HOME/envlab/todo.txt" milk
+            de: "`milk` steht jetzt auf deiner normalen Liste `todo.txt` – nicht auf der Einkaufsliste."
+            en: "`milk` is now on your normal list `todo.txt` – not on the shopping list."
+          - when: shell_var_set TODO_FILE
+            de: "In deiner Shell ist jetzt `TODO_FILE` gesetzt: Jedes weitere `todo` aus diesem Terminal schreibt auf diese Liste."
+            en: "`TODO_FILE` is now set in your shell: every further `todo` from this terminal writes to that list."
+          - when: stray_shopping
+            de: "Eine Einkaufsliste mit `milk` ist entstanden, aber nicht in `~/envlab`."
+            en: "A shopping list with `milk` was created, but not in `~/envlab`."
+        hints:
+          - de: "`~/envlab/tools/todo --help` nennt im Abschnitt *Environment* eine Variable."
+            en: "`~/envlab/tools/todo --help` names a variable in the section *Environment*."
+          - de: "Die Variable soll nur für diesen einen Aufruf gelten (Lektion 2), nicht für alle folgenden. Gib ihr einen Pfad, der überall stimmt."
+            en: "The variable should apply to this one call only (lesson 2), not to all that follow. Give it a path that is right from anywhere."
+          - de: "`TODO_FILE=~/envlab/shopping.txt ~/envlab/tools/todo milk`. Ist `TODO_FILE` in deiner Shell schon gesetzt, entfernt `unset TODO_FILE` die Variable wieder."
+            en: "`TODO_FILE=~/envlab/shopping.txt ~/envlab/tools/todo milk`. If `TODO_FILE` is already set in your shell, `unset TODO_FILE` removes it again."
+        solution:
+          commands: |
+            ~/envlab/tools/todo --help
+            TODO_FILE=~/envlab/shopping.txt ~/envlab/tools/todo milk
+            cat ~/envlab/shopping.txt
+          note:
+            de: "`TODO_FILE` gilt nur für diesen Aufruf; danach benutzt `todo` wieder `todo.txt`. Liegt `todo` in deinem `PATH`, reicht statt des Pfads der Name."
+            en: "`TODO_FILE` applies to this call only; afterwards `todo` uses `todo.txt` again. If `todo` is in your `PATH`, its name is enough instead of the path."
+        debrief:
+          de: "Viele Programme lesen so eine Variable für ihre Datei, etwa `HISTFILE` bei bash. Welche ein Programm kennt, steht in seiner Hilfe oder im Abschnitt *ENVIRONMENT* der Handbuchseite."
+          en: "Many programs read such a variable for their file, like `HISTFILE` for bash. Which ones a program knows is in its help or in the *ENVIRONMENT* section of its manual page."
+        tests:
+          pass:
+            - run: TODO_FILE=~/envlab/shopping.txt ~/envlab/tools/todo milk
+            - run: cd ~/envlab && TODO_FILE=$PWD/shopping.txt tools/todo milk
+            - run: |
+                export TODO_FILE=$HOME/envlab/shopping.txt
+                ~/envlab/tools/todo milk
+                unset TODO_FILE
+          fail:
+            - run: ~/envlab/tools/todo milk
+              feedback: 0
+            - run: |
+                export TODO_FILE=~/envlab/shopping.txt
+                ~/envlab/tools/todo milk
+              feedback: 1
+            - run: TODO_FILE=shopping.txt ~/envlab/tools/todo milk
+              feedback: 2
+
+      - id: backup-command
+        goal:
+          de: |
+            `~/envlab/tools/backup-notes` sichert deine Notizen. Mach daraus einen Befehl `backup`, den jedes neue Terminal kennt – auch in `/tmp` soll `backup` genügen. Lege damit eine Sicherung an.
+          en: |
+            `~/envlab/tools/backup-notes` backs up your notes. Turn it into a command `backup` that every new terminal knows – `backup` alone should be enough in `/tmp`, too. Make a backup with it.
+        setup: |
+          [ -f "$LL_HOME/envlab/notes.txt" ] || printf 'Notes from the team meeting\n' | put_file "$LL_HOME/envlab/notes.txt"
+          empty_dir "$LL_HOME/envlab/backups"
+          # functions first: drop_everywhere then removes a ~/.bash_profile
+          # that is left empty
+          while read -r f; do drop_function "$f" backup; done < <(env_rc_files)
+          drop_everywhere '^[[:space:]]*alias[[:space:]]+backup([[:space:]]|=)'
+          # the colleague's broken line from team-aliases, if that task was
+          # skipped: new terminals could never start cleanly here
+          drop_everywhere '^[[:space:]]*alias[[:space:]]+reports[[:space:]]+='
+          remove "$LL_HOME/bin/backup" "$LL_HOME/bin/backup-notes"
+          keep_aliases
+        objectives:
+          - text: { de: "In neuen Terminals startet `backup` das Programm `backup-notes`", en: "In new terminals, `backup` starts the program `backup-notes`" }
+            check: backup_ok
+          - text: { de: "In `~/envlab/backups` liegt eine neue Sicherung", en: "There is a new backup in `~/envlab/backups`" }
+            check: new_backup
+          - text: { de: "Neue Terminals starten ohne Fehlermeldung und behalten alle bisherigen Einstellungen", en: "New terminals start without an error message and keep all earlier settings" }
+            check: new_shell_clean && rc_kept
+        feedback:
+          - when: '! backup_ok && { shell_alias backup >/dev/null || shell_function_exists backup; }'
+            de: "`backup` kennt nur dein jetziges Terminal – in keiner Startdatei steht es."
+            en: "Only your current terminal knows `backup` – it is not in any startup file."
+          - when: test -f "$LL_HOME/bin/backup-notes" && ! test -e "$LL_HOME/bin/backup"
+            de: "In `~/bin` liegt das Programm unter dem Namen `backup-notes` – gesucht ist der Befehl `backup`."
+            en: "The program is in `~/bin` under the name `backup-notes` – the command `backup` is wanted."
+          - when: test -f "$LL_HOME/bin/backup" && ! user_can_exec "$LL_HOME/bin/backup"
+            de: "`~/bin/backup` ist nicht ausführbar."
+            en: "`~/bin/backup` is not executable."
+          - when: '! rc_kept'
+            de: "Neuen Terminals fehlt jetzt etwas, das vorher da war: der Alias `ls`, `~/bin` in `PATH` oder ein früherer Alias. Das passiert, wenn `>` eine Startdatei überschreibt, statt mit `>>` etwas anzuhängen."
+            en: "New terminals now lack something they had before: the alias `ls`, `~/bin` in `PATH` or an earlier alias. That happens when `>` overwrites a startup file instead of `>>` appending to it."
+        hints:
+          - de: "Zwei Wege kennst du: einen Alias in `~/.bash_aliases` (Lektion 4) oder einen eigenen Befehl in `~/bin` (Lektion 3)."
+            en: "You know two ways: an alias in `~/.bash_aliases` (lesson 4) or a command of your own in `~/bin` (lesson 3)."
+          - de: "Ein Alias darf einen Pfad enthalten. In `~/bin` bestimmt der Dateiname den Befehl – die Kopie muss also `backup` heißen."
+            en: "An alias may contain a path. In `~/bin` the file name decides the command – so the copy must be called `backup`."
+          - de: "Zum Beispiel `cp ~/envlab/tools/backup-notes ~/bin/backup`, die Shell neu starten, dann `cd /tmp` und `backup`. Ein vorhandenes, nicht ausführbares `~/bin/backup` löschst du vorher."
+            en: "For example `cp ~/envlab/tools/backup-notes ~/bin/backup`, restart the shell, then `cd /tmp` and `backup`. Delete an existing `~/bin/backup` that is not executable first."
+        solution:
+          commands: |
+            mkdir -p ~/bin
+            cp ~/envlab/tools/backup-notes ~/bin/backup
+            cd /tmp
+            backup
+          note:
+            de: "Vor `cd /tmp` startest du die Shell neu, falls `~/bin` gerade erst entstanden ist. Ein Alias wie `alias backup='~/envlab/tools/backup-notes'` in `~/.bash_aliases` zählt genauso."
+            en: "Restart the shell before `cd /tmp` if `~/bin` was only just created. An alias like `alias backup='~/envlab/tools/backup-notes'` in `~/.bash_aliases` counts just the same."
+        debrief:
+          de: "Alias oder eigener Befehl? Ein Alias gibt es nur in deiner interaktiven Shell. Ein Programm in `~/bin` können auch Skripte und andere Programme starten – für mehr als eine Abkürzung ist `~/bin` die bessere Wahl."
+          en: "Alias or command of your own? An alias only exists in your interactive shell. A program in `~/bin` can also be started by scripts and other programs – for more than a shortcut, `~/bin` is the better choice."
+        tests:
+          pass:
+            - steps:
+                - run: echo "alias backup='~/envlab/tools/backup-notes'" >> ~/.bash_aliases
+                - { interactive: true, run: cd /tmp && backup }
+            - steps:
+                - run: mkdir -p ~/bin && cp ~/envlab/tools/backup-notes ~/bin/backup
+                - run: cd /tmp && backup
+            - run: mkdir -p ~/bin && ln -s ~/envlab/tools/backup-notes ~/bin/backup && ~/bin/backup
+            # team-aliases skipped: the setup takes the broken line away
+            - before: |
+                printf '%s\n' "alias reports = 'ls -lt ~/envlab/reports'" >> {home}/.bash_aliases
+                chown {user}: {home}/.bash_aliases
+              steps:
+                - run: mkdir -p ~/bin && cp ~/envlab/tools/backup-notes ~/bin/backup
+                - run: cd /tmp && backup
+          fail:
+            - run: |
+                alias backup=~/envlab/tools/backup-notes
+                ~/envlab/tools/backup-notes
+              feedback: 0
+            - run: mkdir -p ~/bin && cp ~/envlab/tools/backup-notes ~/bin/ && ~/bin/backup-notes
+              feedback: 1
+            - run: mkdir -p ~/bin && cat ~/envlab/tools/backup-notes > ~/bin/backup && bash ~/bin/backup
+              feedback: 2
+            # > instead of >>: the alias lab that was in the file is gone
+            - before: |
+                echo "alias lab='cd ~/envlab'" >> {home}/.bash_aliases
+                chown {user}: {home}/.bash_aliases
+              run: |
+                echo "alias backup='~/envlab/tools/backup-notes'" > ~/.bash_aliases
+                ~/envlab/tools/backup-notes
+              feedback: 3

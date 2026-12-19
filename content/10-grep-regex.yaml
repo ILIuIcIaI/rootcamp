@@ -1,0 +1,2419 @@
+id: grep-regex
+title:
+  de: "Text durchsuchen: grep und reguläre Ausdrücke"
+  en: "Searching text: grep and regular expressions"
+description:
+  de: Mit grep Zeilen in Dateien und Logs finden, zählen und herausfiltern – mit Optionen, über viele Dateien hinweg und mit regulären Ausdrücken.
+  en: Find, count and filter lines in files and logs with grep – with options, across many files and with regular expressions.
+
+functions: |
+  # add_times DAY HOUR MIN MAX: prints each line of stdin with DAY and a time in
+  # front; the times start at HOUR o'clock (plus up to 20 minutes) and grow by
+  # MIN to MAX seconds from line to line
+  add_times() {
+    local t=$(( $2 * 3600 + $(rand_num 0 1200) )) e
+    while IFS= read -r e; do
+      t=$(( t + $(rand_num "$3" "$4") ))
+      printf '%s %02d:%02d:%02d %s\n' "$1" $((t / 3600)) $((t % 3600 / 60)) $((t % 60)) "$e"
+    done
+  }
+  # renew_dir DIR: make DIR an empty directory in place, like empty_dir, but keep
+  # its subdirectories (emptied the same way), so that a shell standing
+  # anywhere inside stays valid
+  renew_dir() {
+    local f
+    put_dir "$1" || return 1
+    for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      if [ -d "$f" ] && [ ! -L "$f" ]; then renew_dir "$f" || return 1
+      else remove "$f" || return 1; fi
+    done
+  }
+  # trimmed FILE: the lines of FILE without spaces or tabs at the start and end;
+  # empty lines are left out
+  trimmed() { sed 's/^[[:space:]]*//; s/[[:space:]]*$//' -- "$1" 2>/dev/null | grep -v '^$'; }
+  # answer_is_file NAME...: the answer is one of these file names, also with a
+  # path in front (logs/NAME, ./logs/NAME, ~/search/logs/NAME, /home/...) or
+  # as a whole line of grep's output (NAME:the line); a list of several files
+  # does not count
+  answer_is_file() {
+    local a n; a=$(answer); a=${a%%:*}
+    [[ "$a" == *" "* ]] && return 1
+    a=${a##*/}
+    for n in "$@"; do [ -n "$n" ] && [ "$a" = "$n" ] && return 0; done
+    return 1
+  }
+  # answer_ips: the IPv4 addresses in the answer, each once
+  answer_ips() { answer | grep -owE '([0-9]{1,3}\.){3}[0-9]{1,3}' | sort -u; }
+  # answer_names_only WANTED NAME...: the answer contains WANTED (ignoring case)
+  # and none of the other NAMEs, e.g. "backup", "job backup" or "(backup)"
+  answer_names_only() {
+    local w=$1 n; shift
+    [ -n "$w" ] && answer_contains_i "$w" || return 1
+    for n in "$@"; do [ "${n,,}" = "${w,,}" ] || ! answer_contains_i "$n" || return 1; done
+  }
+
+lessons:
+  # --------------------------------------------------------------- 10.1 --
+  - id: find-lines
+    title:
+      de: Zeilen mit einem Suchwort finden
+      en: Finding lines that contain a word
+    explain:
+      de: |
+        `grep` durchsucht Text nach einem **Muster** (englisch *pattern*) und gibt jede Zeile aus, die das Muster enthält. Zuerst kommt das Muster, dann die Datei:
+
+        ```
+        {user}@rootcamp:~$ grep bash /etc/passwd
+        root:x:0:0:root:/root:/bin/bash
+        {user}:x:1000:1000::{home}:/bin/bash
+        ```
+
+        `/etc/passwd` hat eine Zeile pro Benutzerkonto; grep zeigt die beiden Zeilen mit `bash`.
+
+        - grep unterscheidet Groß- und Kleinschreibung: `error` findet `ERROR` nicht. Mit der Option `-i` (*ignore case*) ist die Schreibweise egal.
+        - Enthält das Muster ein Leerzeichen, setze es in einfache Anführungszeichen: `grep 'logged in' server.log`. Am besten setzt du Muster immer in Anführungszeichen.
+        - Findet grep nichts, gibt es auch nichts aus. Was passiert ist, zeigt dann nur der Exit-Status (`echo $?`): `0` = gefunden, `1` = nichts gefunden, `2` = Fehler.
+      en: |
+        `grep` searches text for a **pattern** and prints every line that contains the pattern. First comes the pattern, then the file:
+
+        ```
+        {user}@rootcamp:~$ grep bash /etc/passwd
+        root:x:0:0:root:/root:/bin/bash
+        {user}:x:1000:1000::{home}:/bin/bash
+        ```
+
+        `/etc/passwd` has one line per user account; grep shows the two lines with `bash`.
+
+        - grep is case-sensitive: `error` does not find `ERROR`. With the option `-i` (*ignore case*) the case does not matter.
+        - If the pattern contains a space, put it in single quotes: `grep 'logged in' server.log`. It is best to always put patterns in quotes.
+        - If grep finds nothing, it prints nothing. Then only the exit status (`echo $?`) tells you what happened: `0` = found, `1` = nothing found, `2` = error.
+    more:
+      de: |
+        **Woher der Name kommt:** Im alten Unix-Editor `ed` gab es den Befehl `g/re/p` – *global, regular expression, print*: überall nach einem Muster suchen und die passenden Zeilen ausgeben. Daraus wurde ein eigenes Programm.
+
+        **Warum Anführungszeichen?** Die Shell liest die Befehlszeile, bevor grep startet (Modul 9). Sie trennt an Leerzeichen und deutet Zeichen wie `*`, `?`, `$` und `#` auf ihre eigene Weise. In einfachen Anführungszeichen bleibt alles, wie es ist, und grep bekommt das Muster unverändert.
+
+        **Windows:** Dort heißt ein ähnlicher Befehl `findstr`.
+      en: |
+        **Where the name comes from:** the old Unix editor `ed` had the command `g/re/p` – *global, regular expression, print*: search everywhere for a pattern and print the matching lines. It became a program of its own.
+
+        **Why quotes?** The shell reads the command line before grep starts (module 9). It splits it at spaces and interprets characters such as `*`, `?`, `$` and `#` in its own way. Inside single quotes everything stays as it is, and grep gets the pattern unchanged.
+
+        **Windows:** there, a similar command is called `findstr`.
+    glossary:
+      - term: grep
+        de: "Programm, das die Zeilen ausgibt, die zu einem Muster passen (*global regular expression print*)."
+        en: "A program that prints the lines that match a pattern (*global regular expression print*)."
+      - term: pattern
+        de: "Suchmuster – der Text oder reguläre Ausdruck, nach dem grep sucht. Nicht dasselbe wie die Platzhalter der Shell (`*.txt`)."
+        en: "Search pattern – the text or regular expression that grep searches for. Not the same as the shell's wildcards (`*.txt`)."
+    reference:
+      - { cmd: "grep PATTERN FILE", de: "gibt die Zeilen von FILE aus, die PATTERN enthalten", en: "prints the lines of FILE that contain PATTERN" }
+      - { cmd: "grep -i PATTERN FILE", de: "dasselbe, Groß- und Kleinschreibung egal (ignore case)", en: "the same, ignoring upper and lower case" }
+      - { cmd: "grep 'two words' FILE", de: "ein Muster mit Leerzeichen steht in Anführungszeichen", en: "a pattern with spaces goes in quotes" }
+    setup: |
+      put_dir "$LL_HOME/search"
+      day=$(date +%F)
+      names=(anna ben carla david emma felix greta hannes ida jonas karin lukas)
+      items=(mug poster hoodie cap sticker notebook)
+      order=$(rand_num 40000 69999)
+      shipped=$(shuf -i 40000-69999 -n "$(rand_num 3 5)" | grep -vx "$order")
+      ev=()
+      for i in $(seq 1 22); do
+        case $(rand_num 1 6) in
+          1) ev+=("INFO user $(rand_pick "${names[@]}") logged in from 10.0.$(rand_num 1 9).$(rand_num 2 250)") ;;
+          2) ev+=("INFO user $(rand_pick "${names[@]}") logged out") ;;
+          3) ev+=("INFO GET /products/$(rand_num 100 999) 200 ($(rand_num 12 380) ms)") ;;
+          4) ev+=("INFO cart updated for session $(rand_code 8)") ;;
+          5) ev+=("DEBUG cache hit ratio 0.$(rand_num 50 99)") ;;
+          6) ev+=("INFO search for \"$(rand_pick "${items[@]}")\" returned $(rand_num 0 40) results") ;;
+        esac
+      done
+      for n in $shipped; do ev+=("INFO order $n shipped"); done
+      for i in $(seq 1 "$(rand_num 2 4)"); do ev+=("WARN disk usage at $(rand_num 80 94)% on /var"); done
+      ev+=("WARN disk full on /tmp, cleanup started")
+      ev+=("ERROR payment failed for order $order")
+      ev+=("ERROR database connection lost")
+      for i in $(seq 1 "$(rand_num 1 2)"); do ev+=("ERROR template product-$(rand_num 2 9).html not found"); done
+      for i in $(seq 1 "$(rand_num 1 3)"); do ev+=("INFO mailer: Error sending mail to $(rand_pick "${names[@]}")@example.com, will retry"); done
+      for i in $(seq 1 "$(rand_num 1 2)"); do ev+=("WARN search: error rate $(rand_num 2 9)% in the last hour"); done
+      # on some days a worker crashed: then grep finds "crash" (exit status 0), otherwise not (1)
+      crash=1
+      if [ "$(rand_num 0 1)" = 1 ]; then crash=0; ev+=("WARN worker $(rand_num 1 8): Crash detected, restarting"); fi
+      f="$LL_HOME/search/server.log"
+      printf '%s\n' "${ev[@]}" | shuf | add_times "$day" 8 60 600 | put_file "$f"
+      state_set m10-day "$day"
+      state_set m10-order "$order"
+      state_set m10-shipped "$shipped"
+      state_set m10-crash "$crash"
+      state_set m10-full "$(grep 'disk full' "$f" | cut -d' ' -f2)"
+      state_set m10-disk "$(grep 'disk usage' "$f" | cut -d' ' -f2)"
+      state_set m10-anycase "$(grep -ci error "$f")"
+      state_set m10-onecase "$(grep -c ERROR "$f") $(grep -c Error "$f") $(grep -c error "$f")"
+    tasks:
+      - id: first-search
+        goal:
+          de: |
+            Wechsle mit `cd ~/search` in das Übungsverzeichnis. Zeige mit `grep ERROR server.log` alle Fehlerzeilen des Server-Logs. Eine davon nennt eine Bestellung (*order*), deren Zahlung fehlschlug. Trage die Bestellnummer ein.
+          en: |
+            Change into the practice directory with `cd ~/search`. Show all error lines of the server log with `grep ERROR server.log`. One of them names an order whose payment failed. Enter the order number.
+        objectives:
+          - text: { de: "Nummer der Bestellung mit dem Zahlungsfehler", en: "Number of the order whose payment failed" }
+            answer: true
+            # the number alone ("51234", "order 51234") or the whole line from grep
+            check: |
+              o=$(state_get m10-order)
+              [ -n "$o" ] && { answer_numbers_are "$o" || answer_matches "payment failed for order 0*$o\$"; }
+        feedback:
+          - when: |
+              for n in $(state_get m10-shipped); do answer_numbers_are "$n" || answer_matches "order 0*$n shipped\$" && exit 0; done
+              exit 1
+            de: "Diese Bestellung steht in einer INFO-Zeile: Sie wurde verschickt. Gesucht ist die Bestellung aus der ERROR-Zeile."
+            en: "This order is in an INFO line: it was shipped. The order from the ERROR line is wanted."
+        hints:
+          - de: "Meldet grep `No such file or directory`? Dann bist du nicht in `~/search` – die Eingabeaufforderung zeigt, wo du bist. Schreib `ERROR` in Großbuchstaben, genau wie im Log."
+            en: "Does grep report `No such file or directory`? Then you are not in `~/search` – the prompt shows where you are. Write `ERROR` in capitals, exactly as in the log."
+          - de: "Nur eine der ausgegebenen Zeilen enthält `payment failed for order`. Die Zahl am Ende dieser Zeile ist die Antwort."
+            en: "Only one of the printed lines contains `payment failed for order`. The number at the end of that line is the answer."
+        solution:
+          commands: |
+            cd ~/search
+            grep ERROR server.log
+          note:
+            de: "`ERROR` ist das Muster, `server.log` die Datei. grep gibt jede Zeile aus, in der `ERROR` vorkommt – die ganze Zeile, nicht nur das Wort."
+            en: "`ERROR` is the pattern, `server.log` the file. grep prints every line that contains `ERROR` – the whole line, not just the word."
+        debrief:
+          de: "Auf einem Server hat ein Log schnell Tausende Zeilen; mit grep findest du die wenigen wichtigen in Sekunden. Du kannst die Datei auch mit ihrem Pfad angeben, ohne vorher `cd`: `grep ERROR ~/search/server.log`."
+          en: "On a server a log quickly has thousands of lines; with grep you find the few important ones in seconds. You can also give the file with its path, without `cd` first: `grep ERROR ~/search/server.log`."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep ERROR server.log", answer_cmd: "state_get m10-order" }
+            - { answer_cmd: "grep 'payment failed' {home}/search/server.log | grep -o '[0-9]*$'" }
+            - { run: "grep ERROR ~/search/server.log", answer_cmd: "echo \" Order $(state_get m10-order). \"" }
+            # the whole line copied from the terminal
+            - { run: "cd ~/search && grep ERROR server.log", answer_cmd: "grep 'payment failed' {home}/search/server.log" }
+            # leftovers: ~/search is a link to /etc, server.log a link to a system file
+            - before: rm -rf {home}/search && ln -s /etc {home}/search
+              run: cd ~/search && grep ERROR server.log
+              answer_cmd: "[ -d {home}/search ] && [ ! -L {home}/search ] && state_get m10-order"
+            - before: mkdir -p {home}/search && rm -rf {home}/search/server.log && ln -s /etc/hostname {home}/search/server.log
+              answer_cmd: "[ ! -L {home}/search/server.log ] && [ \"$(wc -l < /etc/hostname)\" = 1 ] && state_get m10-order"
+          fail:
+            - { answer_cmd: "state_get m10-shipped | head -n 1", feedback: 0 }
+            - answer: "12345"
+            - { run: "cd ~/search && grep error server.log", answer_cmd: "grep -o 'order [0-9]*' {home}/search/server.log | grep -v \"$(state_get m10-order)\" | head -n 1", feedback: 0 }
+            - { answer_cmd: "grep -m 1 shipped {home}/search/server.log", feedback: 0 }
+            # a guess with two orders
+            - { answer_cmd: "echo \"$(state_get m10-shipped | head -n 1) or $(state_get m10-order)\"", feedback: none }
+
+      - id: quotes
+        goal:
+          de: |
+            Irgendwann war eine Festplatte voll. Tippe zuerst `grep disk full server.log` – **ohne** Anführungszeichen – und lies die erste Zeile der Ausgabe. Suche dann richtig nach dem Text `disk full`. Um welche Uhrzeit (`hh:mm:ss`) war die Festplatte voll?
+          en: |
+            At some point a disk was full. First type `grep disk full server.log` – **without** quotes – and read the first line of the output. Then search correctly for the text `disk full`. At what time (`hh:mm:ss`) was the disk full?
+        objectives:
+          - text: { de: "Uhrzeit der Meldung `disk full`", en: "Time of the `disk full` message" }
+            answer: true
+            check: answer_names_only "$(state_get m10-full)" $(state_get m10-disk)
+        feedback:
+          - when: |
+              for t in $(state_get m10-disk); do answer_names_only "$t" "$(state_get m10-full)" $(state_get m10-disk) && exit 0; done
+              exit 1
+            de: "Diese Zeile enthält `disk`, aber nicht `disk full`. Ohne Anführungszeichen hat grep nur nach `disk` gesucht."
+            en: "This line contains `disk`, but not `disk full`. Without quotes, grep searched only for `disk`."
+        hints:
+          - de: "Lies `grep: full: No such file or directory` als *Programm: Objekt: Grund*: grep hat `full` für einen Dateinamen gehalten. Die Shell trennt die Wörter an den Leerzeichen."
+            en: "Read `grep: full: No such file or directory` as *program: object: reason*: grep took `full` for a file name. The shell splits the words at the spaces."
+          - de: "Halte die beiden Wörter mit einfachen Anführungszeichen zusammen. Dann sind sie für die Shell ein einziges Argument – das Muster."
+            en: "Keep the two words together with single quotes. Then they are one single argument for the shell – the pattern."
+          - de: "`grep '<zwei Wörter>' server.log` – die Uhrzeit ist das zweite Feld der gefundenen Zeile."
+            en: "`grep '<two words>' server.log` – the time is the second field of the line that grep finds."
+        solution:
+          commands: |
+            cd ~/search
+            grep 'disk full' server.log
+          note:
+            de: "`'disk full'` ist für die Shell ein einziges Argument, also das Muster. Doppelte Anführungszeichen funktionieren hier genauso."
+            en: "`'disk full'` is one single argument for the shell, so it is the pattern. Double quotes work just as well here."
+        debrief:
+          de: "Ohne Anführungszeichen bekam grep zwei Dateinamen: `full` (gibt es nicht) und `server.log`. Deshalb stand vor jedem Treffer `server.log:` – bei mehreren Dateien nennt grep immer die Datei. Der Exit-Status war `2`, weil ein Fehler auftrat."
+          en: "Without quotes, grep got two file names: `full` (does not exist) and `server.log`. That is why every match started with `server.log:` – with several files grep always names the file. The exit status was `2` because an error occurred."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep 'disk full' server.log", answer_cmd: "state_get m10-full" }
+            - { answer_cmd: "grep \"disk full\" {home}/search/server.log | cut -d' ' -f1,2" }
+            - { run: "cd ~/search && grep disk\\ full server.log", answer_cmd: "grep disk {home}/search/server.log | grep full | awk '{print $2}'" }
+            # the whole line copied from the terminal
+            - { answer_cmd: "grep 'disk full' {home}/search/server.log" }
+          fail:
+            - { run: "cd ~/search && grep disk full server.log", answer_cmd: "state_get m10-disk | head -n 1", feedback: 0 }
+            - { answer_cmd: "grep 'disk usage' {home}/search/server.log | head -n 1", feedback: 0 }
+            - answer: "25:00:00"
+
+      - id: ignore-case
+        goal:
+          de: |
+            Nicht jedes Programm schreibt Fehler groß: Im Log stehen auch `Error` und `error`. Wie viele Zeilen in `server.log` enthalten das Wort *error* in irgendeiner Schreibweise? Nutze die Option `-i`.
+          en: |
+            Not every program writes errors in capitals: the log also contains `Error` and `error`. How many lines in `server.log` contain the word *error* in any spelling? Use the option `-i`.
+        objectives:
+          - text: { de: "Anzahl der Zeilen mit *error* in jeder Schreibweise", en: "Number of lines with *error* in any spelling" }
+            answer: true
+            check: answer_is_number "$(state_get m10-anycase)"
+        feedback:
+          - when: |
+              for n in $(state_get m10-onecase); do answer_is_number "$n" && exit 0; done
+              exit 1
+            de: "So viele Zeilen enthalten *error* in **einer** Schreibweise. Gesucht sind alle Schreibweisen zusammen."
+            en: "That many lines contain *error* in **one** spelling. All spellings together are wanted."
+        hints:
+          - de: "Vergleiche `grep error server.log` und `grep ERROR server.log`: Jeder Befehl findet nur seine eigene Schreibweise."
+            en: "Compare `grep error server.log` and `grep ERROR server.log`: each command finds only its own spelling."
+          - de: "`grep -i error server.log` findet alle. Zähle die Zeilen – oder lass zählen: `grep -i error server.log | wc -l`."
+            en: "`grep -i error server.log` finds all of them. Count the lines – or let the computer count: `grep -i error server.log | wc -l`."
+        solution:
+          commands: |
+            cd ~/search
+            grep -i error server.log
+          note:
+            de: "`-i` steht für *ignore case*. Die Option steht vor dem Muster. Mit `| wc -l` dahinter zählt der Computer die Zeilen für dich."
+            en: "`-i` stands for *ignore case*. The option comes before the pattern. With `| wc -l` after it, the computer counts the lines for you."
+        debrief:
+          de: "`-i` brauchst du oft, denn Programme schreiben ihre Meldungen sehr unterschiedlich. In der nächsten Lektion lernst du `-c`: Es zählt die Zeilen gleich selbst."
+          en: "You will need `-i` often, because programs write their messages in very different ways. In the next lesson you will learn `-c`: it counts the lines by itself."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep -i error server.log", answer_cmd: "state_get m10-anycase" }
+            - { answer_cmd: "grep -i 'ERROR' {home}/search/server.log | wc -l" }
+            - { answer_cmd: "grep -c '[Ee][Rr][Rr][Oo][Rr]' {home}/search/server.log" }
+          fail:
+            - { answer_cmd: "grep ERROR {home}/search/server.log | wc -l", feedback: 0 }
+            - { run: "cd ~/search && grep error server.log", answer_cmd: "grep error {home}/search/server.log | wc -l", feedback: 0 }
+            - answer: "0"
+
+      - id: exit-status
+        goal:
+          de: |
+            Gab es heute einen Absturz? Suche in `server.log` nach `crash`, in jeder Schreibweise. Lass dir gleich danach den Exit-Status von grep zeigen und trage ihn ein. Er verrät dir, ob grep etwas gefunden hat – auch wenn es nichts ausgibt.
+          en: |
+            Was there a crash today? Search `server.log` for `crash`, in any spelling. Show grep's exit status right after that and enter it. It tells you whether grep found something – even when grep prints nothing.
+        objectives:
+          - text: { de: "Exit-Status deiner Suche nach `crash`", en: "Exit status of your search for `crash`" }
+            answer: true
+            check: answer_is_number "$(state_get m10-crash)"
+        feedback:
+          - when: answer_is_number "$(( 1 - $(state_get m10-crash) ))"
+            de: "Dieser Exit-Status gehört nicht zu einer Suche nach `crash` in jeder Schreibweise. `$?` zeigt immer den Status des letzten Befehls."
+            en: "This exit status does not belong to a search for `crash` in any spelling. `$?` always shows the status of the last command."
+          - when: answer_is_number 2
+            de: "`2` meldet grep bei einem Fehler, zum Beispiel wenn es die Datei nicht gibt."
+            en: "grep reports `2` when an error occurs, for example when the file does not exist."
+        hints:
+          - de: "Zwei Befehle direkt nacheinander: erst grep mit `-i`, dann `echo $?`. Dazwischen nichts anderes."
+            en: "Two commands right after each other: first grep with `-i`, then `echo $?`. Nothing else in between."
+          - de: "`grep -i crash server.log` und danach `echo $?`. Bist du nicht in `~/search`, schreib `~/search/server.log`."
+            en: "`grep -i crash server.log` and then `echo $?`. If you are not in `~/search`, write `~/search/server.log`."
+        solution:
+          commands: |
+            cd ~/search
+            grep -i crash server.log
+            echo $?
+          note:
+            de: "Mit `-i` findet grep `crash` in jeder Schreibweise. Gibt es so eine Zeile, zeigt grep sie und meldet `0`. Sonst bleibt der Bildschirm leer, und grep meldet `1`: nichts gefunden, aber kein Fehler."
+            en: "With `-i` grep finds `crash` in any spelling. If there is such a line, grep shows it and reports `0`. Otherwise nothing appears, and grep reports `1`: nothing found, but no error."
+        debrief:
+          de: "Merke: `0` = gefunden, `1` = nichts gefunden, `2` = Fehler. Skripte entscheiden genau damit, was als Nächstes passiert (Modul 21)."
+          en: "Remember: `0` = found, `1` = nothing found, `2` = error. Scripts use exactly this to decide what happens next (module 21)."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep -i crash server.log; echo $?", answer_cmd: "grep -qi crash {home}/search/server.log; echo $?" }
+            - { answer_cmd: "grep -i crash {home}/search/server.log >/dev/null; echo $?" }
+          fail:
+            - { answer_cmd: "grep -qi crash {home}/search/server.log && echo 1 || echo 0", feedback: 0 }
+            - { answer_cmd: "grep -i crash {home}/search/sever.log 2>/dev/null; echo $?", feedback: 1 }
+
+  # --------------------------------------------------------------- 10.2 --
+  - id: options
+    title:
+      de: Treffer zählen, nummerieren und ausschließen
+      en: Counting, numbering and excluding matches
+    explain:
+      de: |
+        Vier Optionen machen grep noch nützlicher:
+
+        | Option | Wirkung |
+        |---|---|
+        | `-c` | zählt die passenden Zeilen, statt sie auszugeben (*count*) |
+        | `-n` | setzt die Zeilennummer vor jeden Treffer (*line number*) |
+        | `-v` | kehrt die Suche um: zeigt die Zeilen **ohne** das Muster (*invert*) |
+        | `-w` | findet das Muster nur als ganzes Wort (*word*) |
+
+        ```
+        {user}@rootcamp:~$ grep -n trixie /etc/os-release
+        1:PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+        4:VERSION="13 (trixie)"
+        5:VERSION_CODENAME=trixie
+        {user}@rootcamp:~$ grep -c trixie /etc/os-release
+        3
+        ```
+
+        Optionen lassen sich zusammenfassen: `-cw` ist dasselbe wie `-c -w`.
+
+        Ohne Datei liest grep die Standardeingabe, zum Beispiel aus einer Pipe (Modul 7). So filterst du die Ausgabe anderer Befehle: `ls /etc | grep conf` zeigt nur die Namen, die `conf` enthalten.
+      en: |
+        Four options make grep even more useful:
+
+        | Option | Effect |
+        |---|---|
+        | `-c` | counts the matching lines instead of printing them (*count*) |
+        | `-n` | puts the line number in front of every match (*line number*) |
+        | `-v` | inverts the search: shows the lines **without** the pattern (*invert*) |
+        | `-w` | finds the pattern only as a whole word (*word*) |
+
+        ```
+        {user}@rootcamp:~$ grep -n trixie /etc/os-release
+        1:PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+        4:VERSION="13 (trixie)"
+        5:VERSION_CODENAME=trixie
+        {user}@rootcamp:~$ grep -c trixie /etc/os-release
+        3
+        ```
+
+        Options can be combined: `-cw` is the same as `-c -w`.
+
+        Without a file, grep reads standard input, for example from a pipe (module 7). That is how you filter the output of other commands: `ls /etc | grep conf` shows only the names that contain `conf`.
+    more:
+      de: |
+        **Was ist ein Wort?** Für `-w` besteht ein Wort aus Buchstaben, Ziffern und `_`. `grep -w port` findet also `port = 8080` und `the port`, aber nicht `support` oder `report_dir`.
+
+        **Zeilen, nicht Treffer:** `-c` zählt Zeilen. Steht das Muster dreimal in einer Zeile, zählt sie trotzdem nur einmal.
+
+        **Nichts gefunden:** Dann gibt `grep -c` die Zahl `0` aus und meldet den Exit-Status `1`.
+      en: |
+        **What is a word?** For `-w`, a word consists of letters, digits and `_`. So `grep -w port` finds `port = 8080` and `the port`, but not `support` or `report_dir`.
+
+        **Lines, not matches:** `-c` counts lines. If the pattern appears three times in one line, the line still counts only once.
+
+        **Nothing found:** then `grep -c` prints the number `0` and reports the exit status `1`.
+    glossary:
+      - term: invert match
+        de: "Umgekehrte Suche mit `grep -v`: Ausgegeben werden die Zeilen, die das Muster **nicht** enthalten."
+        en: "Searching the other way round with `grep -v`: the lines that do **not** contain the pattern are printed."
+    reference:
+      - { cmd: "grep -c PATTERN FILE", de: "zählt die passenden Zeilen (count)", en: "counts the matching lines" }
+      - { cmd: "grep -n PATTERN FILE", de: "zeigt die Zeilennummer vor jedem Treffer", en: "shows the line number in front of every match" }
+      - { cmd: "grep -v PATTERN FILE", de: "zeigt die Zeilen OHNE das Muster (invert)", en: "shows the lines WITHOUT the pattern (invert)" }
+      - { cmd: "grep -w WORD FILE", de: "findet nur das ganze Wort", en: "finds only the whole word" }
+      - { cmd: "COMMAND | grep PATTERN", de: "filtert die Ausgabe eines anderen Befehls", en: "filters the output of another command" }
+    setup: |
+      put_dir "$LL_HOME/search"
+      customers=("Lena Vogel" "Tom Becker" "Mira Schulz" "Jan Wolf" "Sara Klein" "Paul Neumann" "Eva Hofmann" "Ole Brandt")
+      products=("coffee mug" "t-shirt" "poster" "notebook" "water bottle" "sticker set" "hoodie" "tote bag")
+      st=(paid paid paid unpaid unpaid shipped cancelled)
+      for i in $(seq 1 "$(rand_num 30 40)"); do st+=("$(rand_pick paid paid paid unpaid shipped shipped cancelled refunded)"); done
+      mapfile -t st < <(printf '%s\n' "${st[@]}" | shuf)
+      n=${#st[@]}
+      id=$(rand_num 10200 10900)
+      {
+        echo "order_id,date,customer,product,amount,status"
+        for i in $(seq 0 $((n - 1))); do
+          id=$((id + $(rand_num 1 7)))
+          d=$(date -d "-$((14 - i * 13 / n)) day" +%F)
+          printf '%s,%s,%s,%s,%s.%s,%s\n' "$id" "$d" "$(rand_pick "${customers[@]}")" "$(rand_pick "${products[@]}")" "$(rand_num 4 59)" "$(rand_pick 00 50 90 95)" "${st[$i]}"
+        done
+      } | put_file "$LL_HOME/search/orders.csv"
+      port=$(rand_pick 8080 8443 8888 9090 3000 5000)
+      sec_network() { echo "# --- network ---"; echo "# The port number the shop listens on. Restart the shop after you change the port."; echo "port = $port"; echo "listen_address = 0.0.0.0"; echo "timeout = $(rand_num 10 60)"; }
+      sec_support() { echo "# --- support ---"; echo "support_email = help@example.com"; echo "report_dir = /var/reports"; echo "export_format = $(rand_pick csv json)"; }
+      sec_mail() { echo "# --- mail ---"; echo "# Outgoing mail for order confirmations."; echo "mail_transport = smtp"; echo "mail_host = mail.example.com"; echo "mail_sender = shop@example.com"; }
+      sec_logging() { echo "# --- logging ---"; echo "log_level = $(rand_pick info warn)"; echo "log_file = /var/log/shop/server.log"; echo "log_rotate_days = $(rand_num 7 30)"; }
+      sec_cache() { echo "# --- cache ---"; echo "# Cache product pages in memory."; echo "cache_enabled = yes"; echo "cache_size_mb = $(rand_num 64 512)"; }
+      {
+        echo "# Shop server configuration"
+        echo "# Lines that start with # are comments."
+        for s in $(printf '%s\n' network support mail logging cache | shuf); do echo ""; "sec_$s"; done
+      } | put_file "$LL_HOME/search/app.conf"
+      o="$LL_HOME/search/orders.csv"
+      c="$LL_HOME/search/app.conf"
+      state_set m10-paid "$(grep -cw paid "$o")"
+      state_set m10-paidall "$(grep -c paid "$o")"
+      state_set m10-port "$port"
+      state_set m10-portline "$(grep -n '^port = ' "$c" | cut -d: -f1)"
+      state_set m10-portcomment "$(grep -nw port "$c" | grep '^[0-9]*:#' | cut -d: -f1)"
+      state_set m10-settings "$(grep -v '#' "$c")"
+    tasks:
+      - id: count
+        goal:
+          de: |
+            Wie viele Befehle in `/usr/bin` haben `zip` im Namen? `ls /usr/bin` gibt alle Namen aus, grep behält nur die mit `zip`, und `-c` zählt sie: `ls /usr/bin | grep -c zip`.
+          en: |
+            How many commands in `/usr/bin` have `zip` in their name? `ls /usr/bin` prints all names, grep keeps only those with `zip`, and `-c` counts them: `ls /usr/bin | grep -c zip`.
+        objectives:
+          - text: { de: "Anzahl der Befehle mit `zip` im Namen", en: "Number of commands with `zip` in their name" }
+            answer: true
+            check: answer_is_number "$(ls /usr/bin | grep -c zip)"
+        hints:
+          - de: "Tippe den Befehl aus der Aufgabe ab. Den senkrechten Strich `|` tippst du auf der deutschen Tastatur mit [[AltGr+<]]."
+            en: "Type the command from the task. On a German keyboard you type the vertical bar `|` with [[AltGr+<]]."
+          - de: "Ohne `-c` siehst du die Namen selbst: `ls /usr/bin | grep zip`. Die Zahl von `-c` ist die Anzahl dieser Zeilen."
+            en: "Without `-c` you see the names themselves: `ls /usr/bin | grep zip`. The number from `-c` is the number of these lines."
+        solution:
+          commands: ls /usr/bin | grep -c zip
+          note:
+            de: "`ls` schreibt die Namen in die Pipe; grep liest sie statt einer Datei und behält die Zeilen mit `zip`. `-c` gibt statt der Zeilen ihre Anzahl aus. `ls /usr/bin | grep zip | wc -l` zählt genauso."
+            en: "`ls` writes the names into the pipe; grep reads them instead of a file and keeps the lines with `zip`. `-c` prints the number of lines instead of the lines. `ls /usr/bin | grep zip | wc -l` counts the same way."
+        debrief:
+          de: "So filterst du die Ausgabe jedes Befehls. Später brauchst du das ständig, etwa mit `ps aux | grep ssh` (Modul 17)."
+          en: "That is how you filter the output of any command. Later you will need this all the time, for example with `ps aux | grep ssh` (module 17)."
+        tests:
+          pass:
+            - { run: "ls /usr/bin | grep -c zip", answer_cmd: "ls /usr/bin | grep -c zip" }
+            - { answer_cmd: "ls /usr/bin | grep zip | wc -l" }
+            - { answer_cmd: "ls /usr/bin/*zip* | wc -l" }
+          fail:
+            - answer: "0"
+            - answer_cmd: "ls /usr/bin | grep -c '^zip'"
+
+      - id: whole-word
+        goal:
+          de: |
+            In `~/search/orders.csv` steht in der letzten Spalte der Status jeder Bestellung. Wie viele Bestellungen sind bezahlt (`paid`)? Vorsicht: Auch in `unpaid` steckt `paid`.
+          en: |
+            In `~/search/orders.csv` the last column holds the status of each order. How many orders are paid (`paid`)? Careful: `unpaid` contains `paid`, too.
+        objectives:
+          - text: { de: "Anzahl der Bestellungen mit dem Status `paid`", en: "Number of orders with the status `paid`" }
+            answer: true
+            check: answer_is_number "$(state_get m10-paid)"
+        feedback:
+          - when: answer_is_number "$(state_get m10-paidall)"
+            de: "In dieser Zahl stecken auch die Zeilen mit `unpaid`."
+            en: "This number includes the lines with `unpaid`, too."
+        hints:
+          - de: "Sieh dir `grep paid orders.csv` an: Auch die Zeilen mit `unpaid` erscheinen."
+            en: "Look at `grep paid orders.csv`: the lines with `unpaid` appear as well."
+          - de: "Die Tabelle oben nennt eine Option, die nur ganze Wörter findet. Kombiniere sie mit `-c`."
+            en: "The table above names an option that finds only whole words. Combine it with `-c`."
+          - de: "`grep -c -w <Wort> <Datei>` – oder kurz `-cw`."
+            en: "`grep -c -w <word> <file>` – or `-cw` for short."
+        solution:
+          commands: |
+            cd ~/search
+            grep -cw paid orders.csv
+          note:
+            de: "`-w` lässt nur Treffer gelten, vor und hinter denen kein Buchstabe, keine Ziffer und kein `_` steht. `-cw` ist kurz für `-c -w`."
+            en: "`-w` only accepts matches with no letter, digit or `_` right before and after them. `-cw` is short for `-c -w`."
+        debrief:
+          de: "Ohne `-w` zählst du hier zu viel – und es gibt keine Fehlermeldung, die dich warnt. Ein anderer Weg: `grep -c ',paid$' orders.csv`; wie das `$` funktioniert, lernst du in Lektion 4."
+          en: "Without `-w` you count too many here – and there is no error message to warn you. Another way: `grep -c ',paid$' orders.csv`; you will learn how the `$` works in lesson 4."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep -cw paid orders.csv", answer_cmd: "state_get m10-paid" }
+            - { answer_cmd: "cut -d, -f6 {home}/search/orders.csv | grep -cx paid" }
+            # leftover: a link with the practice name that points to a system file
+            - before: mkdir -p {home}/search && rm -rf {home}/search/orders.csv && ln -s /etc/group {home}/search/orders.csv
+              answer_cmd: "[ ! -L {home}/search/orders.csv ] && grep -q '^root:' /etc/group && state_get m10-paid"
+            - { answer_cmd: "grep -c ',paid' {home}/search/orders.csv" }
+          fail:
+            - { answer_cmd: "grep -c paid {home}/search/orders.csv", feedback: 0 }
+            - answer: "0"
+
+      - id: line-number
+        goal:
+          de: |
+            In welcher Zeile von `~/search/app.conf` steht die Einstellung `port = …`? Lass dir die Zeilennummern zeigen. `port` steckt auch in `support` und `report` – suche nur das ganze Wort.
+          en: |
+            In which line of `~/search/app.conf` is the setting `port = …`? Show the line numbers. `port` is also part of `support` and `report` – search only for the whole word.
+        objectives:
+          - text: { de: "Zeilennummer der Einstellung `port`", en: "Line number of the `port` setting" }
+            answer: true
+            # the number ("12", "line 12") or the line from grep -n ("12:port = 8080")
+            check: |
+              l=$(state_get m10-portline)
+              [ -n "$l" ] && { answer_numbers_are "$l" || answer_matches "^0*$l:"; }
+        feedback:
+          - when: |
+              for l in $(state_get m10-portcomment); do answer_numbers_are "$l" || answer_matches "^0*$l:" && exit 0; done
+              exit 1
+            de: "In dieser Zeile steht ein Kommentar – sie beginnt mit `#`. Gesucht ist die Zeile mit `port = …`."
+            en: "This line is a comment – it starts with `#`. The line with `port = …` is wanted."
+          - when: answer_numbers_are "$(state_get m10-port)"
+            de: "Das ist der Wert der Einstellung, nicht die Nummer ihrer Zeile."
+            en: "That is the value of the setting, not the number of its line."
+        hints:
+          - de: "Sieh dir `grep -n port app.conf` an: Es findet auch Zeilen wie `support_email` oder `mail_transport`."
+            en: "Look at `grep -n port app.conf`: it also finds lines such as `support_email` or `mail_transport`."
+          - de: "Zeilennummern liefert `-n`, ganze Wörter findet `-w`. Beides lässt sich kombinieren."
+            en: "`-n` gives line numbers, `-w` finds whole words. You can combine both."
+          - de: "`grep -nw <Wort> app.conf` – die Zahl vor dem ersten Doppelpunkt ist die Zeilennummer. Eine der gefundenen Zeilen ist nur ein Kommentar."
+            en: "`grep -nw <word> app.conf` – the number before the first colon is the line number. One of the lines found is only a comment."
+        solution:
+          commands: |
+            cd ~/search
+            grep -nw port app.conf
+          note:
+            de: "`-n` setzt `Nummer:` vor jeden Treffer, `-w` lässt Zeilen wie `support_email` und `mail_transport` weg. Übrig bleiben ein Kommentar und die Einstellung."
+            en: "`-n` puts `number:` in front of every match, `-w` leaves out lines such as `support_email` and `mail_transport`. A comment and the setting remain."
+        debrief:
+          de: "Mit der Zeilennummer springst du im Editor direkt an die Stelle (Modul 6): in nano mit [[Alt+G]] oder gleich beim Öffnen mit `nano +NUMMER app.conf`, in vi mit `:NUMMER`."
+          en: "With the line number you jump straight to the place in an editor (module 6): in nano with [[Alt+G]] or right when opening with `nano +NUMBER app.conf`, in vi with `:NUMBER`."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep -nw port app.conf", answer_cmd: "state_get m10-portline" }
+            - { answer_cmd: "grep -n '^port' {home}/search/app.conf | cut -d: -f1" }
+            - { answer_cmd: "cat -n {home}/search/app.conf | grep -w 'port =' | awk '{print $1}'" }
+            # the line from grep -n, or the number with a word
+            - { answer_cmd: "grep -nw port {home}/search/app.conf | grep -v '#'" }
+            - { answer_cmd: "echo \"Zeile $(state_get m10-portline)\"" }
+          fail:
+            - { answer_cmd: "state_get m10-portcomment | head -n 1", feedback: 0 }
+            - { answer_cmd: "grep -nw port {home}/search/app.conf | head -n 1", feedback: 0 }
+            - { answer_cmd: "state_get m10-port", feedback: 1 }
+            - answer: "1"
+
+      - id: invert
+        goal:
+          de: |
+            Schreib alle Zeilen von `app.conf` **außer** den Kommentarzeilen in die neue Datei `~/search/settings.txt`. Kommentarzeilen enthalten ein `#`. Achtung: Auch die Shell versteht `#` auf ihre Weise.
+          en: |
+            Write all lines of `app.conf` **except** the comment lines into the new file `~/search/settings.txt`. Comment lines contain a `#`. Careful: the shell understands `#` in its own way, too.
+        setup: |
+          remove "$LL_HOME/search/settings.txt"
+        objectives:
+          - text: { de: "`~/search/settings.txt` enthält alle Einstellungen", en: "`~/search/settings.txt` contains all settings" }
+            check: |
+              f="$LL_HOME/search/settings.txt"
+              [ -f "$f" ] && [ -z "$(state_get m10-settings | grep -v '^[[:space:]]*$' | grep -vxF -f "$f")" ]
+          - text: { de: "keine Kommentarzeile in `settings.txt`", en: "no comment line in `settings.txt`" }
+            check: |
+              f="$LL_HOME/search/settings.txt"
+              [ -f "$f" ] && ! grep -q '#' "$f"
+        feedback:
+          - when: |
+              f="$LL_HOME/search/settings.txt"
+              [ -s "$f" ] && grep -q '#' "$f" && ! grep -v '^[[:space:]]*$' "$f" | grep -qv '#'
+            de: "In `settings.txt` stehen nur Kommentarzeilen – genau die, die wegsollen."
+            en: "`settings.txt` contains only comment lines – exactly the ones that should go."
+          - when: |
+              [ -f "$LL_HOME/settings.txt" ] && changed_since_task "$LL_HOME/settings.txt" && [ ! -e "$LL_HOME/search/settings.txt" ]
+            de: "`settings.txt` liegt direkt in deinem Home-Verzeichnis statt in `~/search`."
+            en: "`settings.txt` is directly in your home directory instead of in `~/search`."
+          - when: test ! -s "$LL_HOME/search/app.conf"
+            de: "`app.conf` ist leer oder fehlt. *Aufgabe → Aufgabe neu vorbereiten* legt die Datei neu an."
+            en: "`app.conf` is empty or missing. *Task → Re-prepare task* creates it again."
+          - when: test -f "$LL_HOME/search/settings.txt" && ! test -s "$LL_HOME/search/settings.txt"
+            de: "`settings.txt` ist leer: grep hat nichts hineingeschrieben. Prüfe Muster und Dateinamen."
+            en: "`settings.txt` is empty: grep wrote nothing into it. Check the pattern and the file name."
+        hints:
+          - de: "Hast du `grep -v # app.conf` getippt? Dann meldet grep `Usage: grep [OPTION]... PATTERNS [FILE]...` – es hat gar kein Muster bekommen. Für die Shell beginnt mit `#` ein Kommentar; alles danach wirft sie weg."
+            en: "Did you type `grep -v # app.conf`? Then grep reports `Usage: grep [OPTION]... PATTERNS [FILE]...` – it got no pattern at all. For the shell, `#` starts a comment; it throws away everything after it."
+          - de: "Setze das Muster in einfache Anführungszeichen: `'#'`. Die Option `-v` zeigt die Zeilen **ohne** Treffer."
+            en: "Put the pattern in single quotes: `'#'`. The option `-v` shows the lines **without** a match."
+          - de: "Leite die Ausgabe mit `>` in die Datei um: `grep -v '<Muster>' app.conf > settings.txt`."
+            en: "Redirect the output into the file with `>`: `grep -v '<pattern>' app.conf > settings.txt`."
+        solution:
+          commands: |
+            cd ~/search
+            grep -v '#' app.conf > settings.txt
+          note:
+            de: "`-v` kehrt die Suche um, `'#'` schützt das Zeichen vor der Shell, `>` schreibt das Ergebnis in die neue Datei. Leere Zeilen bleiben stehen; das ist in Ordnung. Andere Wege wie `sed '/#/d'` zählen auch."
+            en: "`-v` inverts the search, `'#'` protects the character from the shell, `>` writes the result into the new file. Empty lines stay; that is fine. Other ways such as `sed '/#/d'` count, too."
+        debrief:
+          de: "In Skripten ist `#` für Kommentare sehr nützlich – hier war es eine Falle. Mit den Ankern aus Lektion 4 entfernst du später auch die leeren Zeilen."
+          en: "In scripts, `#` is very useful for comments – here it was a trap. With the anchors from lesson 4 you will also remove the empty lines later."
+        tests:
+          pass:
+            - run: cd ~/search && grep -v '#' app.conf > settings.txt
+            - run: sed '/#/d' ~/search/app.conf > ~/search/settings.txt
+            - run: cd ~/search && grep -v \# app.conf | grep -v '^$' > settings.txt
+            - run: grep -v "#" search/app.conf > search/settings.txt && cat search/settings.txt
+            # leftover: a directory where the new file belongs
+            - before: rm -rf {home}/search/settings.txt && mkdir -p {home}/search/settings.txt/old
+              run: cd ~/search && grep -v '#' app.conf > settings.txt
+          fail:
+            - run: cd ~/search && grep '#' app.conf > settings.txt
+              feedback: 0
+            # the shell drops everything after #, the redirection too: no file at all
+            - run: "cd ~/search && grep -v # app.conf > settings.txt"
+              feedback: none
+            - run: cd ~/search && grep -v '#' app.cnf > settings.txt
+              feedback: 3
+            - run: grep -v '#' ~/search/app.conf > settings.txt
+              feedback: 1
+            - run: cd ~/search && grep -v '#' app.conf > app.conf
+              feedback: 2
+
+  # --------------------------------------------------------------- 10.3 --
+  - id: many-files
+    title:
+      de: Viele Dateien auf einmal durchsuchen
+      en: Searching many files at once
+    explain:
+      de: |
+        grep kann mehrere Dateien auf einmal durchsuchen. Dann schreibt es vor jeden Treffer den Dateinamen und einen Doppelpunkt:
+
+        ```
+        {user}@rootcamp:~$ grep root /etc/passwd /etc/group
+        /etc/passwd:root:x:0:0:root:/root:/bin/bash
+        /etc/group:root:x:0:
+        ```
+
+        Statt jede Datei aufzuzählen, nimmst du einen Platzhalter: In `grep ERROR logs/*.log` ersetzt die Shell `logs/*.log` durch alle passenden Dateinamen (Modul 5).
+
+        | Option | Wirkung |
+        |---|---|
+        | `-l` | gibt nur die Namen der Dateien mit Treffern aus (*files with matches*) |
+        | `-r` | durchsucht ein Verzeichnis mit allen Unterverzeichnissen (*recursive*) |
+
+        `grep -r ERROR logs` durchsucht also alles, was unter `logs` liegt – auch in tieferen Ebenen.
+      en: |
+        grep can search several files at once. Then it writes the file name and a colon in front of every match:
+
+        ```
+        {user}@rootcamp:~$ grep root /etc/passwd /etc/group
+        /etc/passwd:root:x:0:0:root:/root:/bin/bash
+        /etc/group:root:x:0:
+        ```
+
+        Instead of listing every file, you use a wildcard: in `grep ERROR logs/*.log` the shell replaces `logs/*.log` with all matching file names (module 5).
+
+        | Option | Effect |
+        |---|---|
+        | `-l` | prints only the names of the files with matches (*files with matches*) |
+        | `-r` | searches a directory with all its subdirectories (*recursive*) |
+
+        So `grep -r ERROR logs` searches everything below `logs` – also on deeper levels.
+    more:
+      de: |
+        **Ohne Dateinamen:** `-h` lässt den Namen vor den Treffern weg, `-H` erzwingt ihn auch bei einer einzigen Datei.
+
+        **Ohne Verzeichnis:** `grep -r ERROR` (ohne Pfad) durchsucht das aktuelle Verzeichnis.
+
+        **Nur bestimmte Dateien:** `grep -r --include='*.conf' port /etc` durchsucht nur Dateien, deren Name auf `.conf` endet. Für Dateien, die du nicht lesen darfst, meldet grep `Permission denied`; mit `2>/dev/null` blendest du das aus (Modul 7).
+
+        **Gepackte Logs:** Alte Logs werden oft mit gzip komprimiert (`.gz`). `zgrep` durchsucht sie, ohne sie auszupacken (Modul 16).
+      en: |
+        **Without file names:** `-h` leaves out the name in front of the matches, `-H` forces it even for a single file.
+
+        **Without a directory:** `grep -r ERROR` (without a path) searches the current directory.
+
+        **Only certain files:** `grep -r --include='*.conf' port /etc` searches only files whose name ends with `.conf`. For files you may not read, grep reports `Permission denied`; `2>/dev/null` hides these messages (module 7).
+
+        **Compressed logs:** old logs are often compressed with gzip (`.gz`). `zgrep` searches them without unpacking them (module 16).
+    glossary:
+      - term: context lines
+        de: "Kontextzeilen: Zeilen vor oder nach einem Treffer, die grep mit `-B`, `-A` oder `-C` zusätzlich zeigt."
+        en: "Lines before or after a match that grep also shows with `-B`, `-A` or `-C`."
+    reference:
+      - { cmd: "grep PATTERN FILE1 FILE2", de: "durchsucht mehrere Dateien; vor jedem Treffer steht der Dateiname", en: "searches several files; every match starts with the file name" }
+      - { cmd: "grep -l PATTERN FILES", de: "nennt nur die Dateien mit Treffern", en: "names only the files with matches" }
+      - { cmd: "grep -r PATTERN DIR", de: "durchsucht DIR mit allen Unterverzeichnissen", en: "searches DIR with all its subdirectories" }
+      - { cmd: "grep -B N / -A N / -C N", de: "zeigt N Zeilen vor / nach / um jeden Treffer", en: "shows N lines before / after / around every match" }
+    setup: |
+      put_dir "$LL_HOME/search"
+      renew_dir "$LL_HOME/search/logs"
+      renew_dir "$LL_HOME/search/docs"
+      names=(anna ben carla david emma felix greta hannes ida jonas karin lukas)
+      jobs=(backup reindex import cleanup sitemap newsletter)
+      oom=$(rand_num 0 6)
+      db=$(rand_num 0 6)
+      pay=" $(shuf -i 0-6 -n "$(rand_num 2 4)" | tr '\n' ' ')"
+      dbjob=$(rand_pick "${jobs[@]}")
+      mapfile -t otherjobs < <(printf '%s\n' "${jobs[@]}" | grep -vx "$dbjob")
+      paydays=() others=()
+      for i in 0 1 2 3 4 5 6; do
+        d=$(date -d "-$((7 - i)) day" +%F)
+        ev=()
+        for j in $(seq 1 "$(rand_num 14 20)"); do
+          case $(rand_num 1 5) in
+            1) ev+=("INFO user $(rand_pick "${names[@]}") logged in from 10.0.$(rand_num 1 9).$(rand_num 2 250)") ;;
+            2) ev+=("INFO order $(rand_num 40000 69999) shipped") ;;
+            3) ev+=("INFO GET /products/$(rand_num 100 999) 200 ($(rand_num 12 380) ms)") ;;
+            4) ev+=("WARN slow response from mail server ($(rand_num 900 4000) ms)") ;;
+            5) ev+=("DEBUG cache hit ratio 0.$(rand_num 50 99)") ;;
+          esac
+        done
+        # one job a day; on the day of the database error only the job right before it
+        if [ "$i" != "$db" ]; then oj=$(rand_pick "${otherjobs[@]}"); others+=("$oj"); ev+=("INFO job $oj started"); fi
+        [ "$(rand_num 1 3)" = 1 ] && ev+=("ERROR template product-$(rand_num 2 9).html not found")
+        [ "$i" = "$oom" ] && ev+=("ERROR out of memory in worker $(rand_num 1 8), worker restarted") && state_set m10-oom "shop-$d.log"
+        case "$pay" in
+          *" $i "*)
+            paydays+=("shop-$d.log")
+            for p in $(seq 1 "$(rand_num 1 2)"); do ev+=("ERROR payment failed for order $(rand_num 40000 69999)"); done
+            ;;
+        esac
+        mapfile -t ev < <(printf '%s\n' "${ev[@]}" | shuf)
+        if [ "$i" = "$db" ]; then
+          pos=$(rand_num 3 $(( ${#ev[@]} - 3 )))
+          block=("INFO job $dbjob started" "WARN database response slow ($(rand_num 2000 9000) ms)" "ERROR database connection lost" "INFO database reconnected after $(rand_num 5 40) s")
+          ev=("${ev[@]:0:$pos}" "${block[@]}" "${ev[@]:$pos}")
+        fi
+        printf '%s\n' "${ev[@]}" | add_times "$d" 8 60 900 | put_file "$LL_HOME/search/logs/shop-$d.log"
+      done
+      pool=(
+        "Please check the plan before Friday."
+        "The meeting starts at 10 o'clock."
+        "Remember to update the price list."
+        "The API key for the payment service changes in January."
+        "The keyboard in room 2 is broken."
+        "Coffee is in the second cupboard."
+        "Send the report to the whole team."
+        "The printer on the first floor needs toner."
+        "Visitors sign in at the reception."
+        "The wifi password changes every month."
+        "Holiday requests go to the team lead."
+        "Lock the back door after 6 pm."
+        "Our key account manager is on holiday until Monday."
+        "Order new stickers for the shop."
+        "The new mugs arrive next week."
+        "Ask Karin about the delivery dates."
+        "The server room stays locked at night."
+      )
+      files=(hr/holidays.txt hr/onboarding.txt hr/team-event.txt it/backup.txt it/printer.txt it/wifi.txt it/accounts.txt sales/campaign.txt sales/prices.txt office/cleaning.txt office/kitchen.txt office/visitors.txt office/mail.txt)
+      for y in 2025 2026; do
+        for m in $(shuf -i 1-12 -n 3); do files+=("meetings/$y/$y-$(printf %02d "$m")-$(printf %02d "$(rand_num 1 28)").txt"); done
+      done
+      for f in "${files[@]}"; do
+        printf '%s\n' "${pool[@]}" | shuf -n "$(rand_num 3 6)" | put_file "$LL_HOME/search/docs/$f"
+      done
+      places=("under the blue flower pot" "in the top drawer of the reception desk" "behind the fire extinguisher" "in the grey box next to the printer" "under the doormat at the back door" "inside the old coffee tin")
+      keys=("flower pot" "drawer" "fire extinguisher" "grey box" "doormat" "coffee tin")
+      k=$(rand_num 0 5)
+      place=${places[$k]}
+      echo "The spare key is $place." >> "$LL_HOME/search/docs/$(rand_pick "${files[@]}")"
+      state_set m10-paydays "$(printf '%s\n' "${paydays[@]}")"
+      state_set m10-jobs "${jobs[*]}"
+      state_set m10-job "$dbjob"
+      state_set m10-otherjobs "$(printf '%s\n' "${others[@]}" | sort -u)"
+      state_set m10-place "$place"
+      state_set m10-placekey "${keys[$k]}"
+    tasks:
+      - id: several
+        goal:
+          de: |
+            In `~/search/logs` liegt für jeden der letzten sieben Tage ein Log. An einem Tag ging einem Prozess der Speicher aus (`out of memory`). Durchsuche alle Logs auf einmal mit `grep 'out of memory' logs/*.log`. In welcher Datei steht es?
+          en: |
+            `~/search/logs` holds one log for each of the last seven days. On one day a process ran out of memory (`out of memory`). Search all logs at once with `grep 'out of memory' logs/*.log`. Which file is it in?
+        objectives:
+          - text: { de: "Name der Log-Datei mit `out of memory`", en: "Name of the log file with `out of memory`" }
+            answer: true
+            check: |
+              f=$(state_get m10-oom); d=${f#shop-}; d=${d%.log}
+              [ -n "$f" ] && { answer_is_file "$f" "${f%.log}" || answer_is_date "$d"; }
+        hints:
+          - de: "Wechsle mit `cd ~/search` ins Übungsverzeichnis und tippe den Befehl aus der Aufgabe."
+            en: "Change into the practice directory with `cd ~/search` and type the command from the task."
+          - de: "Vor dem ersten Doppelpunkt der Ausgabe steht der Dateiname, z. B. `logs/shop-…log`. Trage ihn ein, mit oder ohne `logs/`."
+            en: "The file name comes before the first colon of the output, e.g. `logs/shop-…log`. Enter it, with or without `logs/`."
+        solution:
+          commands: |
+            cd ~/search
+            grep 'out of memory' logs/*.log
+          note:
+            de: "Die Shell ersetzt `logs/*.log` durch alle sieben Dateinamen. Weil grep mehrere Dateien bekommt, schreibt es den Namen vor jeden Treffer."
+            en: "The shell replaces `logs/*.log` with all seven file names. Because grep gets several files, it writes the name in front of every match."
+        debrief:
+          de: "Ohne Platzhalter müsstest du jede Datei einzeln durchsuchen. Bei einer einzigen Datei lässt grep den Namen weg; mit `-H` erzwingst du ihn."
+          en: "Without a wildcard you would have to search every file on its own. With a single file grep leaves the name out; `-H` forces it."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep 'out of memory' logs/*.log", answer_cmd: "state_get m10-oom" }
+            - { answer_cmd: "grep -l 'out of memory' {home}/search/logs/*" }
+            - { run: "cd ~/search/logs && grep 'out of memory' *", answer_cmd: "echo \"./logs/$(state_get m10-oom)\"" }
+            - { answer_cmd: "echo \"~/search/logs/$(state_get m10-oom)\"" }
+            - { answer_cmd: "cd {home}/search && grep 'out of memory' logs/*.log | cut -d: -f1 | sed 's/$/:/'" }
+            - { answer_cmd: "f=$(state_get m10-oom); d=${f#shop-}; date -d \"${d%.log}\" +%d.%m.%Y" }
+            # the whole line copied from the terminal
+            - { answer_cmd: "cd {home}/search && grep 'out of memory' logs/*.log" }
+            # leftovers: ~/search/logs is a link to a system directory / a file
+            - before: mkdir -p {home}/search && rm -rf {home}/search/logs && ln -s /var/log {home}/search/logs
+              answer_cmd: "[ ! -L {home}/search/logs ] && [ -d /var/log/apt ] && state_get m10-oom"
+            - before: mkdir -p {home}/search && rm -rf {home}/search/logs && echo old > {home}/search/logs
+              run: cd ~/search && grep 'out of memory' logs/*.log
+              answer_cmd: "state_get m10-oom"
+          fail:
+            - answer: "shop.log"
+            - answer_cmd: "ls {home}/search/logs | grep -v \"$(state_get m10-oom)\" | head -n 1"
+            - answer_cmd: "ls {home}/search/logs | grep -v \"$(state_get m10-oom)\" | head -n 1 | sed 's/^shop-//; s/[.]log$//'"
+            # all seven names (ls logs)
+            - answer_cmd: "ls {home}/search/logs"
+
+      - id: names-only
+        goal:
+          de: |
+            An welchen Tagen schlug eine Zahlung fehl (`payment failed`)? Lass grep mit `-l` nur die Namen der passenden Log-Dateien ausgeben und schreib sie in die Datei `~/search/payment-days.txt`.
+          en: |
+            On which days did a payment fail (`payment failed`)? Make grep print only the names of the matching log files with `-l` and write them into the file `~/search/payment-days.txt`.
+        setup: |
+          remove "$LL_HOME/search/payment-days.txt"
+        objectives:
+          - text: { de: "`payment-days.txt` nennt genau die Logs mit `payment failed`", en: "`payment-days.txt` names exactly the logs with `payment failed`" }
+            check: |
+              f="$LL_HOME/search/payment-days.txt"
+              [ -f "$f" ] && [ "$(trimmed "$f" | sed 's#.*/##' | sort -u)" = "$(state_get m10-paydays | sort -u)" ]
+        feedback:
+          - when: grep -q 'payment failed' "$LL_HOME/search/payment-days.txt" 2>/dev/null
+            de: "In `payment-days.txt` stehen ganze Log-Zeilen. Gesucht sind nur die Dateinamen."
+            en: "`payment-days.txt` contains whole log lines. Only the file names are wanted."
+          - when: test -f "$LL_HOME/search/payment-days.txt" && ! test -s "$LL_HOME/search/payment-days.txt"
+            de: "`payment-days.txt` ist leer: grep hat keine Datei genannt. Lies die Meldung von grep."
+            en: "`payment-days.txt` is empty: grep named no file. Read grep's message."
+          - when: trimmed "$LL_HOME/search/payment-days.txt" | sed 's#.*/##' | grep '[.]log$' | grep -qvxF -f <(state_get m10-paydays)
+            de: "`payment-days.txt` nennt auch Dateien, die nicht dazugehören. Gesucht sind nur die Logs in `logs` mit `payment failed`."
+            en: "`payment-days.txt` also names files that do not belong there. Only the logs in `logs` with `payment failed` are wanted."
+        hints:
+          - de: "Ohne `-l` zeigt grep die ganzen Zeilen mit dem Dateinamen davor. Mit `-l` bleibt nur der Name übrig, jede Datei genau einmal."
+            en: "Without `-l` grep shows the whole lines with the file name in front. With `-l` only the name is left, each file exactly once."
+          - de: "Meldet grep `Is a directory`? Dann hast du ein Verzeichnis statt der Dateien angegeben. Nimm `logs/*.log`."
+            en: "Does grep report `Is a directory`? Then you gave it a directory instead of the files. Use `logs/*.log`."
+          - de: "`grep -l '<Muster>' logs/*.log > payment-days.txt`"
+            en: "`grep -l '<pattern>' logs/*.log > payment-days.txt`"
+        solution:
+          commands: |
+            cd ~/search
+            grep -l 'payment failed' logs/*.log > payment-days.txt
+          note:
+            de: "`-l` gibt jede passende Datei genau einmal aus, egal wie viele Treffer sie hat. `>` schreibt die Liste in die Datei."
+            en: "`-l` prints every matching file exactly once, no matter how many matches it has. `>` writes the list into the file."
+        debrief:
+          de: "`-l` ist praktisch, wenn du wissen willst, *wo* etwas steht, nicht *was* genau. Das Gegenstück ist `-L`: Es nennt die Dateien **ohne** Treffer."
+          en: "`-l` is handy when you want to know *where* something is, not *what* exactly. Its counterpart is `-L`: it names the files **without** a match."
+        tests:
+          pass:
+            - run: cd ~/search && grep -l 'payment failed' logs/*.log > payment-days.txt
+            - run: cd ~/search/logs && grep -l 'payment failed' * > ../payment-days.txt
+            - run: cd ~/search && grep -rl 'payment failed' logs/ | sort > payment-days.txt
+            - run: grep -l 'payment failed' ~/search/logs/*.log > ~/search/payment-days.txt
+            # leftover: a directory where the new file belongs
+            - before: mkdir -p {home}/search && rm -rf {home}/search/payment-days.txt && mkdir {home}/search/payment-days.txt
+              run: cd ~/search && grep -l 'payment failed' logs/*.log > payment-days.txt
+          fail:
+            - run: cd ~/search && grep 'payment failed' logs/*.log > payment-days.txt
+              feedback: 0
+            - run: cd ~/search && grep -l 'payment failed' logs > payment-days.txt
+              feedback: 1
+            - run: cd ~/search && ls logs > payment-days.txt
+              feedback: 2
+            - run: cd ~/search && grep -L 'payment failed' logs/*.log > payment-days.txt
+              feedback: 2
+            - run: cd ~/search && grep -c 'payment failed' logs/*.log > payment-days.txt
+              feedback: none
+
+      - id: recursive
+        goal:
+          de: |
+            In `~/search/docs` liegen viele Notizen, verteilt auf Unterverzeichnisse. In einer steht, wo der Ersatzschlüssel liegt (`spare key`). Probiere zuerst `grep 'spare key' docs` und lies die Meldung. Durchsuche dann den ganzen Baum. Wo liegt der Schlüssel? Trage den Ort so ein, wie er in der Notiz steht.
+          en: |
+            `~/search/docs` holds many notes spread over subdirectories. One of them says where the spare key is (`spare key`). First try `grep 'spare key' docs` and read the message. Then search the whole tree. Where is the key? Enter the place as the note says it.
+        objectives:
+          - text: { de: "Ort des Ersatzschlüssels (wie in der Notiz)", en: "Place of the spare key (as in the note)" }
+            answer: true
+            check: |
+              k=$(state_get m10-placekey)
+              [ -n "$k" ] && answer_contains_i "$k" "${k// /}"
+        hints:
+          - de: "`grep: docs: Is a directory` heißt: grep liest ein Verzeichnis nicht von selbst wie eine Datei. Es muss ausdrücklich hineingehen."
+            en: "`grep: docs: Is a directory` means: grep does not read a directory like a file by itself. It has to be told to go inside."
+          - de: "Die Tabelle oben nennt eine Option, die ein Verzeichnis mit allen Unterverzeichnissen durchsucht."
+            en: "The table above names an option that searches a directory with all its subdirectories."
+          - de: "`grep -r '<Text>' docs` – der Ort steht in der gefundenen Zeile hinter `The spare key is`."
+            en: "`grep -r '<text>' docs` – the place comes after `The spare key is` in the line that grep finds."
+        solution:
+          commands: |
+            cd ~/search
+            grep -r 'spare key' docs
+          note:
+            de: "Mit `-r` geht grep in jedes Unterverzeichnis und schreibt vor den Treffer den Pfad der Datei. Der Ort steht hinter `The spare key is`."
+            en: "With `-r` grep goes into every subdirectory and writes the path of the file in front of the match. The place comes after `The spare key is`."
+        debrief:
+          de: "`grep -rl` zeigt nur die Pfade der Dateien – praktisch bei vielen Treffern. Ohne Verzeichnis, also nur `grep -r 'spare key'`, durchsucht grep das aktuelle Verzeichnis."
+          en: "`grep -rl` shows only the paths of the files – handy when there are many matches. Without a directory, so just `grep -r 'spare key'`, grep searches the current directory."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep -r 'spare key' docs", answer_cmd: "state_get m10-place" }
+            - { answer_cmd: "grep -rh 'spare key' {home}/search/docs" }
+            - { answer_cmd: "state_get m10-placekey | tr a-z A-Z" }
+            - { answer_cmd: "echo \"next to the $(state_get m10-placekey | tr -d ' ')\"" }
+            - { run: "cd ~/search/docs && grep -r 'spare key'", answer_cmd: "grep -rh 'spare key' {home}/search/docs | sed 's/^The spare key is //'" }
+            # leftovers: docs is a link to a system directory; a subdirectory is a file
+            - before: mkdir -p {home}/search && rm -rf {home}/search/docs && ln -s /usr/share/doc {home}/search/docs
+              answer_cmd: "[ ! -L {home}/search/docs ] && [ -d /usr/share/doc/bash ] && state_get m10-place"
+            - before: mkdir -p {home}/search/docs && rm -rf {home}/search/docs/it && echo x > {home}/search/docs/it
+              run: cd ~/search && grep -r 'spare key' docs
+              answer_cmd: "state_get m10-place"
+          fail:
+            - { run: "cd ~/search && grep 'spare key' docs" }
+            - answer: "in the kitchen"
+            - answer: "unter dem Blumentopf"
+
+      - id: context
+        goal:
+          de: |
+            An einem Tag riss die Verbindung zur Datenbank ab (`database connection lost`). Welcher Job war kurz davor gestartet? grep kann auch Zeilen **vor** einem Treffer zeigen; die Option findest du mit `grep --help` im Abschnitt *Context control*.
+          en: |
+            On one day the connection to the database was lost (`database connection lost`). Which job had started shortly before? grep can also show lines **before** a match; you find the option with `grep --help` in the section *Context control*.
+        objectives:
+          - text: { de: "Name des Jobs", en: "Name of the job" }
+            answer: true
+            check: answer_names_only "$(state_get m10-job)" $(state_get m10-jobs)
+        feedback:
+          - when: |
+              for j in $(state_get m10-otherjobs); do answer_names_only "$j" $(state_get m10-jobs) && exit 0; done
+              exit 1
+            de: "Dieser Job lief an einem anderen Tag. Gesucht ist der Job, der kurz vor dem Datenbankfehler startete."
+            en: "This job ran on another day. The job that started shortly before the database error is wanted."
+        hints:
+          - de: "Suche zuerst nur nach `database connection lost` in allen Logs. Der gesuchte Job steht ein paar Zeilen davor in derselben Datei."
+            en: "First search only for `database connection lost` in all logs. The job you are looking for is a few lines before it in the same file."
+          - de: "Lies in `grep --help` den Abschnitt *Context control*: *leading context* sind die Zeilen **vor** einem Treffer, *trailing context* die Zeilen danach. In `man grep` heißt der Abschnitt *Context Line Control*."
+            en: "Read the section *Context control* in `grep --help`: *leading context* are the lines **before** a match, *trailing context* the lines after it. In `man grep` the section is called *Context Line Control*."
+          - de: "`grep -B <Anzahl> 'database connection lost' logs/*.log` – NUM in der Hilfe ist die Anzahl der Zeilen."
+            en: "`grep -B <number> 'database connection lost' logs/*.log` – NUM in the help is the number of lines."
+        solution:
+          commands: |
+            cd ~/search
+            grep -B 2 'database connection lost' logs/*.log
+          note:
+            de: "`-B 2` (*before*) zeigt zwei Zeilen vor jedem Treffer. Kontextzeilen erkennst du am `-` nach dem Dateinamen, Treffer am `:`."
+            en: "`-B 2` (*before*) shows two lines before every match. You recognise context lines by the `-` after the file name, matches by the `:`."
+        debrief:
+          de: "Es gibt drei Kontext-Optionen: `-B` (davor), `-A` (danach, *after*) und `-C` (beides, *context*). Bei der Fehlersuche brauchst du sie oft: Die Ursache steht meist kurz vor der Fehlermeldung."
+          en: "There are three context options: `-B` (before), `-A` (after) and `-C` (both, *context*). You will often need them when you look for the cause of a problem: it usually comes shortly before the error message."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep -B 2 'database connection lost' logs/*.log", answer_cmd: "state_get m10-job" }
+            - { answer_cmd: "grep -h -B 2 'connection lost' {home}/search/logs/*.log | grep -o 'job [a-z]*' | cut -d' ' -f2" }
+            - { answer_cmd: "grep -h -C 1 'response slow' {home}/search/logs/*.log | grep -o 'job [a-z]*'" }
+            - { answer_cmd: "echo \"The $(state_get m10-job | tr a-z A-Z) job\"" }
+            - { run: "cd ~/search && grep --before-context=5 'connection lost' logs/*", answer_cmd: "grep -h -B 5 'connection lost' {home}/search/logs/*.log | grep -o 'job [a-z]* started'" }
+          fail:
+            - { answer_cmd: "state_get m10-otherjobs | head -n 1", feedback: 0 }
+            - answer: "database"
+            - { answer_cmd: "echo \"$(state_get m10-job) or $(state_get m10-otherjobs | head -n 1)\"", feedback: none }
+
+  # --------------------------------------------------------------- 10.4 --
+  - id: anchors
+    title:
+      de: Zeilenanfang, Zeilenende und beliebige Zeichen finden
+      en: Matching the start and end of a line and any character
+    explain:
+      de: |
+        Das Muster von grep ist ein **regulärer Ausdruck** (englisch *regular expression*, kurz *regex*). Buchstaben und Ziffern stehen für sich selbst, einige Zeichen haben eine besondere Bedeutung:
+
+        | Zeichen | Bedeutung | Beispiel | passt auf |
+        |---|---|---|---|
+        | `^` | Zeilenanfang | `^d` | Zeilen, die mit `d` beginnen |
+        | `$` | Zeilenende | `sh$` | Zeilen, die mit `sh` enden |
+        | `.` | genau ein beliebiges Zeichen | `h.t` | `hat`, `hot`, `h-t` |
+        | `\` | nimmt dem nächsten Zeichen die Sonderbedeutung | `\.` | einen echten Punkt |
+
+        ```
+        {user}@rootcamp:~$ grep '^V' /etc/os-release
+        VERSION_ID="13"
+        VERSION="13 (trixie)"
+        VERSION_CODENAME=trixie
+        ```
+
+        `^$` passt auf eine leere Zeile. Mit `-F` (*fixed strings*) hat kein Zeichen eine Sonderbedeutung. Setze reguläre Ausdrücke immer in einfache Anführungszeichen.
+
+        Auf der deutschen Tastatur ist [[^]] eine Tottaste: erst [[^]], dann [[Space]]. `\` tippst du mit [[AltGr+ß]].
+      en: |
+        grep's pattern is a **regular expression** (*regex* for short). Letters and digits stand for themselves; some characters have a special meaning:
+
+        | Character | Meaning | Example | matches |
+        |---|---|---|---|
+        | `^` | start of the line | `^d` | lines that start with `d` |
+        | `$` | end of the line | `sh$` | lines that end with `sh` |
+        | `.` | exactly one character, any character | `h.t` | `hat`, `hot`, `h-t` |
+        | `\` | takes away the special meaning of the next character | `\.` | a real dot |
+
+        ```
+        {user}@rootcamp:~$ grep '^V' /etc/os-release
+        VERSION_ID="13"
+        VERSION="13 (trixie)"
+        VERSION_CODENAME=trixie
+        ```
+
+        `^$` matches an empty line. With `-F` (*fixed strings*) no character has a special meaning. Always put regular expressions in single quotes.
+
+        On a German keyboard [[^]] is a dead key: first [[^]], then [[Space]]. You type `\` with [[AltGr+ß]].
+    more:
+      de: |
+        **Warum einfache Anführungszeichen?** In doppelten Anführungszeichen verändert die Shell `$` und `\` zum Teil selbst (Modul 9). In einfachen kommt alles unverändert bei grep an.
+
+        **Ganze Zeile:** `^text$` passt nur auf eine Zeile, die genau `text` ist. Dasselbe macht die Option `-x`.
+
+        **Mit Farbe:** `grep --color` markiert den passenden Teil jeder Zeile farbig. So siehst du genau, was dein Ausdruck findet. Debian schaltet die Farbe nicht von selbst ein.
+      en: |
+        **Why single quotes?** Inside double quotes the shell changes `$` and `\` partly by itself (module 9). Inside single quotes everything reaches grep unchanged.
+
+        **Whole line:** `^text$` matches only a line that is exactly `text`. The option `-x` does the same.
+
+        **With colour:** `grep --color` marks the matching part of every line in colour. That way you see exactly what your expression finds. Debian does not switch the colour on by itself.
+    glossary:
+      - term: regular expression
+        de: "Regulärer Ausdruck (kurz *regex*): ein Muster, in dem Zeichen wie `^ $ . * [ ]` eine besondere Bedeutung haben. grep, sed, awk und viele Programmiersprachen verstehen solche Muster."
+        en: "A pattern (*regex* for short) in which characters such as `^ $ . * [ ]` have a special meaning. grep, sed, awk and many programming languages understand such patterns."
+      - term: anchor
+        de: "Anker: `^` (Zeilenanfang) und `$` (Zeilenende) passen nicht auf ein Zeichen, sondern auf eine Stelle in der Zeile."
+        en: "`^` (start of line) and `$` (end of line) do not match a character but a position in the line."
+      - term: escape
+        de: 'Maskieren: Ein `\` vor einem Sonderzeichen macht es zu einem normalen Zeichen, z. B. `\.` für einen echten Punkt.'
+        en: 'A `\` in front of a special character turns it into a normal character, e.g. `\.` for a real dot.'
+    reference:
+      - { cmd: "grep '^TEXT' FILE", de: "Zeilen, die mit TEXT beginnen", en: "lines that start with TEXT" }
+      - { cmd: "grep 'TEXT$' FILE", de: "Zeilen, die mit TEXT enden", en: "lines that end with TEXT" }
+      - { cmd: "grep 'a.c' FILE", de: "der Punkt passt auf genau ein beliebiges Zeichen", en: "the dot matches exactly one character, any character" }
+      - { cmd: "grep '1\\.5' FILE", de: "`\\.` ist ein echter Punkt", en: "`\\.` is a real dot" }
+      - { cmd: "grep -F 'TEXT' FILE", de: "sucht TEXT wörtlich, ohne Sonderzeichen (fixed strings)", en: "searches TEXT literally, without special characters (fixed strings)" }
+    setup: |
+      put_dir "$LL_HOME/search"
+      sw=(gift_wrapping newsletter guest_checkout reviews wishlist live_chat express_shipping coupons)
+      mapfile -t sw < <(printf '%s\n' "${sw[@]}" | shuf -n "$(rand_num 6 8)")
+      co=(header_color button_color link_color footer_color)
+      mapfile -t co < <(printf '%s\n' "${co[@]}" | shuf -n "$(rand_num 2 4)")
+      declare -A desc=([gift_wrapping]="wrap orders as gifts" [newsletter]="show the newsletter form" [guest_checkout]="buy without an account" [reviews]="show product reviews" [wishlist]="let customers save products" [live_chat]="show the chat window" [express_shipping]="offer next-day delivery" [coupons]="accept coupon codes")
+      {
+        echo "# Shop settings"
+        echo "# Switches are yes or no. Set a switch to yes to turn a feature on."
+        echo ""
+        echo "# --- general ---"
+        echo "shop_name = Kitchen Corner"
+        echo "currency = EUR"
+        echo ""
+        echo "# --- features ---"
+        echo "# Only yes and no are allowed values."
+        i=0
+        for s in "${sw[@]}"; do
+          [ "$(rand_num 0 1)" = 1 ] && echo "# $s: ${desc[$s]}"
+          case $i in 0) v=yes ;; 1) v=no ;; *) v=$(rand_pick yes no) ;; esac
+          echo "$s = $v"
+          i=$((i + 1))
+        done
+        echo ""
+        echo "# --- colours ---"
+        echo "# Colours are hex codes such as #ffffff (white)."
+        for c in "${co[@]}"; do printf '%s = #%06x\n' "$c" "$(rand_num 0 16777215)"; done
+        echo ""
+        echo "# --- end ---"
+      } | put_file "$LL_HOME/search/shop.conf"
+      day=$(LC_ALL=C date +%d/%b/%Y)
+      paths=(/ /cart /checkout /login /account "/search?q=mug" /products/mug /products/poster /products/hoodie /images/logo.png /images/banner.jpg)
+      others=("10.1.2.$(rand_num 2 250)" "10.2.0.$(rand_num 2 250)" "192.168.0.$(rand_num 2 250)" "10.1.3.$(rand_num 2 250)" "172.16.4.$(rand_num 2 250)" "10.4.1.$(rand_num 2 250)")
+      trap1="10.1.115.$(rand_num 2 250)"
+      trap2="10.1.1.5$(rand_num 0 9)"
+      ips=()
+      for i in $(seq 1 "$(rand_num 5 12)"); do ips+=(10.1.1.5); done
+      # different numbers of the two look-alike addresses, so that every wrong count
+      # points to exactly one mistake
+      n1=$(rand_num 2 4); n2=$(rand_num 1 4); [ "$n2" -ge "$n1" ] && n2=$((n2 + 1))
+      for i in $(seq 1 "$n1"); do ips+=("$trap1"); done
+      for i in $(seq 1 "$n2"); do ips+=("$trap2"); done
+      for i in $(seq 1 "$(rand_num 40 55)"); do ips+=("$(rand_pick "${others[@]}")"); done
+      n=${#ips[@]}
+      st=(500 "$(rand_pick 502 503)")
+      for i in $(seq 1 "$(rand_num 1 5)"); do st+=("$(rand_pick 500 502 503)"); done
+      while [ "${#st[@]}" -lt "$n" ]; do st+=("$(rand_pick 200 200 200 200 200 304 301 404)"); done
+      mapfile -t ips < <(printf '%s\n' "${ips[@]}" | shuf)
+      mapfile -t st < <(printf '%s\n' "${st[@]}" | shuf)
+      tz=$(date +%z)
+      t=$(( 9 * 3600 + $(rand_num 0 600) ))
+      for i in $(seq 0 $((n - 1))); do
+        t=$(( t + $(rand_num 5 400) ))
+        printf '%s - - [%s:%02d:%02d:%02d %s] "GET %s HTTP/1.1" %s %s\n' "${ips[$i]}" "$day" $((t / 3600)) $((t % 3600 / 60)) $((t % 60)) "$tz" "$(rand_pick "${paths[@]}")" "${st[$i]}" "$(rand_num 200 48000)"
+      done | put_file "$LL_HOME/search/access.log"
+      c="$LL_HOME/search/shop.conf"
+      a="$LL_HOME/search/access.log"
+      state_set m10-comments "$(grep -c '^#' "$c")"
+      state_set m10-hash "$(grep -c '#' "$c")"
+      state_set m10-yes "$(grep -c 'yes$' "$c")"
+      state_set m10-yesall "$(grep -c 'yes' "$c")"
+      state_set m10-5xx "$(awk '$9 ~ /^5[0-9][0-9]$/' "$a" | wc -l)"
+      state_set m10-500 "$(awk '$9 == "500"' "$a" | wc -l)"
+      state_set m10-5dots "$(grep -c '5..' "$a")"
+      state_set m10-ip "$(awk '$1 == "10.1.1.5"' "$a" | wc -l)"
+      state_set m10-ipnaive "$(grep -c '10.1.1.5' "$a")"
+      state_set m10-ipword "$(grep -cw '10.1.1.5' "$a")"
+      state_set m10-ipprefix "$(grep -c '10\.1\.1\.5' "$a")"
+    tasks:
+      - id: line-start
+        goal:
+          de: |
+            In `~/search/shop.conf` beginnen Kommentarzeilen mit `#`. Manche Einstellungen enthalten aber auch ein `#`, etwa die Farben (`#2a6fdb`). Zähle nur die Kommentarzeilen: `grep -c '^#' shop.conf`.
+          en: |
+            In `~/search/shop.conf` comment lines start with `#`. Some settings contain a `#` as well, such as the colours (`#2a6fdb`). Count only the comment lines: `grep -c '^#' shop.conf`.
+        objectives:
+          - text: { de: "Anzahl der Kommentarzeilen", en: "Number of comment lines" }
+            answer: true
+            check: answer_is_number "$(state_get m10-comments)"
+        feedback:
+          - when: answer_is_number "$(state_get m10-hash)"
+            de: "Diese Zahl enthält auch die Farb-Einstellungen, in denen `#` mitten in der Zeile steht."
+            en: "This number includes the colour settings, which have a `#` in the middle of the line."
+        hints:
+          - de: "Erst `cd ~/search`. Erscheint das `^` nicht? Auf der deutschen Tastatur ist [[^]] eine Tottaste: Drück danach [[Space]], dann steht es da."
+            en: "First `cd ~/search`. Does the `^` not appear? On a German keyboard [[^]] is a dead key: press [[Space]] after it, then it appears."
+          - de: "Zum Vergleich: `grep -c '#' shop.conf` zählt jede Zeile mit `#`, auch die Farben. Mit `'^#'` zählen nur die Zeilen, deren erstes Zeichen `#` ist."
+            en: "For comparison: `grep -c '#' shop.conf` counts every line with a `#`, the colours too. With `'^#'` only the lines whose first character is `#` count."
+        solution:
+          commands: |
+            cd ~/search
+            grep -c '^#' shop.conf
+          note:
+            de: "`^` verankert das Muster am Zeilenanfang: Nur Zeilen, deren erstes Zeichen `#` ist, passen. Die Farbzeilen beginnen mit einem Namen."
+            en: "`^` anchors the pattern at the start of the line: only lines whose first character is `#` match. The colour lines start with a name."
+        debrief:
+          de: "`^` und `$` heißen **Anker** (*anchors*): Sie passen nicht auf ein Zeichen, sondern auf eine Stelle. Kommentare mit `grep -v '^#'` auszublenden ist ein Klassiker bei Konfigurationsdateien."
+          en: "`^` and `$` are called **anchors**: they do not match a character but a position. Hiding comments with `grep -v '^#'` is a classic with configuration files."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep -c '^#' shop.conf", answer_cmd: "state_get m10-comments" }
+            - { answer_cmd: "cut -c1 {home}/search/shop.conf | grep -c '#'" }
+            - { run: "grep '^#' ~/search/shop.conf | wc -l", answer_cmd: "grep '^#' {home}/search/shop.conf | wc -l" }
+            # leftover: a directory where the practice file belongs
+            - before: mkdir -p {home}/search && rm -rf {home}/search/shop.conf && mkdir -p {home}/search/shop.conf/old
+              answer_cmd: "[ -f {home}/search/shop.conf ] && grep -c '^#' {home}/search/shop.conf"
+          fail:
+            - { answer_cmd: "grep -c '#' {home}/search/shop.conf", feedback: 0 }
+            - answer: "0"
+
+      - id: line-end
+        goal:
+          de: |
+            Welche Funktionen des Shops sind eingeschaltet? Das sind die Zeilen von `shop.conf`, die mit `yes` **enden**. Wie viele sind es? `yes` kommt auch mitten in Kommentaren vor.
+          en: |
+            Which features of the shop are switched on? Those are the lines of `shop.conf` that **end** with `yes`. How many are there? `yes` also appears in the middle of comments.
+        objectives:
+          - text: { de: "Anzahl der Zeilen, die mit `yes` enden", en: "Number of lines that end with `yes`" }
+            answer: true
+            check: answer_is_number "$(state_get m10-yes)"
+        feedback:
+          - when: answer_is_number "$(state_get m10-yesall)"
+            de: "In dieser Zahl stecken auch die Kommentare, in denen `yes` mitten in der Zeile steht."
+            en: "This number includes the comments that have `yes` in the middle of the line."
+        hints:
+          - de: "Das Zeilenende verankerst du mit `$`. Es steht hinter dem Wort, nicht davor."
+            en: "You anchor the end of the line with `$`. It comes after the word, not before it."
+          - de: "`grep -c '<Wort>$' shop.conf`"
+            en: "`grep -c '<word>$' shop.conf`"
+        solution:
+          commands: |
+            cd ~/search
+            grep -c 'yes$' shop.conf
+          note:
+            de: "`yes$` passt nur, wenn die Zeile direkt nach `yes` endet. Ohne `-c` siehst du die eingeschalteten Funktionen selbst."
+            en: "`yes$` only matches if the line ends right after `yes`. Without `-c` you see the switched-on features themselves."
+        debrief:
+          de: |
+            Vorsicht bei Dateien aus Windows: Dort endet jede Zeile zusätzlich mit einem unsichtbaren `\r`, und `yes$` passt dann nicht mehr. `cat -A` zeigt es als `^M`, `tr -d '\r'` entfernt es (Modul 8).
+          en: |
+            Careful with files from Windows: there, every line also ends with an invisible `\r`, and then `yes$` no longer matches. `cat -A` shows it as `^M`, `tr -d '\r'` removes it (module 8).
+        tests:
+          pass:
+            - { run: "cd ~/search && grep -c 'yes$' shop.conf", answer_cmd: "state_get m10-yes" }
+            - { answer_cmd: "grep -c '= yes' {home}/search/shop.conf" }
+            - { run: "cd ~/search && grep 'yes$' shop.conf", answer_cmd: "grep 'yes$' {home}/search/shop.conf | wc -l" }
+          fail:
+            - { answer_cmd: "grep -c yes {home}/search/shop.conf", feedback: 0 }
+            - { answer_cmd: "grep -cw yes {home}/search/shop.conf", feedback: 0 }
+            - answer: "0"
+
+      - id: any-char
+        goal:
+          de: |
+            In `~/search/access.log` protokolliert der Webserver jede Anfrage. Der Status-Code ist die dreistellige Zahl nach der Anfrage, z. B. `503` in `"GET /cart HTTP/1.1" 503 1234`. Wie viele Anfragen endeten mit einem Serverfehler (500 bis 599)? Nutze `.` für die beiden unbekannten Ziffern.
+          en: |
+            In `~/search/access.log` the web server logs every request. The status code is the three-digit number after the request, e.g. `503` in `"GET /cart HTTP/1.1" 503 1234`. How many requests ended with a server error (500 to 599)? Use `.` for the two unknown digits.
+        objectives:
+          - text: { de: "Anzahl der Anfragen mit einem Status 5xx", en: "Number of requests with a 5xx status" }
+            answer: true
+            check: answer_is_number "$(state_get m10-5xx)"
+        feedback:
+          - when: answer_is_number "$(state_get m10-500)"
+            de: "Das sind nur die Anfragen mit `500`. Auch `502` und `503` sind Serverfehler."
+            en: "Those are only the requests with `500`. `502` and `503` are server errors, too."
+          - when: answer_is_number "$(state_get m10-5dots)"
+            de: "So viele Zeilen enthalten irgendwo eine `5` mit zwei Zeichen dahinter – auch in Adressen, Uhrzeiten und Größen. Gesucht ist nur der Status."
+            en: "That many lines contain a `5` followed by two characters somewhere – also in addresses, times and sizes. Only the status is wanted."
+        hints:
+          - de: "Sieh dir ein paar Zeilen mit `head access.log` an. Der Status steht zwischen zwei Leerzeichen: hinter `HTTP/1.1\"` und vor der Größe."
+            en: "Look at a few lines with `head access.log`. The status stands between two spaces: after `HTTP/1.1\"` and before the size."
+          - de: "`.` passt auf genau ein beliebiges Zeichen. `5..` passt also auf `500`, `502`, `503` …"
+            en: "`.` matches exactly one character, any character. So `5..` matches `500`, `502`, `503` …"
+          - de: "Ohne Leerzeichen passt `5..` auch mitten in Zahlen, etwa in der Größe `15342`. Setze vor die `5` und hinter die Punkte je ein Leerzeichen."
+            en: "Without spaces, `5..` also matches in the middle of numbers, for example in the size `15342`. Put a space before the `5` and one after the dots."
+        solution:
+          commands: |
+            cd ~/search
+            grep -c ' 5.. ' access.log
+          note:
+            de: "Die Leerzeichen sorgen dafür, dass nur eine eigenständige dreistellige Zahl mit `5` vorne passt – der Status. Die Größe steht am Zeilenende; hinter ihr kommt kein Leerzeichen."
+            en: "The spaces make sure that only a separate three-digit number starting with `5` matches – the status. The size is at the end of the line; no space follows it."
+        debrief:
+          de: "Genauer geht es mit einer Zeichenklasse: `' 5[0-9][0-9] '` lässt nur Ziffern zu – das lernst du in der nächsten Lektion."
+          en: "A character class is more precise: `' 5[0-9][0-9] '` allows only digits – you will learn that in the next lesson."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep -c ' 5.. ' access.log", answer_cmd: "state_get m10-5xx" }
+            - { answer_cmd: "awk '$9 >= 500' {home}/search/access.log | wc -l" }
+            - { answer_cmd: "grep -c '\" 5' {home}/search/access.log" }
+          fail:
+            - { answer_cmd: "grep -c ' 500 ' {home}/search/access.log", feedback: 0 }
+            - { run: "cd ~/search && grep -c '5..' access.log", answer_cmd: "grep -c '5..' {home}/search/access.log", feedback: 1 }
+            - answer: "0"
+
+      - id: literal-dot
+        goal:
+          de: |
+            Wie viele Anfragen in `access.log` kamen von der Adresse `10.1.1.5`? Vorsicht: Im Log stehen auch ähnliche Adressen wie `10.1.115.…` und `10.1.1.5…`, und ein Punkt im Muster passt auf jedes Zeichen. Werkzeuge: `^`, `\.`, `-F`, `-w`, `-c`.
+          en: |
+            How many requests in `access.log` came from the address `10.1.1.5`? Careful: the log also contains similar addresses such as `10.1.115.…` and `10.1.1.5…`, and a dot in a pattern matches any character. Tools: `^`, `\.`, `-F`, `-w`, `-c`.
+        objectives:
+          - text: { de: "Anzahl der Anfragen von `10.1.1.5`", en: "Number of requests from `10.1.1.5`" }
+            answer: true
+            check: answer_is_number "$(state_get m10-ip)"
+        feedback:
+          - when: answer_is_number "$(state_get m10-ipnaive)" || answer_is_number "$(state_get m10-ipword)"
+            de: "Diese Zahl enthält auch Adressen wie `10.1.115.…`: Ein Punkt im Muster passt auf jedes Zeichen."
+            en: "This number includes addresses such as `10.1.115.…`: a dot in a pattern matches any character."
+          - when: answer_is_number "$(state_get m10-ipprefix)"
+            de: "Diese Zahl enthält auch Adressen, die mit `10.1.1.5` nur beginnen, z. B. `10.1.1.5…`."
+            en: "This number includes addresses that only start with `10.1.1.5`, e.g. `10.1.1.5…`."
+        hints:
+          - de: "Prüfe dein Ergebnis mit einem Blick: `grep '10.1.1.5' access.log` zeigt auch fremde Adressen. Woran liegt das?"
+            en: "Check your result with a look: `grep '10.1.1.5' access.log` also shows other addresses. Why?"
+          - de: |
+              Ein echter Punkt ist `\.`; oder du schaltest mit `-F` alle Sonderzeichen ab. Damit `10.1.1.5…` nicht mitzählt, muss nach der Adresse ein Leerzeichen folgen – oder du nimmst `-w`.
+            en: |
+              A real dot is `\.`; or you switch off all special characters with `-F`. So that `10.1.1.5…` does not count, a space must follow the address – or you use `-w`.
+          - de: |
+              `grep -c '^<Adresse mit \.> ' access.log` – die Adresse steht am Zeilenanfang, danach kommt ein Leerzeichen.
+            en: |
+              `grep -c '^<address with \.> ' access.log` – the address is at the start of the line, followed by a space.
+        solution:
+          commands: |
+            cd ~/search
+            grep -c '^10\.1\.1\.5 ' access.log
+          note:
+            de: |
+              `\.` ist ein echter Punkt, `^` verankert die Adresse am Zeilenanfang, das Leerzeichen am Ende schließt längere Adressen aus. `grep -cwF 10.1.1.5 access.log` zählt genauso: `-F` nimmt das Muster wörtlich, `-w` verlangt ein ganzes Wort.
+            en: |
+              `\.` is a real dot, `^` anchors the address at the start of the line, the space at the end rules out longer addresses. `grep -cwF 10.1.1.5 access.log` counts the same way: `-F` takes the pattern literally, `-w` requires a whole word.
+        debrief:
+          de: "Der Fehler mit dem Punkt ist tückisch, weil grep keine Meldung ausgibt – es findet nur zu viel. Wirf deshalb immer einen Blick auf die gefundenen Zeilen, bevor du dich auf eine Zahl verlässt."
+          en: "The mistake with the dot is tricky, because grep prints no message – it just finds too much. So always take a look at the matching lines before you rely on a number."
+        tests:
+          pass:
+            - run: |
+                cd ~/search && grep -c '^10\.1\.1\.5 ' access.log
+              answer_cmd: state_get m10-ip
+            - answer_cmd: grep -cwF 10.1.1.5 {home}/search/access.log
+            - answer_cmd: |
+                cut -d' ' -f1 {home}/search/access.log | grep -cx '10\.1\.1\.5'
+            - answer_cmd: grep -F '10.1.1.5 ' {home}/search/access.log | wc -l
+          fail:
+            - answer_cmd: grep -c '10.1.1.5' {home}/search/access.log
+              feedback: 0
+            - answer_cmd: grep -cw '10.1.1.5' {home}/search/access.log
+              feedback: 0
+            - answer_cmd: |
+                grep -c '10\.1\.1\.5' {home}/search/access.log
+              feedback: 1
+            - answer_cmd: grep -cF '10.1.1.5' {home}/search/access.log
+              feedback: 1
+
+  # --------------------------------------------------------------- 10.5 --
+  - id: classes
+    title:
+      de: Zeichen aus einer Auswahl finden und wiederholen
+      en: Matching characters from a set and repeating them
+    explain:
+      de: |
+        Eckige Klammern stehen für **genau ein Zeichen** aus einer Auswahl. Das nennt man **Zeichenklasse** (englisch *character class*):
+
+        | Ausdruck | passt auf |
+        |---|---|
+        | `[ae]` | ein `a` oder ein `e` |
+        | `[0-9]` | eine Ziffer von 0 bis 9 (ein Bereich) |
+        | `[^0-9]` | ein Zeichen, das **keine** Ziffer ist |
+        | `[[:digit:]]` | eine Ziffer (eine Klasse mit Namen) |
+        | `[[:space:]]` | ein Leerzeichen oder einen Tabulator |
+
+        ```
+        {user}@rootcamp:~$ grep '^[HS]' /etc/os-release
+        HOME_URL="https://www.debian.org/"
+        SUPPORT_URL="https://www.debian.org/support"
+        ```
+
+        Der Stern `*` heißt: das Zeichen davor **beliebig oft**, auch keinmal. `^ *#` passt auf Zeilen, die mit `#` beginnen, auch wenn Leerzeichen davor stehen.
+
+        Vorsicht, Verwechslungsgefahr: In der Shell (Modul 5) steht `*` allein für beliebige Zeichen. Im regulären Ausdruck schreibst du dafür `.*` – ein beliebiges Zeichen, beliebig oft. Setze das Muster in Anführungszeichen, damit die Shell `[ ]` und `*` nicht selbst auswertet.
+
+        `[ ]` tippst du mit [[AltGr+8]] und [[AltGr+9]].
+      en: |
+        Square brackets stand for **exactly one character** from a set. This is called a **character class**:
+
+        | Expression | matches |
+        |---|---|
+        | `[ae]` | an `a` or an `e` |
+        | `[0-9]` | one digit from 0 to 9 (a range) |
+        | `[^0-9]` | one character that is **not** a digit |
+        | `[[:digit:]]` | one digit (a class with a name) |
+        | `[[:space:]]` | a space or a tab |
+
+        ```
+        {user}@rootcamp:~$ grep '^[HS]' /etc/os-release
+        HOME_URL="https://www.debian.org/"
+        SUPPORT_URL="https://www.debian.org/support"
+        ```
+
+        The star `*` means: the character before it **any number of times**, also zero times. `^ *#` matches lines that start with `#`, also when spaces come before it.
+
+        Careful, easy to confuse: in the shell (module 5), `*` alone stands for any characters. In a regular expression you write `.*` for that – any character, any number of times. Put the pattern in quotes so that the shell does not process `[ ]` and `*` itself.
+
+        On a German keyboard you type `[ ]` with [[AltGr+8]] and [[AltGr+9]].
+    more:
+      de: |
+        **Weitere Klassen:** `[[:alpha:]]` (Buchstaben), `[[:upper:]]` und `[[:lower:]]` (Groß- und Kleinbuchstaben), `[[:alnum:]]` (Buchstaben und Ziffern), `[[:punct:]]` (Satzzeichen). Die Klassen mit Namen kennen auch Umlaute wie `ä`.
+
+        **Besondere Zeichen in Klammern:** In `[ ]` ist `.` ein normaler Punkt. Ein `-` ganz vorne oder ganz hinten steht für sich selbst: `[a-z-]`. `^` bedeutet nur ganz vorne „nicht“.
+
+        **Warum Anführungszeichen?** Ohne sie macht die Shell aus `user*` oder `[0-9]` Dateinamen, wenn passende Dateien im Verzeichnis liegen. Dann sucht grep nach etwas ganz anderem – ohne Fehlermeldung.
+      en: |
+        **More classes:** `[[:alpha:]]` (letters), `[[:upper:]]` and `[[:lower:]]` (upper- and lower-case letters), `[[:alnum:]]` (letters and digits), `[[:punct:]]` (punctuation). The classes with names also know letters like `ä`.
+
+        **Special characters inside brackets:** inside `[ ]`, `.` is a normal dot. A `-` at the very beginning or end stands for itself: `[a-z-]`. `^` only means "not" at the very beginning.
+
+        **Why quotes?** Without them, the shell turns `user*` or `[0-9]` into file names when matching files are in the directory. Then grep searches for something completely different – without an error message.
+    glossary:
+      - term: character class
+        de: "Zeichenklasse: `[…]` passt auf genau ein Zeichen aus der Auswahl, `[^…]` auf eines, das nicht darin steht. Klassen mit Namen: `[[:digit:]]`, `[[:space:]]`."
+        en: "`[…]` matches exactly one character from the set, `[^…]` one that is not in it. Classes with names: `[[:digit:]]`, `[[:space:]]`."
+      - term: quantifier
+        de: "Wiederholungszeichen wie `*`, `+`, `?` oder `{2,4}`: sagt, wie oft das Zeichen davor vorkommen darf."
+        en: "A repetition character such as `*`, `+`, `?` or `{2,4}`: says how often the character before it may appear."
+    reference:
+      - { cmd: "grep '[abc]' FILE", de: "ein Zeichen aus der Auswahl a, b, c", en: "one character from the set a, b, c" }
+      - { cmd: "grep '[^0-9]' FILE", de: "ein Zeichen, das keine Ziffer ist", en: "one character that is not a digit" }
+      - { cmd: "grep '[[:digit:]]' FILE", de: "eine Ziffer (auch `[[:space:]]`, `[[:alpha:]]` …)", en: "one digit (also `[[:space:]]`, `[[:alpha:]]` …)" }
+      - { cmd: "grep '^ *#' FILE", de: "`*` = das Zeichen davor beliebig oft, auch keinmal", en: "`*` = the character before it any number of times, also zero" }
+      - { cmd: "grep 'ERROR.*disk' FILE", de: "`.*` = beliebige Zeichen, auch keine (in der Shell wäre das `*` allein)", en: "`.*` = any characters, also none (in the shell that would be `*` alone)" }
+    setup: |
+      put_dir "$LL_HOME/search"
+      first=(Anna Tom Lea Jan Sara Paul Eva Ole Mira Ben Nina Finn Jonas Lisa Karl Ida)
+      other=(Becker Schulz Wolf Klein Neumann Hofmann Brandt Vogel Fischer Wagner Koch Richter Lorenz Hahn)
+      hh="20095,Hamburg"
+      away=("10115,Berlin" "50667,Cologne" "80331,Munich" "01067,Dresden" "04109,Leipzig" "28195,Bremen" "30159,Hannover" "70173,Stuttgart" "24103,Kiel")
+      # people as "surname|zip,city": some Meiers in Hamburg, some elsewhere,
+      # a Moser or Mauer in Hamburg, other names everywhere
+      nm=$(rand_num 3 6)
+      nh=$(rand_num 1 $((nm - 2)))
+      people=()
+      for i in $(seq 1 "$nm"); do
+        if [ "$i" -le "$nh" ]; then c=$hh; else c=$(rand_pick "${away[@]}"); fi
+        people+=("$(rand_pick Meier Meyer Maier Mayer)|$c")
+      done
+      people+=("$(rand_pick Moser Mauer)|$hh")
+      for i in $(seq 1 "$(rand_num 1 2)"); do people+=("$(rand_pick Moser Mauer)|$(rand_pick "${away[@]}")"); done
+      people+=("$(rand_pick "${other[@]}")|$hh")
+      for i in $(seq 1 "$(rand_num 13 19)"); do people+=("$(rand_pick "${other[@]}")|$(rand_pick "$hh" "${away[@]}")"); done
+      # all Hamburg customers must not be as many as all Meiers (two different mistakes)
+      [ "$(printf '%s\n' "${people[@]}" | grep -c "|$hh\$")" = "$nm" ] && people+=("$(rand_pick "${other[@]}")|$hh")
+      rows=()
+      k=0
+      for p in "${people[@]}"; do
+        k=$((k + 1))
+        # at least two customers without and one with a phone number
+        if [ "$k" = 1 ] || [ "$k" = 3 ]; then ph=""
+        elif [ "$k" = 2 ] || [ "$(rand_num 1 5)" -le 3 ]; then ph="0$(rand_num 30 89) 555$(rand_num 1000 9999)"
+        else ph=""; fi
+        rows+=("$(rand_pick "${first[@]}") ${p%%|*},${p#*|},$ph")
+      done
+      id=1000
+      {
+        echo "id,name,zip,city,phone"
+        printf '%s\n' "${rows[@]}" | shuf | while IFS= read -r r; do
+          id=$((id + $(rand_num 1 9)))
+          echo "$id,$r"
+        done
+      } | put_file "$LL_HOME/search/customers.txt"
+      valid=(anna tom2 jsmith lea mira88 ben ole karl7 nina finn lisa ida jonas paul eva sara mweber kfischer)
+      invalid=("Anna" "max mueller" "j.doe" "tim_b" "Lukas" "eva-maria" "BEN" "olaf!")
+      {
+        printf '%s\n' "${valid[@]}" | shuf -n "$(rand_num 10 14)"
+        printf '%s\n' "${invalid[@]}" | shuf -n "$(rand_num 3 6)"
+      } | shuf | put_file "$LL_HOME/search/new-users.txt"
+      {
+        echo "# Backup configuration"
+        echo "# Lines that start with # are comments."
+        echo ""
+        echo "[general]"
+        echo "    # How often the backup runs: daily or weekly"
+        echo "    schedule = $(rand_pick daily weekly)"
+        echo "    keep = $(rand_num 3 14)"
+        [ "$(rand_num 0 1)" = 1 ] && echo "    # compress = no"
+        echo "    compress = yes"
+        echo ""
+        echo "[source]"
+        echo "    path = /srv/shop"
+        printf '\t# path = /srv/old-shop\n'
+        echo "    exclude = *.tmp"
+        [ "$(rand_num 0 1)" = 1 ] && echo "    # exclude = *.log"
+        echo ""
+        echo "# --- target ---"
+        echo "[target]"
+        [ "$(rand_num 0 1)" = 1 ] && echo "    # The backup server"
+        echo "    host = backup.example.com"
+        echo "    port = $(rand_num 2200 2299)"
+        [ "$(rand_num 0 1)" = 1 ] && echo "  # user = root"
+        echo "    user = backup"
+        echo ""
+        echo "[notify]"
+        echo "    # Chat channel for the report after each backup"
+        echo "    channel = #backups"
+        echo "    email = admin@example.com"
+      } | put_file "$LL_HOME/search/backup.conf"
+      c="$LL_HOME/search/customers.txt"
+      u="$LL_HOME/search/new-users.txt"
+      b="$LL_HOME/search/backup.conf"
+      state_set m10-meier "$(grep -c 'M[ae][iy]er' "$c")"
+      state_set m10-dotdot "$(grep -c 'M..er' "$c")"
+      state_set m10-meierhh "$(grep -c 'M[ae][iy]er.*Hamburg' "$c")"
+      state_set m10-dotdothh "$(grep -c 'M..er.*Hamburg' "$c")"
+      state_set m10-hamburg "$(grep -c 'Hamburg' "$c")"
+      state_set m10-phone "$(grep -c '[[:digit:]]$' "$c")"
+      state_set m10-nocomma "$(grep -vc ',$' "$c")"
+      state_set m10-anydigit "$(grep -c '[[:digit:]]' "$c")"
+      state_set m10-invalid "$(grep -c '[^a-z0-9]' "$u")"
+      state_set m10-allnames "$(wc -l < "$u")"
+      state_set m10-anyallowed "$(grep -c '[a-z0-9]' "$u")"
+      state_set m10-allcomments "$(grep -c '^[[:space:]]*#' "$b")"
+      state_set m10-flatcomments "$(grep -c '^#' "$b")"
+      state_set m10-spacecomments "$(grep -c '^ *#' "$b")"
+      state_set m10-hashlines "$(grep -c '#' "$b")"
+    tasks:
+      - id: bracket
+        goal:
+          de: |
+            In `~/search/customers.txt` stehen Kunden mit den Namen Meier, Meyer, Maier und Mayer – aber auch Moser und Mauer. Zähle nur die vier Schreibweisen von Meier: `grep -c 'M[ae][iy]er' customers.txt`.
+          en: |
+            `~/search/customers.txt` contains customers called Meier, Meyer, Maier and Mayer – but also Moser and Mauer. Count only the four spellings of Meier: `grep -c 'M[ae][iy]er' customers.txt`.
+        objectives:
+          - text: { de: "Anzahl der Kunden namens Meier, Meyer, Maier oder Mayer", en: "Number of customers called Meier, Meyer, Maier or Mayer" }
+            answer: true
+            check: answer_is_number "$(state_get m10-meier)"
+        feedback:
+          - when: answer_is_number "$(state_get m10-dotdot)"
+            de: "Diese Zahl enthält auch Namen wie Moser und Mauer: `.` passt auf jedes Zeichen."
+            en: "This number includes names such as Moser and Mauer: `.` matches any character."
+        hints:
+          - de: "Erst `cd ~/search`. `[ae]` passt auf ein `a` oder ein `e`, `[iy]` auf ein `i` oder ein `y`."
+            en: "First `cd ~/search`. `[ae]` matches an `a` or an `e`, `[iy]` an `i` or a `y`."
+          - de: "Ohne `-c` siehst du die Namen und kannst prüfen, dass kein Moser dabei ist: `grep 'M[ae][iy]er' customers.txt`."
+            en: "Without `-c` you see the names and can check that there is no Moser among them: `grep 'M[ae][iy]er' customers.txt`."
+        solution:
+          commands: |
+            cd ~/search
+            grep -c 'M[ae][iy]er' customers.txt
+          note:
+            de: "Jede eckige Klammer steht für genau ein Zeichen. `M[ae][iy]er` passt auf `Meier`, `Meyer`, `Maier` und `Mayer` – sonst auf nichts."
+            en: "Every pair of square brackets stands for exactly one character. `M[ae][iy]er` matches `Meier`, `Meyer`, `Maier` and `Mayer` – and nothing else."
+        debrief:
+          de: "Mit `M..er` aus der letzten Lektion hättest du auch Moser und Mauer gefunden. Zeichenklassen sind genauer: Sie lassen nur die Zeichen zu, die du erlaubst."
+          en: "With `M..er` from the last lesson you would have found Moser and Mauer, too. Character classes are more precise: they allow only the characters you permit."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep -c 'M[ae][iy]er' customers.txt", answer_cmd: "state_get m10-meier" }
+            - { answer_cmd: "grep -cE 'Meier|Meyer|Maier|Mayer' {home}/search/customers.txt" }
+            - { answer_cmd: "grep -c -e Meier -e Meyer -e Maier -e Mayer {home}/search/customers.txt" }
+            # leftover: a link with the practice name that points to a system file
+            - before: mkdir -p {home}/search && rm -rf {home}/search/customers.txt && ln -s /etc/passwd {home}/search/customers.txt
+              answer_cmd: "[ ! -L {home}/search/customers.txt ] && grep -q '^root:' /etc/passwd && state_get m10-meier"
+          fail:
+            - { answer_cmd: "grep -c 'M..er' {home}/search/customers.txt", feedback: 0 }
+            - answer: "0"
+
+      - id: digits
+        goal:
+          de: |
+            Wie viele Kunden haben eine Telefonnummer? Ihre Zeile in `customers.txt` endet mit einer Ziffer, bei den anderen endet sie mit einem Komma. Probiere zuerst `grep -c '[:digit:]$' customers.txt` und lies die Meldung genau.
+          en: |
+            How many customers have a phone number? Their line in `customers.txt` ends with a digit; the other lines end with a comma. First try `grep -c '[:digit:]$' customers.txt` and read the message carefully.
+        objectives:
+          - text: { de: "Anzahl der Kunden mit Telefonnummer", en: "Number of customers with a phone number" }
+            answer: true
+            check: answer_is_number "$(state_get m10-phone)"
+        feedback:
+          - when: answer_is_number "$(state_get m10-anydigit)"
+            de: "Diese Zahl enthält alle Zeilen mit irgendeiner Ziffer – auch die Kunden ohne Telefon, denn jede Zeile hat eine Postleitzahl."
+            en: "This number includes all lines with any digit – also the customers without a phone, because every line has a postal code."
+          - when: answer_is_number "$(state_get m10-nocomma)"
+            de: "In dieser Zahl steckt auch die erste Zeile mit den Spaltennamen (`id,name,…`). Sie gehört zu keinem Kunden."
+            en: "This number includes the first line with the column names (`id,name,…`), too. It does not belong to a customer."
+        hints:
+          - de: "`grep: character class syntax is [[:space:]], not [:space:]` sagt: Eine Klasse mit Namen braucht **zwei** Paar eckige Klammern. Das Beispiel nennt `space`, gemeint ist jede Klasse."
+            en: "`grep: character class syntax is [[:space:]], not [:space:]` says: a class with a name needs **two** pairs of square brackets. The example names `space`, but it means every class."
+          - de: "Eine Ziffer am Zeilenende ist `[[:digit:]]$`. `[0-9]$` bedeutet dasselbe."
+            en: "A digit at the end of the line is `[[:digit:]]$`. `[0-9]$` means the same."
+        solution:
+          commands: |
+            cd ~/search
+            grep -c '[[:digit:]]$' customers.txt
+          note:
+            de: "Die äußeren Klammern bilden die Zeichenklasse, `[:digit:]` darin ist ihr Name. `$` verlangt, dass die Ziffer das letzte Zeichen der Zeile ist."
+            en: "The outer brackets form the character class, `[:digit:]` inside is its name. `$` requires the digit to be the last character of the line."
+        debrief:
+          de: "`[[:digit:]]` und `[0-9]` sind gleichwertig. Die Klassen mit Namen sagen genau, was gemeint ist: `[[:alpha:]]` passt auf jeden Buchstaben, auch auf `ä` und `ß`."
+          en: "`[[:digit:]]` and `[0-9]` are equivalent. The classes with names say exactly what they mean: `[[:alpha:]]` matches every letter, also `ä` and `ß`."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep -c '[[:digit:]]$' customers.txt", answer_cmd: "state_get m10-phone" }
+            - { answer_cmd: "grep -c '[0-9]$' {home}/search/customers.txt" }
+          fail:
+            - { answer_cmd: "grep -c '[[:digit:]]' {home}/search/customers.txt", feedback: 0 }
+            # lines that do not end with a comma: the header line counts, too
+            - { answer_cmd: "grep -vc ',$' {home}/search/customers.txt", feedback: 1 }
+            - { run: "cd ~/search && grep -c '[:digit:]$' customers.txt", answer: "0" }
+
+      - id: not-these
+        goal:
+          de: |
+            In `~/search/new-users.txt` stehen geplante Benutzernamen, einer pro Zeile. Erlaubt sind nur Kleinbuchstaben und Ziffern. Wie viele Namen enthalten ein anderes Zeichen? Eine Klasse mit `^` am Anfang passt auf jedes Zeichen, das **nicht** darin steht.
+          en: |
+            `~/search/new-users.txt` lists planned user names, one per line. Only lower-case letters and digits are allowed. How many names contain another character? A class with `^` at the start matches every character that is **not** in it.
+        objectives:
+          - text: { de: "Anzahl der Namen mit unerlaubten Zeichen", en: "Number of names with forbidden characters" }
+            answer: true
+            check: answer_is_number "$(state_get m10-invalid)"
+        feedback:
+          - when: answer_is_number "$(state_get m10-allnames)" || answer_is_number "$(state_get m10-anyallowed)"
+            de: "Diese Zahl enthält auch Namen, die nur aus erlaubten Zeichen bestehen."
+            en: "This number includes names that consist of allowed characters only."
+        hints:
+          - de: "Die erlaubten Zeichen sind `a-z` und `0-9`. Gesucht ist **ein** Zeichen, das keines davon ist – irgendwo in der Zeile."
+            en: "The allowed characters are `a-z` and `0-9`. You are looking for **one** character that is none of them – anywhere in the line."
+          - de: "`[^a-z0-9]` passt auf genau ein solches Zeichen. Zähle die Zeilen mit `-c`."
+            en: "`[^a-z0-9]` matches exactly one such character. Count the lines with `-c`."
+        solution:
+          commands: |
+            cd ~/search
+            grep -c '[^a-z0-9]' new-users.txt
+          note:
+            de: "`^` direkt nach `[` dreht die Klasse um. Eine Zeile passt schon, wenn **ein** Zeichen darin verboten ist, etwa ein Großbuchstabe, ein Punkt oder ein Leerzeichen."
+            en: "`^` right after `[` turns the class around. A line already matches if **one** character in it is forbidden, such as a capital letter, a dot or a space."
+        debrief:
+          de: "Andersherum geht es auch: `grep -vc '^[a-z0-9]*$'` zählt die Zeilen, die **nicht** nur aus erlaubten Zeichen bestehen. So prüfst du Benutzernamen, bevor du die Konten anlegst (Modul 13)."
+          en: "It also works the other way round: `grep -vc '^[a-z0-9]*$'` counts the lines that do **not** consist of allowed characters only. That is how you check user names before you create the accounts (module 13)."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep -c '[^a-z0-9]' new-users.txt", answer_cmd: "state_get m10-invalid" }
+            - { answer_cmd: "grep -vc '^[a-z0-9]*$' {home}/search/new-users.txt" }
+            - { answer_cmd: "grep -c '[^[:lower:][:digit:]]' {home}/search/new-users.txt" }
+          fail:
+            - { answer_cmd: "grep -c '[a-z0-9]' {home}/search/new-users.txt", feedback: 0 }
+            - answer: "0"
+
+      - id: star
+        goal:
+          de: |
+            Wie viele Kommentarzeilen hat `~/search/backup.conf`? Manche Kommentare sind eingerückt: Vor dem `#` stehen Leerzeichen oder ein Tabulator. Auch sie zählen. Ein `#` mitten in einer Einstellung macht die Zeile nicht zum Kommentar.
+          en: |
+            How many comment lines does `~/search/backup.conf` have? Some comments are indented: spaces or a tab come before the `#`. They count, too. A `#` in the middle of a setting does not make the line a comment.
+        objectives:
+          - text: { de: "Anzahl aller Kommentarzeilen", en: "Number of all comment lines" }
+            answer: true
+            check: answer_is_number "$(state_get m10-allcomments)"
+        feedback:
+          - when: answer_is_number "$(state_get m10-flatcomments)"
+            de: "Diese Zahl enthält nur die Kommentare ganz links. Die eingerückten fehlen."
+            en: "This number contains only the comments at the very left. The indented ones are missing."
+          - when: answer_is_number "$(state_get m10-spacecomments)"
+            de: "Ein Kommentar ist mit einem Tabulator eingerückt, nicht mit Leerzeichen. Er fehlt in dieser Zahl."
+            en: "One comment is indented with a tab, not with spaces. It is missing from this number."
+          - when: answer_is_number "$(state_get m10-hashlines)"
+            de: "Diese Zahl enthält auch die Einstellung `channel = #backups`. Dort steht das `#` mitten in der Zeile. Vor dem `#` eines Kommentars stehen höchstens Leerzeichen oder Tabulatoren."
+            en: "This number includes the setting `channel = #backups`, too. There the `#` is in the middle of the line. Before the `#` of a comment there are at most spaces or tabs."
+        hints:
+          - de: "Vor dem `#` dürfen beliebig viele Leerzeichen oder Tabulatoren stehen – auch keine. Welches Zeichen heißt „beliebig oft“?"
+            en: "Any number of spaces or tabs may come before the `#` – also none. Which character means \"any number of times\"?"
+          - de: "`[[:space:]]` passt auf ein Leerzeichen oder einen Tabulator, `*` wiederholt es beliebig oft."
+            en: "`[[:space:]]` matches a space or a tab, `*` repeats it any number of times."
+          - de: "Setze zusammen: Zeilenanfang, dann `[[:space:]]*`, dann `#` – und zähle mit `-c`."
+            en: "Put it together: start of line, then `[[:space:]]*`, then `#` – and count with `-c`."
+        solution:
+          commands: |
+            cd ~/search
+            grep -c '^[[:space:]]*#' backup.conf
+          note:
+            de: "`^` = Zeilenanfang, `[[:space:]]*` = beliebig viele Leerzeichen oder Tabulatoren (auch keine), `#` = das Kommentarzeichen."
+            en: "`^` = start of line, `[[:space:]]*` = any number of spaces or tabs (also none), `#` = the comment character."
+        debrief:
+          de: "Mit `^ *#` hättest du den Kommentar mit Tabulator übersehen – ein häufiger Fehler bei Konfigurationsdateien. Dasselbe Muster mit `-v` blendet alle Kommentare aus."
+          en: "With `^ *#` you would have missed the comment with the tab – a common mistake with configuration files. The same pattern with `-v` hides all comments."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep -c '^[[:space:]]*#' backup.conf", answer_cmd: "state_get m10-allcomments" }
+            - { answer_cmd: "awk '$1 ~ /^#/' {home}/search/backup.conf | wc -l" }
+            - { answer_cmd: "grep -c '^\\s*#' {home}/search/backup.conf" }
+            - { answer_cmd: "grep -cE '^[[:blank:]]*#' {home}/search/backup.conf" }
+          fail:
+            - { answer_cmd: "grep -c '^#' {home}/search/backup.conf", feedback: 0 }
+            - { answer_cmd: "grep -c '^ *#' {home}/search/backup.conf", feedback: 1 }
+            - { answer_cmd: "grep -c '^[ \\t]*#' {home}/search/backup.conf", feedback: 1 }
+            - { run: "cd ~/search && grep -c '[[:space:]]*#' backup.conf", answer_cmd: "grep -c '#' {home}/search/backup.conf", feedback: 2 }
+
+      - id: anything
+        goal:
+          de: |
+            Wie viele Kunden in `customers.txt` heißen Meier (in einer der vier Schreibweisen) **und** wohnen in Hamburg? Zwischen Name und Stadt steht noch die Postleitzahl. Werkzeuge: `[ ]`, `.`, `*`, `-c`, `|`.
+          en: |
+            How many customers in `customers.txt` are called Meier (in one of the four spellings) **and** live in Hamburg? Between the name and the city there is the postal code. Tools: `[ ]`, `.`, `*`, `-c`, `|`.
+        objectives:
+          - text: { de: "Anzahl der Meiers in Hamburg", en: "Number of Meiers in Hamburg" }
+            answer: true
+            check: answer_is_number "$(state_get m10-meierhh)"
+        feedback:
+          - when: answer_is_number "$(state_get m10-hamburg)"
+            de: "Diese Zahl enthält alle Kunden aus Hamburg, nicht nur die Meiers."
+            en: "This number includes all customers from Hamburg, not only the Meiers."
+          - when: answer_is_number "$(state_get m10-meier)"
+            de: "Diese Zahl enthält alle Meiers, auch die aus anderen Städten."
+            en: "This number includes all Meiers, also those from other cities."
+          - when: answer_is_number "$(state_get m10-dotdothh)"
+            de: "Diese Zahl enthält auch einen Moser oder Mauer: `.` passt auf jedes Zeichen. Nimm die Zeichenklassen aus der ersten Aufgabe."
+            en: "This number includes a Moser or Mauer, too: `.` matches any character. Use the character classes from the first task."
+          - when: answer_is_number 0
+            de: "Mit `0` hat grep nichts gefunden. Hast du `*` allein geschrieben? Im regulären Ausdruck heißt „beliebige Zeichen“ `.*`. Achte auch auf die Reihenfolge: erst der Name, dann die Stadt."
+            en: "With `0` grep found nothing. Did you write `*` alone? In a regular expression, \"any characters\" is `.*`. Also mind the order: first the name, then the city."
+        hints:
+          - de: "Eine passende Zeile enthält zuerst einen Meier, dann irgendetwas, dann `Hamburg`. Sieh dir ein paar Zeilen mit `head customers.txt` an."
+            en: "A matching line contains a Meier first, then anything, then `Hamburg`. Look at a few lines with `head customers.txt`."
+          - de: "„Irgendetwas“ heißt im regulären Ausdruck `.*`. Den Meier kennst du aus der ersten Aufgabe: `M[ae][iy]er`."
+            en: "\"Anything\" is `.*` in a regular expression. You know the Meier from the first task: `M[ae][iy]er`."
+          - de: "`grep -c '<Meier>.*<Stadt>' customers.txt` – oder zwei greps hintereinander, das zweite mit `-c`."
+            en: "`grep -c '<Meier>.*<city>' customers.txt` – or two greps in a row, the second one with `-c`."
+        solution:
+          commands: |
+            cd ~/search
+            grep -c 'M[ae][iy]er.*Hamburg' customers.txt
+          note:
+            de: "`M[ae][iy]er` findet die vier Schreibweisen, `.*` überspringt alles bis `Hamburg` – hier die Postleitzahl. `grep 'M[ae][iy]er' customers.txt | grep -c Hamburg` zählt genauso."
+            en: "`M[ae][iy]er` finds the four spellings, `.*` skips everything up to `Hamburg` – here the postal code. `grep 'M[ae][iy]er' customers.txt | grep -c Hamburg` counts the same way."
+        debrief:
+          de: "`.*` gehört zu den häufigsten Mustern, etwa `ERROR.*disk` für Fehlerzeilen, in denen später `disk` steht. Die Reihenfolge zählt: `Hamburg.*M[ae][iy]er` findet hier nichts, weil die Stadt hinter dem Namen steht."
+          en: "`.*` is one of the most common patterns, for example `ERROR.*disk` for error lines in which `disk` comes later. The order matters: `Hamburg.*M[ae][iy]er` finds nothing here, because the city comes after the name."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep -c 'M[ae][iy]er.*Hamburg' customers.txt", answer_cmd: "state_get m10-meierhh" }
+            - { answer_cmd: "grep 'M[ae][iy]er' {home}/search/customers.txt | grep -c Hamburg" }
+            - { answer_cmd: "grep -cE '(Meier|Meyer|Maier|Mayer),[0-9]+,Hamburg' {home}/search/customers.txt" }
+          fail:
+            - { answer_cmd: "grep -c Hamburg {home}/search/customers.txt", feedback: 0 }
+            - { answer_cmd: "grep -c 'M[ae][iy]er' {home}/search/customers.txt", feedback: 1 }
+            - { answer_cmd: "grep -c 'M..er.*Hamburg' {home}/search/customers.txt", feedback: 2 }
+            - { answer_cmd: "grep -c 'M[ae][iy]er*Hamburg' {home}/search/customers.txt", feedback: 3 }
+            - { answer_cmd: "grep -c 'Hamburg.*M[ae][iy]er' {home}/search/customers.txt", feedback: 3 }
+
+  # --------------------------------------------------------------- 10.6 --
+  - id: extended
+    title:
+      de: Mit grep -E mehr ausdrücken
+      en: Saying more with grep -E
+    explain:
+      de: |
+        Mit der Option `-E` versteht grep **erweiterte reguläre Ausdrücke** (*extended regular expressions*). Sie kennen zusätzliche Zeichen:
+
+        - `+` – das Zeichen davor einmal oder öfter
+        - `?` – das Zeichen davor einmal oder keinmal
+        - `{3}` und `{1,3}` – das Zeichen davor genau 3-mal, 1- bis 3-mal
+        - `a|b` – `a` oder `b`
+        - `( )` – fasst Teile zusammen, z. B. `(GET|POST)` oder `(ab)+`
+
+        Mit `-o` (*only matching*) gibt grep nur den passenden Teil aus, jeden Treffer in einer eigenen Zeile:
+
+        ```
+        {user}@rootcamp:~$ grep -oE 'https?://[^/"]+' /etc/os-release
+        https://www.debian.org
+        https://www.debian.org
+        https://bugs.debian.org
+        ```
+
+        `egrep` und `fgrep` sind alte Namen für `grep -E` und `grep -F`. Sie gelten als veraltet; nutze die Optionen.
+
+        Auf der deutschen Tastatur: `|` = [[AltGr+<]], `{ }` = [[AltGr+7]] und [[AltGr+0]].
+      en: |
+        With the option `-E`, grep understands **extended regular expressions**. They know additional characters:
+
+        - `+` – the character before it once or more often
+        - `?` – the character before it once or not at all
+        - `{3}` and `{1,3}` – the character before it exactly 3 times, 1 to 3 times
+        - `a|b` – `a` or `b`
+        - `( )` – groups parts together, e.g. `(GET|POST)` or `(ab)+`
+
+        With `-o` (*only matching*) grep prints only the matching part, each match on a line of its own:
+
+        ```
+        {user}@rootcamp:~$ grep -oE 'https?://[^/"]+' /etc/os-release
+        https://www.debian.org
+        https://www.debian.org
+        https://bugs.debian.org
+        ```
+
+        `egrep` and `fgrep` are old names for `grep -E` and `grep -F`. They are obsolete; use the options.
+
+        On a German keyboard: `|` = [[AltGr+<]], `{ }` = [[AltGr+7]] and [[AltGr+0]].
+    more:
+      de: |
+        **Ohne `-E`** (in den *basic regular expressions*) sind `+ ? { } | ( )` normale Zeichen. GNU grep versteht dort `\+`, `\?`, `\{ \}`, `\|` und `\( \)` mit derselben Bedeutung – lesbarer ist `-E`.
+
+        **Rückbezüge** (*back-references*): `\1` steht für den Text, den die erste Klammer gefunden hat. `grep -E '([a-z])\1'` findet doppelte Buchstaben wie in `coffee`.
+
+        **Perl-Syntax:** `grep -P` versteht reguläre Ausdrücke im Stil von Perl und Python, z. B. `\d` für eine Ziffer: `grep -P '\d{5}'`.
+
+        **egrep und fgrep:** Die Entwickler von grep haben sie für veraltet erklärt; seit grep 3.8 warnen sie bei jedem Aufruf. Debian hat diese Warnung entfernt, damit alte Skripte ruhig weiterlaufen. Auf vielen anderen Distributionen siehst du sie.
+      en: |
+        **Without `-E`** (in *basic regular expressions*), `+ ? { } | ( )` are normal characters. GNU grep understands `\+`, `\?`, `\{ \}`, `\|` and `\( \)` there with the same meaning – `-E` is easier to read.
+
+        **Back-references:** `\1` stands for the text that the first group found. `grep -E '([a-z])\1'` finds double letters as in `coffee`.
+
+        **Perl syntax:** `grep -P` understands regular expressions in the style of Perl and Python, e.g. `\d` for a digit: `grep -P '\d{5}'`.
+
+        **egrep and fgrep:** the developers of grep have declared them obsolete; since grep 3.8 they print a warning every time they are used. Debian has removed this warning so that old scripts keep running quietly. On many other distributions you will see it.
+    glossary:
+      - term: extended regular expression
+        de: "Erweiterter regulärer Ausdruck (ERE): mit `grep -E`; kennt zusätzlich `+ ? { } | ( )`."
+        en: "Extended regular expression (ERE): used with `grep -E`; also knows `+ ? { } | ( )`."
+    reference:
+      - { cmd: "grep -E 'a|b' FILE", de: "a oder b (erweiterte Ausdrücke)", en: "a or b (extended expressions)" }
+      - { cmd: "grep -E 'x+' / 'x?' / 'x{2,4}'", de: "einmal oder öfter / höchstens einmal / 2- bis 4-mal", en: "once or more / at most once / 2 to 4 times" }
+      - { cmd: "grep -E '(ab)+' FILE", de: "Klammern fassen Teile zusammen", en: "parentheses group parts together" }
+      - { cmd: "grep -o PATTERN FILE", de: "gibt nur den passenden Teil aus (only matching)", en: "prints only the matching part (only matching)" }
+    setup: |
+      put_dir "$LL_HOME/search"
+      sup=(
+        "Nordlicht Coffee;Hamburg;Germany;nordlicht-coffee"
+        "Spreewald Paper;Berlin;Germany;spreewald-paper"
+        "Rheinblick Ceramics;Cologne;Germany;rheinblick"
+        "Isar Textiles;Munich;Germany;isar-textiles"
+        "Elbe Print;Dresden;Germany;elbe-print"
+        "Alpenblick Textil;Innsbruck;Austria;alpenblick"
+        "Donau Design;Vienna;Austria;donau-design"
+        "Salzach Cups;Salzburg;Austria;salzach-cups"
+        "Seeland Druck;Bern;Switzerland;seeland-druck"
+        "Limmat Bags;Zurich;Switzerland;limmat-bags"
+        "Lemanic Posters;Geneva;Switzerland;lemanic"
+        "Nordic Mugs;Copenhagen;Denmark;nordic-mugs"
+        "Tulip Stickers;Utrecht;Netherlands;tulip-stickers"
+      )
+      mapfile -t sel < <(printf '%s\n' "${sup[@]}" | shuf -n "$(rand_num 8 11)")
+      printf '%s\n' "${sel[@]}" | grep -q ';Austria;' || sel+=("${sup[6]}")
+      printf '%s\n' "${sel[@]}" | grep -q ';Switzerland;' || sel+=("${sup[9]}")
+      mapfile -t sel < <(printf '%s\n' "${sel[@]}" | shuf)
+      i=0
+      for s in "${sel[@]}"; do
+        IFS=';' read -r name city country slug <<< "$s"
+        case $i in
+          0) web="https://www.$slug.example" ;;
+          1) web="http://$slug.example" ;;
+          2) web="-" ;;
+          *) case $(rand_num 1 4) in 1|2) web="https://www.$slug.example" ;; 3) web="http://$slug.example" ;; *) web="-" ;; esac ;;
+        esac
+        echo "$name; $city; $country; $(rand_pick orders info sales hello)@$slug.example; $web"
+        i=$((i + 1))
+      done | put_file "$LL_HOME/search/suppliers.txt"
+      pre=(192.0.2 198.51.100 203.0.113)
+      ipl=()
+      for o in $(shuf -i 1-254 -n "$(rand_num 4 6)"); do ipl+=("$(rand_pick "${pre[@]}").$o"); done
+      {
+        for i in $(seq 1 "$(rand_num 9 12)"); do
+          ip=$(rand_pick "${ipl[@]}")
+          ts="$(date +%F) $(printf '%02d:%02d:%02d' "$(rand_num 0 23)" "$(rand_num 0 59)" "$(rand_num 0 59)")"
+          case $(rand_num 1 5) in
+            1|2) echo "$ts blocked $ip port $(rand_pick 22 80 443 3306) ($(rand_num 3 40) failed logins)" ;;
+            3) echo "note: allow $ip again after review (ticket $(rand_num 1000 9999))" ;;
+            4) echo "$ts firewall version $(rand_num 1 3).$(rand_num 0 20).$(rand_num 0 9) installed, load $(rand_num 0 1).$(rand_num 10 99)" ;;
+            *) echo "$ts rule $(rand_num 10 99) added for $ip and $(rand_pick "${ipl[@]}")" ;;
+          esac
+        done
+        for ip in "${ipl[@]}"; do echo "watch list: $ip (since $(rand_num 2 30) days)"; done
+        echo "$(date +%F) blocked ${ipl[0]} port 22 again"
+      } | put_file "$LL_HOME/search/blocked.txt"
+      f="$LL_HOME/search/suppliers.txt"
+      state_set m10-alpine "$(grep -cE 'Austria|Switzerland' "$f")"
+      state_set m10-austria "$(grep -c Austria "$f")"
+      state_set m10-switzerland "$(grep -c Switzerland "$f")"
+      state_set m10-web "$(grep -cE 'https?://' "$f")"
+      state_set m10-https "$(grep -c 'https://' "$f")"
+      state_set m10-emails "$(grep -oE '[[:alnum:].-]+@[[:alnum:].-]+' "$f")"
+      state_set m10-ips "$(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' "$LL_HOME/search/blocked.txt" | sort -u)"
+    tasks:
+      - id: alternation
+        goal:
+          de: |
+            Wie viele Lieferanten in `~/search/suppliers.txt` sitzen in Österreich oder der Schweiz? `grep -cE 'Austria|Switzerland' suppliers.txt` zählt beide auf einmal. Probiere zuerst, was **ohne** Anführungszeichen passiert; hängt das Terminal, hilft [[Ctrl+C]].
+          en: |
+            How many suppliers in `~/search/suppliers.txt` are based in Austria or Switzerland? `grep -cE 'Austria|Switzerland' suppliers.txt` counts both at once. First try what happens **without** quotes; if the terminal hangs, [[Ctrl+C]] helps.
+        objectives:
+          - text: { de: "Anzahl der Lieferanten in Österreich oder der Schweiz", en: "Number of suppliers in Austria or Switzerland" }
+            answer: true
+            check: answer_is_number "$(state_get m10-alpine)"
+        feedback:
+          - when: answer_is_number "$(state_get m10-austria)" || answer_is_number "$(state_get m10-switzerland)"
+            de: "Das ist nur die Zahl für eines der beiden Länder."
+            en: "That is only the number for one of the two countries."
+          - when: answer_is_number 0
+            de: "Mit `0` hat grep nichts gefunden. Ohne `-E` ist `|` ein normales Zeichen – dann sucht grep nach dem Text `Austria|Switzerland`."
+            en: "With `0` grep found nothing. Without `-E`, `|` is a normal character – then grep searches for the text `Austria|Switzerland`."
+        hints:
+          - de: "Ohne Anführungszeichen meldet die Shell `-bash: Switzerland: command not found`: Für sie ist `|` eine Pipe. grep wartet dann auf Eingaben von der Tastatur – [[Ctrl+C]] bricht ab."
+            en: "Without quotes the shell reports `-bash: Switzerland: command not found`: to the shell, `|` is a pipe. grep then waits for input from the keyboard – [[Ctrl+C]] stops it."
+          - de: "Mit Anführungszeichen bekommt grep das ganze Muster: `grep -cE 'Austria|Switzerland' suppliers.txt` im Verzeichnis `~/search`."
+            en: "With quotes grep gets the whole pattern: `grep -cE 'Austria|Switzerland' suppliers.txt` in the directory `~/search`."
+        solution:
+          commands: |
+            cd ~/search
+            grep -cE 'Austria|Switzerland' suppliers.txt
+          note:
+            de: "`-E` schaltet die erweiterten Ausdrücke ein, `|` heißt „oder“. Die Anführungszeichen verhindern, dass die Shell `|` als Pipe liest."
+            en: "`-E` switches on extended expressions, `|` means \"or\". The quotes stop the shell from reading `|` as a pipe."
+        debrief:
+          de: "Ohne `-E` wäre `|` ein normales Zeichen: grep würde nach dem Text `Austria|Switzerland` suchen und `0` melden. Ein anderer Weg ohne `-E`: `grep -c -e Austria -e Switzerland suppliers.txt`."
+          en: "Without `-E`, `|` would be a normal character: grep would search for the text `Austria|Switzerland` and report `0`. Another way without `-E`: `grep -c -e Austria -e Switzerland suppliers.txt`."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep -cE 'Austria|Switzerland' suppliers.txt", answer_cmd: "state_get m10-alpine" }
+            - { answer_cmd: "grep -c -e Austria -e Switzerland {home}/search/suppliers.txt" }
+            - { run: "cd ~/search && grep -c 'Austria\\|Switzerland' suppliers.txt", answer_cmd: "grep -c 'Austria\\|Switzerland' {home}/search/suppliers.txt" }
+          fail:
+            - { answer_cmd: "grep -c Austria {home}/search/suppliers.txt", feedback: 0 }
+            - { run: "cd ~/search && grep -c 'Austria|Switzerland' suppliers.txt", answer: "0", feedback: 1 }
+            - { run: "cd ~/search && grep -cE Austria|Switzerland suppliers.txt" }
+
+      - id: optional
+        goal:
+          de: |
+            Wie viele Lieferanten haben eine Website? Ihre Adresse in `suppliers.txt` beginnt mit `http://` oder `https://`. Das `s` ist also optional – dafür gibt es `?`.
+          en: |
+            How many suppliers have a website? Its address in `suppliers.txt` starts with `http://` or `https://`. So the `s` is optional – that is what `?` is for.
+        objectives:
+          - text: { de: "Anzahl der Lieferanten mit Website", en: "Number of suppliers with a website" }
+            answer: true
+            check: answer_is_number "$(state_get m10-web)"
+        feedback:
+          - when: answer_is_number "$(state_get m10-https)"
+            de: "Diese Zahl enthält nur die Adressen mit `https://`. Auch `http://` zählt."
+            en: "This number contains only the addresses with `https://`. `http://` counts, too."
+          - when: answer_is_number 0
+            de: "Mit `0` hat grep nichts gefunden. Ohne `-E` ist `?` ein normales Zeichen – dann sucht grep nach dem Text `https?://`."
+            en: "With `0` grep found nothing. Without `-E`, `?` is a normal character – then grep searches for the text `https?://`."
+        hints:
+          - de: "`?` gehört direkt hinter das Zeichen, das fehlen darf. Ohne `-E` versteht grep `?` nicht."
+            en: "`?` goes right after the character that may be missing. Without `-E` grep does not understand `?`."
+          - de: "`grep -cE '<Muster>' suppliers.txt` mit `s?` an der richtigen Stelle im Muster `http…://`."
+            en: "`grep -cE '<pattern>' suppliers.txt` with `s?` in the right place of the pattern `http…://`."
+        solution:
+          commands: |
+            cd ~/search
+            grep -cE 'https?://' suppliers.txt
+          note:
+            de: "`s?` heißt: ein `s` oder keins. `https?://` passt also auf `http://` und auf `https://`."
+            en: "`s?` means: an `s` or none. So `https?://` matches `http://` and `https://`."
+        debrief:
+          de: "Hier hätte auch `grep -c '://'` gereicht. In echten Daten ist so etwas selten sicher – ein genaues Muster schützt vor Überraschungen."
+          en: "Here `grep -c '://'` would have worked, too. In real data that is rarely certain – a precise pattern protects you from surprises."
+        tests:
+          pass:
+            - { run: "cd ~/search && grep -cE 'https?://' suppliers.txt", answer_cmd: "state_get m10-web" }
+            - { answer_cmd: "grep -c '://' {home}/search/suppliers.txt" }
+            - { answer_cmd: "grep -c 'https\\?://' {home}/search/suppliers.txt" }
+          fail:
+            - { answer_cmd: "grep -c 'https://' {home}/search/suppliers.txt", feedback: 0 }
+            - { answer_cmd: "grep -c 'https?://' {home}/search/suppliers.txt", feedback: 1 }
+
+      - id: one-or-more
+        goal:
+          de: |
+            Sammle alle E-Mail-Adressen aus `suppliers.txt` in der neuen Datei `~/search/emails.txt`, eine pro Zeile, ohne den Rest der Zeile. Eine Adresse besteht aus Buchstaben, Ziffern, `.` und `-`, dann `@`, dann wieder solchen Zeichen. `[[:alnum:].-]+` passt auf eine Folge davon.
+          en: |
+            Collect all e-mail addresses from `suppliers.txt` in the new file `~/search/emails.txt`, one per line, without the rest of the line. An address consists of letters, digits, `.` and `-`, then `@`, then more such characters. `[[:alnum:].-]+` matches a run of them.
+        setup: |
+          remove "$LL_HOME/search/emails.txt"
+        objectives:
+          - text: { de: "`emails.txt` enthält genau die E-Mail-Adressen", en: "`emails.txt` contains exactly the e-mail addresses" }
+            check: |
+              f="$LL_HOME/search/emails.txt"
+              [ -f "$f" ] && [ "$(trimmed "$f" | sed 's/[;[:space:]]*$//' | sort -u)" = "$(state_get m10-emails | sort -u)" ]
+        feedback:
+          - when: grep -q '; ' "$LL_HOME/search/emails.txt" 2>/dev/null
+            de: "In `emails.txt` stehen ganze Zeilen. Gesucht sind nur die Adressen."
+            en: "`emails.txt` contains whole lines. Only the addresses are wanted."
+          - when: trimmed "$LL_HOME/search/emails.txt" | grep '@' | sed 's/[;[:space:]]*$//' | grep -qvxF -f <(state_get m10-emails)
+            de: "Manche Adressen in `emails.txt` sind abgeschnitten oder unvollständig. Vergleiche sie mit `suppliers.txt`."
+            en: "Some addresses in `emails.txt` are cut off or incomplete. Compare them with `suppliers.txt`."
+          - when: test -f "$LL_HOME/search/emails.txt" && ! test -s "$LL_HOME/search/emails.txt"
+            de: "`emails.txt` ist leer: grep hat nichts gefunden oder eine Fehlermeldung ausgegeben. Denk an `-E` – ohne die Option ist `+` ein normales Zeichen."
+            en: "`emails.txt` is empty: grep found nothing or printed an error message. Remember `-E` – without it, `+` is a normal character."
+        hints:
+          - de: "Ganze Zeilen gibt grep von selbst aus. Für nur den passenden Teil gibt es eine Option aus der Erklärung."
+            en: "grep prints whole lines by itself. For only the matching part there is an option from the explanation."
+          - de: "`-o` gibt jeden Treffer einzeln aus, `+` heißt „einmal oder öfter“. Das Muster: `[[:alnum:].-]+@[[:alnum:].-]+`."
+            en: "`-o` prints every match on its own, `+` means \"once or more\". The pattern: `[[:alnum:].-]+@[[:alnum:].-]+`."
+          - de: "`grep -oE '<Muster>' suppliers.txt > emails.txt`"
+            en: "`grep -oE '<pattern>' suppliers.txt > emails.txt`"
+        solution:
+          commands: |
+            cd ~/search
+            grep -oE '[[:alnum:].-]+@[[:alnum:].-]+' suppliers.txt > emails.txt
+          note:
+            de: "`[[:alnum:].-]+` = mindestens ein Buchstabe, eine Ziffer, ein Punkt oder ein Bindestrich. `-o` schreibt nur die Adressen, `>` leitet sie in die Datei."
+            en: "`[[:alnum:].-]+` = at least one letter, digit, dot or hyphen. `-o` writes only the addresses, `>` sends them into the file."
+        debrief:
+          de: "Ein Muster für wirklich alle denkbaren E-Mail-Adressen ist sehr lang; für die Praxis reicht meist ein einfaches wie dieses. Merke auch: `grep -c` zählt Zeilen, `grep -o … | wc -l` zählt Treffer."
+          en: "A pattern for really every possible e-mail address is very long; in practice a simple one like this is usually enough. Also remember: `grep -c` counts lines, `grep -o … | wc -l` counts matches."
+        tests:
+          pass:
+            - run: cd ~/search && grep -oE '[[:alnum:].-]+@[[:alnum:].-]+' suppliers.txt > emails.txt
+            - run: cd ~/search && cut -d';' -f4 suppliers.txt | tr -d ' ' > emails.txt
+            - run: cd ~/search && grep -oE '[^ ;]+@[^ ;]+' suppliers.txt > emails.txt
+            - run: cd ~/search && grep -o '[^ ]*@[^ ]*' suppliers.txt > emails.txt
+            # leftover: a directory where the new file belongs
+            - before: mkdir -p {home}/search && rm -rf {home}/search/emails.txt && mkdir -p {home}/search/emails.txt/old
+              run: cd ~/search && grep -oE '[[:alnum:].-]+@[[:alnum:].-]+' suppliers.txt > emails.txt
+          fail:
+            - run: cd ~/search && grep '@' suppliers.txt > emails.txt
+              feedback: 0
+            - run: cd ~/search && grep -oE '[a-z]+@[a-z]+' suppliers.txt > emails.txt
+              feedback: 1
+            # without -E, + is a normal character: no match, an empty file
+            - run: cd ~/search && grep -o '[[:alnum:].-]+@[[:alnum:].-]+' suppliers.txt > emails.txt
+              feedback: 2
+
+      - id: groups
+        goal:
+          de: |
+            In `~/search/blocked.txt` notiert die Firewall (ein Schutzprogramm für das Netzwerk) gesperrte Adressen, dazwischen stehen Versionsnummern und Uhrzeiten. Schreib jede IPv4-Adresse genau einmal in die neue Datei `~/search/ips.txt`. Eine IPv4-Adresse besteht aus vier Zahlen mit je 1 bis 3 Ziffern, getrennt durch Punkte.
+          en: |
+            In `~/search/blocked.txt` the firewall (a program that protects the network) notes blocked addresses, mixed with version numbers and times. Write every IPv4 address exactly once into the new file `~/search/ips.txt`. An IPv4 address is four numbers of 1 to 3 digits each, separated by dots.
+        setup: |
+          remove "$LL_HOME/search/ips.txt"
+        objectives:
+          - text: { de: "`ips.txt` enthält alle IPv4-Adressen und nichts anderes", en: "`ips.txt` contains all IPv4 addresses and nothing else" }
+            check: |
+              f="$LL_HOME/search/ips.txt"
+              [ -f "$f" ] && [ "$(trimmed "$f" | sort -u)" = "$(state_get m10-ips | sort -u)" ]
+          - text: { de: "jede Adresse steht nur einmal darin", en: "each address appears only once" }
+            check: |
+              f="$LL_HOME/search/ips.txt"
+              [ -s "$f" ] && [ -z "$(trimmed "$f" | sort | uniq -d)" ]
+        feedback:
+          - when: trimmed "$LL_HOME/search/ips.txt" | grep -qvE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+            de: "In `ips.txt` steht etwas, das keine vollständige IPv4-Adresse ist."
+            en: "`ips.txt` contains something that is not a complete IPv4 address."
+        hints:
+          - de: |
+              Baue das Muster in Teilen: Eine Zahl mit 1 bis 3 Ziffern ist `[0-9]{1,3}`, ein echter Punkt ist `\.`.
+            en: |
+              Build the pattern in parts: a number with 1 to 3 digits is `[0-9]{1,3}`, a real dot is `\.`.
+          - de: |
+              Zahl und Punkt kommen dreimal hintereinander: `([0-9]{1,3}\.){3}`, danach noch eine Zahl. Mit `-o` bekommst du nur die Adressen.
+            en: |
+              Number and dot come three times in a row: `([0-9]{1,3}\.){3}`, then one more number. With `-o` you get only the addresses.
+          - de: "Doppelte entfernt `sort -u` (Modul 8): `grep -oE '<Muster>' blocked.txt | sort -u > ips.txt`."
+            en: "`sort -u` removes duplicates (module 8): `grep -oE '<pattern>' blocked.txt | sort -u > ips.txt`."
+        solution:
+          commands: |
+            cd ~/search
+            grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' blocked.txt | sort -u > ips.txt
+          note:
+            de: "Die Klammer fasst „Zahl und Punkt“ zusammen, `{3}` wiederholt sie dreimal. `-o` liefert jede Adresse einzeln, `sort -u` sortiert und entfernt doppelte."
+            en: "The parentheses group \"number and dot\", `{3}` repeats that three times. `-o` gives every address on its own, `sort -u` sorts and removes duplicates."
+        debrief:
+          de: "Versionsnummern wie `2.14.3` haben nur drei Teile und fallen deshalb heraus. Das Muster passt allerdings auch auf Unsinn wie `999.1.1.1` – für Logs reicht das meist."
+          en: "Version numbers such as `2.14.3` have only three parts, so they are left out. The pattern also matches nonsense such as `999.1.1.1`, though – for logs that is usually good enough."
+        tests:
+          pass:
+            - run: |
+                cd ~/search && grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' blocked.txt | sort -u > ips.txt
+            - run: |
+                cd ~/search && grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' blocked.txt | sort | uniq > ips.txt
+            - run: |
+                cd ~/search && grep -oE '[0-9]{1,3}(\.[0-9]{1,3}){3}' blocked.txt | sort -u > ips.txt
+            # leftover: a link with the practice name that points to a system file
+            - before: mkdir -p {home}/search && rm -rf {home}/search/ips.txt && ln -s /etc/hostname {home}/search/ips.txt
+              run: |
+                cd ~/search && grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' blocked.txt | sort -u > ips.txt
+          fail:
+            - run: |
+                cd ~/search && grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' blocked.txt > ips.txt
+            - run: cd ~/search && grep -oE '[0-9.]+' blocked.txt | sort -u > ips.txt
+              feedback: 0
+
+  # --------------------------------------------------------------- 10.7 --
+  - id: review
+    title:
+      de: "Wiederholung: Die Ursache im Log finden"
+      en: "Review: finding the cause in a log"
+    explain:
+      de: |
+        Gestern Abend ist der Shop ausgefallen. In `~/search/incident` liegen die Logs und die Konfiguration. Finde heraus, was passiert ist – mit weniger Anleitung als bisher.
+
+        Du brauchst nur, was du kennst: `grep` mit `-i -v -n -c -w -l -r -o -E -F -A -B -C`, die Zeichen `^ $ . \ [ ] * + ? { } | ( )`, Pipes, `>`, `sort`, `uniq -c`, `head`, `tail`, `wc -l` und `grep --help`.
+
+        Wenn du nicht weiterkommst: Sieh dir die Datei mit `less` an, prüfe Zwischenergebnisse ohne `-c` oder `-l`, und nutze die Tipps erst danach.
+      en: |
+        Last night the shop went down. `~/search/incident` holds the logs and the configuration. Find out what happened – with less guidance than before.
+
+        You only need what you know: `grep` with `-i -v -n -c -w -l -r -o -E -F -A -B -C`, the characters `^ $ . \ [ ] * + ? { } | ( )`, pipes, `>`, `sort`, `uniq -c`, `head`, `tail`, `wc -l` and `grep --help`.
+
+        If you get stuck: look at the file with `less`, check intermediate results without `-c` or `-l`, and only then use the hints.
+    reference:
+      - { cmd: "grep -m N PATTERN FILE", de: "hört nach N passenden Zeilen auf (max count)", en: "stops after N matching lines (max count)" }
+    setup: |
+      put_dir "$LL_HOME/search"
+      renew_dir "$LL_HOME/search/incident"
+      day=$(date -d yesterday +%F)
+      mon=$(LC_ALL=C date -d yesterday '+%b %e')
+      comps=(image-resizer search-indexer pdf-export mail-queue report-builder)
+      comp=$(rand_pick "${comps[@]}")
+      mapfile -t oth < <(printf '%s\n' "${comps[@]}" | grep -vx "$comp" | shuf -n 2)
+      ev=()
+      for i in $(seq 1 "$(rand_num 26 32)"); do
+        case $(rand_num 1 5) in
+          1) ev+=("INFO user $(rand_pick anna ben carla david emma felix) logged in") ;;
+          2) ev+=("INFO order $(rand_num 40000 69999) placed") ;;
+          3) ev+=("INFO GET /products/$(rand_num 100 999) 200 ($(rand_num 12 380) ms)") ;;
+          4) ev+=("DEBUG cache hit ratio 0.$(rand_num 50 99)") ;;
+          5) ev+=("WARN slow response from mail server ($(rand_num 900 4000) ms)") ;;
+        esac
+      done
+      for c in "${oth[@]}"; do ev+=("WARN memory usage at $(rand_num 70 85)% ($c)"); done
+      ev+=("ERROR payment failed for order $(rand_num 40000 69999)")
+      for i in $(seq 1 "$(rand_num 1 3)"); do ev+=("ERROR template product-$(rand_num 2 9).html not found"); done
+      mapfile -t ev < <(printf '%s\n' "${ev[@]}" | shuf)
+      ev+=("WARN memory usage at $(rand_num 95 99)% ($comp)" "ERROR $comp stopped responding" "ERROR shutting down" "INFO shop stopped")
+      printf '%s\n' "${ev[@]}" | add_times "$day" 17 30 420 | put_file "$LL_HOME/search/incident/app.log"
+      mapfile -t oct < <(shuf -i 2-250 -n 6)
+      top="203.0.113.${oct[0]}"
+      trap="198.51.100.${oct[1]}"
+      pool=("192.0.2.${oct[2]}" "198.51.100.${oct[3]}" "203.0.113.${oct[4]}" "192.0.2.${oct[5]}")
+      ntop=$(rand_num 7 10)
+      lines=()
+      for i in $(seq 1 "$ntop"); do lines+=("F $top"); done
+      for i in 1 2 3; do lines+=("F $trap"); done
+      for i in $(seq 1 $((ntop + 2))); do lines+=("A $trap"); done
+      for ip in "${pool[@]}"; do
+        for i in $(seq 1 "$(rand_num 1 4)"); do lines+=("F $ip"); done
+        for i in $(seq 1 "$(rand_num 0 2)"); do lines+=("A $ip"); done
+      done
+      # the log of the shop server (shop01), not of this computer
+      printf '%s\n' "${lines[@]}" | shuf | while read -r kind ip; do
+        if [ "$kind" = F ]; then
+          echo "shop01 sshd-session[$(rand_num 1000 9999)]: Failed password for $(rand_pick root admin test anna) from $ip port $(rand_num 30000 65000) ssh2"
+        else
+          echo "shop01 sshd-session[$(rand_num 1000 9999)]: Accepted password for $(rand_pick anna ben carla) from $ip port $(rand_num 30000 65000) ssh2"
+        fi
+      done | add_times "$mon" 17 20 300 | put_file "$LL_HOME/search/incident/auth.log"
+      names=(web mail cache search payment images)
+      dbg=$(rand_pick "${names[@]}")
+      mapfile -t cmt < <(printf '%s\n' "${names[@]}" | grep -vx "$dbg" | shuf -n "$(rand_num 1 2)")
+      for n in "${names[@]}"; do
+        {
+          echo "# $n service"
+          echo "# log levels: debug, info, warn, error"
+          echo ""
+          echo "[$n]"
+          echo "    enabled = yes"
+          case " ${cmt[*]} " in *" $n "*) echo "    # log_level = debug" ;; esac
+          if [ "$n" = "$dbg" ]; then
+            rand_pick "    log_level = DEBUG" "    log_level=debug" "log_level = Debug" "  log_level  =  DEBUG" "    log_level =debug"
+          else
+            echo "    log_level = $(rand_pick info warn error)"
+          fi
+          echo "    workers = $(rand_num 1 8)"
+          if [ "$n" = web ]; then
+            echo "    "
+            echo "[web.tls]"
+            printf '\t# certificate and key for HTTPS\n'
+            echo "    cert = /etc/shop/tls/cert.pem"
+            echo "    key = /etc/shop/tls/key.pem"
+            echo ""
+            echo "    # timeouts in seconds"
+            echo "    read_timeout = $(rand_num 10 60)"
+          fi
+        } | put_file "$LL_HOME/search/incident/conf/$n.conf"
+      done
+      a="$LL_HOME/search/incident/app.log"
+      state_set m10-day7 "$day"
+      state_set m10-firsterr "$(grep -m 1 ERROR "$a" | cut -d' ' -f2)"
+      state_set m10-latererr "$(grep ERROR "$a" | tail -n +2 | cut -d' ' -f2 | tr '\n' ' ')"
+      state_set m10-component "$comp"
+      state_set m10-othercomp "${oth[*]}"
+      state_set m10-comps "${comps[*]}"
+      state_set m10-topip "$top"
+      state_set m10-trapip "$trap"
+      state_set m10-debugfile "$dbg"
+      state_set m10-conffiles "${names[*]}"
+      state_set m10-commentdebug "${cmt[*]}"
+      state_set m10-active "$(trimmed "$LL_HOME/search/incident/conf/web.conf" | grep -v '^#')"
+    tasks:
+      - id: first-error
+        goal:
+          de: |
+            Wann trat in `~/search/incident/app.log` der **erste** Fehler (`ERROR`) auf? Trage die Uhrzeit ein. grep kann nach dem ersten Treffer aufhören – die Option steht in `grep --help`.
+          en: |
+            When did the **first** error (`ERROR`) occur in `~/search/incident/app.log`? Enter the time. grep can stop after the first match – the option is listed in `grep --help`.
+        objectives:
+          - text: { de: "Uhrzeit des ersten Fehlers", en: "Time of the first error" }
+            answer: true
+            check: answer_names_only "$(state_get m10-firsterr)" $(state_get m10-latererr)
+        feedback:
+          - when: |
+              for t in $(state_get m10-latererr); do answer_names_only "$t" "$(state_get m10-firsterr)" $(state_get m10-latererr) && exit 0; done
+              exit 1
+            de: "Das ist ein späterer Fehler. Gesucht ist der erste."
+            en: "That is a later error. The first one is wanted."
+        hints:
+          - de: "`grep ERROR app.log` zeigt alle Fehler. Der erste steht ganz oben."
+            en: "`grep ERROR app.log` shows all errors. The first one is at the very top."
+          - de: "In `grep --help` steht unter *Output control*: `-m, --max-count=NUM  stop after NUM selected lines`. Oder du schneidest mit `head -n 1` ab."
+            en: "`grep --help` lists under *Output control*: `-m, --max-count=NUM  stop after NUM selected lines`. Or you cut it off with `head -n 1`."
+        solution:
+          commands: |
+            cd ~/search/incident
+            grep -m 1 ERROR app.log
+          note:
+            de: "`-m 1` hört nach dem ersten Treffer auf. `grep ERROR app.log | head -n 1` liefert dieselbe Zeile."
+            en: "`-m 1` stops after the first match. `grep ERROR app.log | head -n 1` gives the same line."
+        debrief:
+          de: "Bei riesigen Logs spart `-m` Zeit, weil grep nicht bis zum Ende liest. Der erste Fehler ist oft der wichtigste: Spätere Fehler sind häufig nur seine Folgen."
+          en: "With huge logs `-m` saves time, because grep does not read to the end. The first error is often the most important one: later errors are often just its consequences."
+        tests:
+          pass:
+            - { run: "cd ~/search/incident && grep -m 1 ERROR app.log", answer_cmd: "state_get m10-firsterr" }
+            - { answer_cmd: "grep ERROR {home}/search/incident/app.log | head -n 1 | cut -d' ' -f1,2" }
+            - { run: "cd ~/search/incident && grep -m1 ERROR app.log", answer_cmd: "grep -m 1 ERROR {home}/search/incident/app.log" }
+            # leftovers: incident is a link to a system directory, conf is a file
+            - before: mkdir -p {home}/search && rm -rf {home}/search/incident && ln -s /etc {home}/search/incident
+              answer_cmd: "[ ! -L {home}/search/incident ] && [ -f /etc/hostname ] && [ ! -e /etc/app.log ] && state_get m10-firsterr"
+            - before: mkdir -p {home}/search/incident && rm -rf {home}/search/incident/conf && echo old > {home}/search/incident/conf
+              run: cd ~/search/incident && grep -m 1 ERROR app.log
+              answer_cmd: "[ -f {home}/search/incident/conf/web.conf ] && state_get m10-firsterr"
+          fail:
+            - { answer_cmd: "state_get m10-latererr | cut -d' ' -f1", feedback: 0 }
+            - { run: "cd ~/search/incident && grep ERROR app.log | tail -n 1", answer_cmd: "grep ERROR {home}/search/incident/app.log | tail -n 1", feedback: 0 }
+            - answer: "00:00:00"
+            - { answer_cmd: "grep ERROR {home}/search/incident/app.log | head -n 2 | cut -d' ' -f2", feedback: none }
+
+      - id: top-ip
+        goal:
+          de: |
+            In `~/search/incident/auth.log` stehen die Anmeldeversuche am Server. Von welcher IP-Adresse kamen die meisten **fehlgeschlagenen** Anmeldungen (`Failed password`)?
+          en: |
+            `~/search/incident/auth.log` lists the login attempts on the server. Which IP address caused the most **failed** logins (`Failed password`)?
+        objectives:
+          - text: { de: "IP-Adresse mit den meisten Fehlversuchen", en: "IP address with the most failed attempts" }
+            answer: true
+            check: test "$(answer_ips)" = "$(state_get m10-topip)"
+        feedback:
+          - when: test "$(answer_ips)" = "$(state_get m10-trapip)"
+            de: "Von dieser Adresse kommen die meisten Zeilen – aber viele davon sind erfolgreiche Anmeldungen (`Accepted`)."
+            en: "This address has the most lines – but many of them are successful logins (`Accepted`)."
+        hints:
+          - de: "Zerlege die Aufgabe: erst nur die Zeilen mit `Failed password`, dann nur die Adressen daraus, dann zählen."
+            en: "Split the task: first only the lines with `Failed password`, then only the addresses from them, then count."
+          - de: "Die Adressen holst du mit `-oE` und einem Muster für IPv4-Adressen heraus. Zählen kann `sort | uniq -c` (Modul 8)."
+            en: "You pull out the addresses with `-oE` and a pattern for IPv4 addresses. `sort | uniq -c` can count (module 8)."
+          - de: "`grep 'Failed password' auth.log | grep -oE '<IPv4-Muster>' | sort | uniq -c | sort -n` – die letzte Zeile ist die häufigste Adresse."
+            en: "`grep 'Failed password' auth.log | grep -oE '<IPv4 pattern>' | sort | uniq -c | sort -n` – the last line is the most frequent address."
+        solution:
+          commands: |
+            cd ~/search/incident
+            grep 'Failed password' auth.log | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | sort | uniq -c | sort -n | tail -n 1
+          note:
+            de: "Die Pipe arbeitet Schritt für Schritt: Zeilen filtern, Adressen herausschneiden, sortieren, gleiche zählen, nach Anzahl sortieren, die letzte Zeile nehmen. Andere Wege zählen auch."
+            en: "The pipe works step by step: filter the lines, cut out the addresses, sort, count equal ones, sort by number, take the last line. Other ways count, too."
+        debrief:
+          de: "So beginnt jede Analyse von Angriffen: filtern, herausschneiden, zählen. Eine Adresse mit so vielen Fehlversuchen würde ein Admin sperren lassen, etwa mit einer Firewall."
+          en: "Every analysis of an attack starts like this: filter, cut out, count. An admin would have an address with so many failed attempts blocked, for example by a firewall."
+        tests:
+          pass:
+            - run: |
+                cd ~/search/incident && grep 'Failed password' auth.log | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | sort | uniq -c | sort -n | tail -n 1
+              answer_cmd: state_get m10-topip
+            - answer_cmd: "grep 'Failed password' {home}/search/incident/auth.log | grep -o 'from [0-9.]*' | sort | uniq -c | sort -rn | head -n 1 | awk '{print $3}'"
+            # the line from uniq -c, with the count in front
+            - answer_cmd: |
+                grep 'Failed password' {home}/search/incident/auth.log | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | sort | uniq -c | sort -n | tail -n 1
+            - answer_cmd: "grep Failed {home}/search/incident/auth.log | awk '{print $11}' | sort | uniq -c | sort -nr | head -n 1"
+          fail:
+            - { answer_cmd: "state_get m10-trapip", feedback: 0 }
+            # all lines counted, the successful logins too
+            - answer_cmd: |
+                grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' {home}/search/incident/auth.log | sort | uniq -c | sort -n | tail -n 1
+              feedback: 0
+            - answer: "127.0.0.1"
+            - { answer_cmd: "echo \"$(state_get m10-topip) $(state_get m10-trapip)\"", feedback: none }
+            - { answer_cmd: "echo \"1$(state_get m10-topip)\"", feedback: none }
+
+      - id: before-crash
+        goal:
+          de: |
+            Am Ende des Abends hat sich der Shop selbst beendet (`shutting down` in `app.log`). Welche Komponente hat den Ausfall verursacht? Trage ihren Namen ein.
+          en: |
+            At the end of the evening the shop shut itself down (`shutting down` in `app.log`). Which component caused the outage? Enter its name.
+        objectives:
+          - text: { de: "Name der Komponente", en: "Name of the component" }
+            answer: true
+            check: answer_names_only "$(state_get m10-component)" $(state_get m10-comps)
+        feedback:
+          - when: |
+              for c in $(state_get m10-othercomp); do answer_names_only "$c" $(state_get m10-comps) && exit 0; done
+              exit 1
+            de: "Diese Komponente hatte früher am Abend eine Warnung, aber nicht direkt vor dem Ausfall."
+            en: "This component had a warning earlier in the evening, but not right before the outage."
+        hints:
+          - de: "Die Ursache steht meist kurz **vor** der letzten Meldung. Welche Option zeigt Zeilen vor einem Treffer?"
+            en: "The cause usually comes shortly **before** the last message. Which option shows lines before a match?"
+          - de: "`grep -B 3 'shutting down' app.log` zeigt die drei Zeilen davor. Die Komponente steht dort in zwei Zeilen."
+            en: "`grep -B 3 'shutting down' app.log` shows the three lines before it. The component appears in two of them."
+        solution:
+          commands: |
+            cd ~/search/incident
+            grep -B 3 'shutting down' app.log
+          note:
+            de: "`-B 3` zeigt den Treffer und die drei Zeilen davor. Direkt vor dem Ende steht eine Warnung zum Speicher, dann reagiert eine Komponente nicht mehr."
+            en: "`-B 3` shows the match and the three lines before it. Right before the end there is a memory warning, then a component stops responding."
+        debrief:
+          de: "Ein Klassiker: Ein Teil des Programms verbraucht immer mehr Speicher, reagiert nicht mehr und reißt alles mit. `-A` zeigt dir die Zeilen danach – etwa, ob der Shop wieder gestartet ist."
+          en: "A classic: one part of the program uses more and more memory, stops responding and takes everything down with it. `-A` shows you the lines after it – for example whether the shop started again."
+        tests:
+          pass:
+            - { run: "cd ~/search/incident && grep -B 3 'shutting down' app.log", answer_cmd: "state_get m10-component" }
+            - { answer_cmd: "grep -B 1 'shutting down' {home}/search/incident/app.log | head -n 1 | awk '{print $4}'" }
+            - { answer_cmd: "grep -B 2 'shutting down' {home}/search/incident/app.log | head -n 1 | grep -o '([a-z-]*)'" }
+            - { answer_cmd: "grep -B 1 'shutting down' {home}/search/incident/app.log | head -n 1 | cut -d' ' -f3- | tr a-z A-Z" }
+          fail:
+            - { answer_cmd: "state_get m10-othercomp | cut -d' ' -f1", feedback: 0 }
+            - answer: "database"
+            - { answer_cmd: "echo \"$(state_get m10-component), $(state_get m10-othercomp | cut -d' ' -f1)\"", feedback: none }
+
+      - id: bad-config
+        goal:
+          de: |
+            In `~/search/incident/conf` liegen die Konfigurationen der Dienste. In genau einer ist die Protokollstufe (*log level*) `debug` eingeschaltet – das bremst den Shop. Welche Datei ist es? Auskommentierte Zeilen zählen nicht, und Leerzeichen und Schreibweise sind nicht überall gleich.
+          en: |
+            `~/search/incident/conf` holds the configurations of the services. In exactly one of them the log level `debug` is switched on – that slows the shop down. Which file is it? Commented-out lines do not count, and spaces and spelling are not the same everywhere.
+        objectives:
+          - text: { de: "Datei mit eingeschaltetem `debug`", en: "File with `debug` switched on" }
+            answer: true
+            check: |
+              n=$(state_get m10-debugfile)
+              [ -n "$n" ] && answer_is_file "$n.conf" "$n"
+        feedback:
+          - when: |
+              for n in $(state_get m10-conffiles); do
+                [ "$n" != "$(state_get m10-debugfile)" ] && answer_is_file "$n.conf" "$n" && exit 0
+              done
+              exit 1
+            de: "In dieser Datei steht `debug` nur in Kommentaren."
+            en: "In this file, `debug` appears only in comments."
+        hints:
+          - de: "`grep -r debug conf` zeigt zu viel: Auch Kommentare enthalten `debug`. Und steht `debug` überall klein geschrieben? Sieh dir die Zeilen mit `log_level` an."
+            en: "`grep -r debug conf` shows too much: comments contain `debug`, too. And is `debug` written in lower case everywhere? Look at the lines with `log_level`."
+          - de: "Die Einstellung beginnt, nach eventuellen Leerzeichen, mit `log_level`; Kommentare beginnen mit `#`. `[[:space:]]*` erlaubt beliebig viele Leerzeichen, `.*` beliebige Zeichen, `-i` jede Schreibweise."
+            en: "The setting starts with `log_level`, after optional spaces; comments start with `#`. `[[:space:]]*` allows any number of spaces, `.*` any characters, `-i` any spelling."
+          - de: "`grep -rli '^[[:space:]]*log_level.*debug' conf` – oder mehrere einfache greps hintereinander."
+            en: "`grep -rli '^[[:space:]]*log_level.*debug' conf` – or several simple greps in a row."
+        solution:
+          commands: |
+            cd ~/search/incident
+            grep -rli '^[[:space:]]*log_level.*debug' conf
+          note:
+            de: "`-r` durchsucht das Verzeichnis, `-l` nennt nur die Datei, `-i` findet auch `DEBUG`. `^[[:space:]]*log_level` schließt Kommentarzeilen aus, weil dort zuerst ein `#` kommt; `.*` überbrückt Leerzeichen und `=`."
+            en: "`-r` searches the directory, `-l` names only the file, `-i` also finds `DEBUG`. `^[[:space:]]*log_level` rules out comment lines, because there a `#` comes first; `.*` bridges spaces and `=`."
+        debrief:
+          de: "Ein anderer Weg: `grep -r log_level conf | grep -i debug | grep -v '#'`. Mehrere einfache greps hintereinander sind oft leichter zu lesen als ein langes Muster."
+          en: "Another way: `grep -r log_level conf | grep -i debug | grep -v '#'`. Several simple greps in a row are often easier to read than one long pattern."
+        tests:
+          pass:
+            - { run: "cd ~/search/incident && grep -rli '^[[:space:]]*log_level.*debug' conf", answer_cmd: "state_get m10-debugfile" }
+            - { answer_cmd: "grep -r log_level {home}/search/incident/conf | grep -i debug | grep -v '#' | cut -d: -f1" }
+            - { answer_cmd: "cd {home}/search/incident && grep -liE '^[[:space:]]*log_level[[:space:]]*=[[:space:]]*debug' conf/*.conf" }
+            - { answer_cmd: "echo \"~/search/incident/conf/$(state_get m10-debugfile).conf\"" }
+            - { run: "cd ~/search/incident/conf && grep -i 'log_level.*debug' * | grep -v '#'", answer_cmd: "echo $(state_get m10-debugfile)" }
+            # the whole line copied from the terminal
+            - { answer_cmd: "cd {home}/search/incident && grep -ri '^[[:space:]]*log_level.*debug' conf" }
+          fail:
+            - { answer_cmd: "state_get m10-commentdebug | cut -d' ' -f1", feedback: 0 }
+            - { answer_cmd: "grep -rLi 'log_level.*debug' {home}/search/incident/conf | head -n 1", feedback: 0 }
+            - answer: "debug.conf"
+            # all files that mention debug somewhere
+            - { answer_cmd: "grep -rli debug {home}/search/incident/conf | sort", feedback: none }
+
+      - id: clean-config
+        goal:
+          de: |
+            Schreib die aktiven Zeilen von `conf/web.conf` in die neue Datei `~/search/incident/web-active.conf`: ohne Kommentare (auch eingerückte) und ohne leere Zeilen. Vorsicht: Manche Zeile sieht leer aus, enthält aber Leerzeichen.
+          en: |
+            Write the active lines of `conf/web.conf` into the new file `~/search/incident/web-active.conf`: without comments (indented ones, too) and without empty lines. Careful: some lines look empty but contain spaces.
+        setup: |
+          remove "$LL_HOME/search/incident/web-active.conf"
+        objectives:
+          - text: { de: "`web-active.conf` enthält alle aktiven Zeilen", en: "`web-active.conf` contains all active lines" }
+            check: |
+              f="$LL_HOME/search/incident/web-active.conf"
+              [ -f "$f" ] && [ -z "$(state_get m10-active | grep -vxF -f <(trimmed "$f"))" ]
+          - text: { de: "keine Kommentare und keine leeren Zeilen darin", en: "no comments and no empty lines in it" }
+            check: |
+              f="$LL_HOME/search/incident/web-active.conf"
+              [ -s "$f" ] && ! grep -qE '^[[:space:]]*(#|$)' "$f"
+        feedback:
+          - when: grep -qE '^[[:space:]]+#' "$LL_HOME/search/incident/web-active.conf" 2>/dev/null
+            de: "`web-active.conf` enthält noch eingerückte Kommentare."
+            en: "`web-active.conf` still contains indented comments."
+          - when: grep -qE '^[[:space:]]+$' "$LL_HOME/search/incident/web-active.conf" 2>/dev/null
+            de: "In `web-active.conf` steht noch eine Zeile, die leer aussieht, aber Leerzeichen enthält."
+            en: "`web-active.conf` still has a line that looks empty but contains spaces."
+          - when: test ! -s "$LL_HOME/search/incident/conf/web.conf"
+            de: "`conf/web.conf` ist leer oder fehlt. *Aufgabe → Aufgabe neu vorbereiten* legt die Datei neu an."
+            en: "`conf/web.conf` is empty or missing. *Task → Re-prepare task* creates it again."
+          - when: test -f "$LL_HOME/search/incident/conf/web-active.conf" && test ! -e "$LL_HOME/search/incident/web-active.conf"
+            de: "`web-active.conf` liegt in `conf` statt direkt in `~/search/incident`."
+            en: "`web-active.conf` is in `conf` instead of directly in `~/search/incident`."
+        hints:
+          - de: "Zwei Bedingungen, zwei Schritte: erst die Kommentare weg, dann die leeren Zeilen. Beide Male brauchst du `-v`."
+            en: "Two conditions, two steps: first remove the comments, then the empty lines. Both times you need `-v`."
+          - de: "Ein Kommentar: Zeilenanfang, beliebig viel Leerraum, `#`. Eine leere Zeile: Zeilenanfang, beliebig viel Leerraum, Zeilenende."
+            en: "A comment: start of line, any amount of white space, `#`. An empty line: start of line, any amount of white space, end of line."
+          - de: "`grep -v '^[[:space:]]*#' conf/web.conf | grep -v '<leere Zeile>' > web-active.conf`"
+            en: "`grep -v '^[[:space:]]*#' conf/web.conf | grep -v '<empty line>' > web-active.conf`"
+        solution:
+          commands: |
+            cd ~/search/incident
+            grep -v '^[[:space:]]*#' conf/web.conf | grep -v '^[[:space:]]*$' > web-active.conf
+          note:
+            de: "Das erste grep entfernt alle Kommentare, das zweite alle Zeilen, die nur aus Leerraum bestehen. `grep -vE '^[[:space:]]*(#|$)'` erledigt beides in einem Schritt."
+            en: "The first grep removes all comments, the second all lines that consist of white space only. `grep -vE '^[[:space:]]*(#|$)'` does both in one step."
+        debrief:
+          de: "Genau so liest du lange Konfigurationsdateien wie `/etc/ssh/sshd_config` (Modul 24): Übrig bleibt nur, was wirklich eingestellt ist."
+          en: "That is exactly how you read long configuration files such as `/etc/ssh/sshd_config` (module 24): only what is really set remains."
+        tests:
+          pass:
+            - run: cd ~/search/incident && grep -v '^[[:space:]]*#' conf/web.conf | grep -v '^[[:space:]]*$' > web-active.conf
+            - run: cd ~/search/incident && grep -vE '^[[:space:]]*(#|$)' conf/web.conf > web-active.conf
+            - run: cd ~/search/incident && grep '^[[:space:]]*[^#[:space:]]' conf/web.conf > web-active.conf
+            - run: cd ~/search/incident/conf && grep -vE '^\s*(#|$)' web.conf > ../web-active.conf
+            # leftover: a directory where the new file belongs
+            - before: mkdir -p {home}/search/incident && rm -rf {home}/search/incident/web-active.conf && mkdir {home}/search/incident/web-active.conf
+              run: cd ~/search/incident && grep -vE '^[[:space:]]*(#|$)' conf/web.conf > web-active.conf
+          fail:
+            - run: cd ~/search/incident && grep -v '^#' conf/web.conf | grep -v '^$' > web-active.conf
+              feedback: 0
+            - run: cd ~/search/incident && grep -v '^[[:space:]]*#' conf/web.conf | grep -v '^$' > web-active.conf
+              feedback: 1
+            - run: cd ~/search/incident/conf && grep -vE '^[[:space:]]*(#|$)' web.conf > web-active.conf
+              feedback: 3
+            - run: cd ~/search/incident && grep -v '#' conf/web.conf > conf/web.conf
+              feedback: 2

@@ -1,0 +1,2299 @@
+id: users-sudo
+title:
+  de: Benutzer, Gruppen, root und sudo
+  en: Users, groups, root and sudo
+description:
+  de: Konten und Gruppen lesen und verwalten, Befehle mit sudo als root ausführen, Passwörter setzen und sperren und einer Gruppe genau die Rechte geben, die sie braucht.
+  en: Read and manage accounts and groups, run commands as root with sudo, set and lock passwords and give a group exactly the rights it needs.
+
+# The areas of this module (see docs/CURRICULUM.md): ~/accounts in the
+# learner's home, the users alex, sam and kim, the group support and the file
+# /etc/sudoers.d/support. The setups delete and create these accounts as each
+# task needs them; nothing else on the system is changed, except repairs of
+# what this module's tasks may break (m13_heal: the learner's group sudo and
+# a broken /etc/sudoers.d/support).
+#
+# The learner joins the group support in one task (groups/new-login). Every
+# lesson setup takes the learner out again, and the review deletes the group.
+#
+# In the test VMs /etc/sudoers.d/90-rootcamp-test lets the learner use sudo
+# without a password. The file support is read after it and the last
+# matching rule wins, so the setups never write a rule that applies to the
+# learner. Rights are checked with "sudo -l -U USER -u root COMMAND" (m13_may),
+# which only reads the rules. sudo uses the groups of the running process:
+# a learner who lost the group sudo can still use sudo until the next login.
+functions: |
+  # the areas of this module
+  A=$LL_HOME/accounts
+  SUD=/etc/sudoers.d/support
+
+  # m13_mine NAME   NAME is the learner's own account or primary group (the
+  # app suggests the Windows user name, which could be alex, sam or kim):
+  # the setups never touch it
+  m13_mine() { [ "$1" = "$LL_USER" ] || [ "$1" = "$(id -gn -- "$LL_USER" 2>/dev/null)" ]; }
+
+  # m13_deluser NAME...   deletes the practice accounts (only alex, sam and
+  # kim): their processes, the account, /home/NAME, the mail file and the
+  # group NAME. Never touches another home directory.
+  m13_deluser() {
+    local u
+    for u in "$@"; do
+      case "$u" in alex|sam|kim) ;; *) continue ;; esac
+      m13_mine "$u" && continue
+      if user_exists "$u"; then
+        pkill -KILL -u "$u" 2>/dev/null
+        userdel -f "$u" >/dev/null 2>&1
+      fi
+      rm -rf -- "/home/$u" "/var/mail/$u"
+      if group_exists "$u"; then groupdel "$u" >/dev/null 2>&1 || groupdel -f "$u" >/dev/null 2>&1; fi
+    done
+    return 0
+  }
+
+  # m13_mkuser NAME [useradd options]   a fresh account NAME (the old one is
+  # deleted first) with /home/NAME, the files of /etc/skel and bash; no password
+  m13_mkuser() {
+    local u=$1; shift
+    m13_deluser "$u"
+    useradd -m -s /bin/bash "$@" "$u"
+  }
+
+  # m13_setpw NAME   gives NAME a random password that nobody knows
+  m13_setpw() { printf '%s:%s\n' "$1" "Rc-$(rand_code 12)" | chpasswd; }
+
+  # m13_status NAME   P, L or NP (the second field of "passwd -S")
+  # m13_hash NAME     the second field of NAME's line in /etc/shadow
+  # m13_shell NAME / m13_home NAME   fields 7 and 6 of the passwd line
+  m13_status() { passwd -S -- "$1" 2>/dev/null | awk '{print $2}'; }
+  m13_hash()   { getent shadow -- "$1" | cut -d: -f2; }
+  m13_shell()  { getent passwd -- "$1" | cut -d: -f7; }
+  m13_home()   { getent passwd -- "$1" | cut -d: -f6; }
+
+  # m13_has_home NAME   NAME's home is /home/NAME, a directory that belongs
+  # to NAME and holds the files of /etc/skel
+  m13_has_home() {
+    local h="/home/$1"
+    [ "$(m13_home "$1")" = "$h" ] && [ -d "$h" ] && [ ! -L "$h" ] && owner_is "$h" "$1" &&
+      [ -f "$h/.bashrc" ] && [ -f "$h/.profile" ]
+  }
+  # m13_bash NAME   NAME's login shell is bash
+  m13_bash() { case "$(m13_shell "$1")" in /bin/bash|/usr/bin/bash) return 0 ;; esac; return 1; }
+
+  # m13_may USER COMMAND...   USER may run COMMAND as root with sudo (only
+  # reads the rules, nothing runs). Fails while "visudo -c" finds an error:
+  # then every "sudo -l" would also write the parse error to the journal.
+  m13_may() { local u=$1; shift; visudo -cq >/dev/null 2>&1 && sudo -l -U "$u" -u root "$@" >/dev/null 2>&1; }
+
+  # m13_sudoers_reset   /etc/sudoers.d/support with two comment lines only
+  m13_sudoers_reset() {
+    rm -rf -- "$SUD"
+    printf '%s\n' '# /etc/sudoers.d/support' '# sudo rules for the group support' > "$SUD" &&
+      chown root:root "$SUD" && chmod 0440 "$SUD"
+  }
+
+  # m13_heal   repairs what the tasks of this module may break: the learner's
+  # groups ("usermod -G" without -a takes away the group sudo) and
+  # /etc/sudoers.d/support (reset when "visudo -c" finds an error or when
+  # the learner may no longer use sudo)
+  m13_heal() {
+    local g
+    group_exists sudo || groupadd -g 27 sudo 2>/dev/null || groupadd sudo
+    if ! in_group "$LL_USER" sudo; then
+      for g in adm cdrom sudo dip plugdev users; do
+        if group_exists "$g" && ! in_group "$LL_USER" "$g"; then usermod -aG "$g" "$LL_USER"; fi
+      done
+    fi
+    if [ -e "$SUD" ] || [ -L "$SUD" ]; then
+      if [ -L "$SUD" ] || ! visudo -cq >/dev/null 2>&1 || ! m13_may "$LL_USER" /usr/bin/id; then m13_sudoers_reset; fi
+    fi
+    return 0
+  }
+
+  # m13_base   start of every lesson: repairs, the learner not in support,
+  # no team folder (lesson groups)
+  m13_base() {
+    m13_heal
+    if group_exists support && in_group "$LL_USER" support; then gpasswd -d "$LL_USER" support >/dev/null 2>&1; fi
+    remove "$A/team"
+    return 0
+  }
+
+  # m13_group MEMBER...   the group support with exactly these members
+  # m13_nogroup           there is no group support
+  m13_group() {
+    local u
+    if group_exists support; then gpasswd -M '' support >/dev/null 2>&1 || return 1
+    else groupadd support || return 1; fi
+    for u in "$@"; do usermod -aG support "$u" || return 1; done
+  }
+  m13_nogroup() {
+    group_exists support || return 0
+    m13_mine support && return 1
+    groupdel support >/dev/null 2>&1 || groupdel -f support >/dev/null 2>&1
+    ! group_exists support
+  }
+  # m13_members   the members of support, sorted, on one line
+  m13_members() { getent group support | cut -d: -f4 | tr ',' '\n' | grep -v '^$' | sort | paste -sd' ' -; }
+
+  # m13_words   the answer as sorted lower-case words, one per line (commas,
+  # "and", "und" and the learner's own name do not count)
+  # m13_answer_names NAME...   the answer names exactly these, in any order
+  m13_words() { answer | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9_-' '\n' | grep -vxE "and|und|$LL_USER|" | sort -u; }
+  m13_answer_names() { [ "$(m13_words | paste -sd' ' -)" = "$(printf '%s\n' "$@" | sort -u | paste -sd' ' -)" ]; }
+
+  # m13_cmd_answer           (prints) the answer without quotes and without
+  #                          "(root)" or "sudo" in front
+  # m13_answer_cmd COMMAND   the answer is COMMAND; its first word may come
+  #                          without the directory
+  m13_cmd_answer() {
+    local a; a=$(answer | tr -d "\"'\`"); a=${a#"(root)"}; a=${a# }; a=${a#"sudo "}
+    printf '%s' "$a"
+  }
+  m13_answer_cmd() {
+    local a first rest
+    a=$(m13_cmd_answer)
+    first=${1%% *}; rest=${1#"$first"}
+    [ -n "$a" ] && { [ "$a" = "$1" ] || [ "$a" = "${first##*/}$rest" ]; }
+  }
+
+  # m13_humans   the names of all accounts of people (UID 1000-60000), sorted
+  m13_humans() { getent passwd | awk -F: '$3 >= 1000 && $3 <= 60000 {print $1}' | sort; }
+
+lessons:
+  # ---------------------------------------------------------------- 13.1 --
+  - id: identity
+    title:
+      de: Herausfinden, wer du bist
+      en: Finding out who you are
+    explain:
+      de: |
+        Jedes **Konto** (englisch *account*) hat einen Namen und eine Nummer, die **UID** (*user ID*, Benutzernummer). Linux selbst rechnet nur mit den Nummern. `id` zeigt deine:
+
+        ```
+        {user}@rootcamp:~$ id
+        uid=1000({user}) gid=1000({user}) groups=1000({user}),4(adm),24(cdrom),27(sudo),30(dip),46(plugdev),100(users)
+        ```
+
+        - `uid` – deine Nummer und dein Name
+        - `gid` – deine **Hauptgruppe** (englisch *primary group*); auf Debian heißt sie wie du
+        - `groups` – alle Gruppen, in denen du bist
+
+        `id NAME` zeigt das Gleiche für ein anderes Konto, `groups NAME` nur die Gruppen. An der UID erkennst du die Art des Kontos:
+
+        | UID | Konto |
+        |---|---|
+        | 0 | `root`, der Administrator |
+        | 1–999 | **Systemkonten** (englisch *system accounts*) für Dienste, zum Beispiel `www-data` |
+        | 1000–60000 | Menschen wie du |
+        | 65534 | `nobody` – für Programme, die nichts dürfen sollen |
+
+        `getent passwd NAME` zeigt die Zeile eines Kontos aus `/etc/passwd`:
+
+        ```
+        {user}@rootcamp:~$ getent passwd root
+        root:x:0:0:root:/root:/bin/bash
+        ```
+
+        Die Felder: Name, `x` (das Passwort steht woanders), UID, GID, Beschreibung, Home-Verzeichnis, Shell.
+      en: |
+        Every **account** has a name and a number, the **UID** (*user ID*). Linux itself only works with the numbers. `id` shows yours:
+
+        ```
+        {user}@rootcamp:~$ id
+        uid=1000({user}) gid=1000({user}) groups=1000({user}),4(adm),24(cdrom),27(sudo),30(dip),46(plugdev),100(users)
+        ```
+
+        - `uid` – your number and your name
+        - `gid` – your **primary group**; on Debian it has your name
+        - `groups` – all groups you are in
+
+        `id NAME` shows the same for another account, `groups NAME` only the groups. The UID tells you what kind of account it is:
+
+        | UID | Account |
+        |---|---|
+        | 0 | `root`, the administrator |
+        | 1–999 | **system accounts** for services, for example `www-data` |
+        | 1000–60000 | people like you |
+        | 65534 | `nobody` – for programs that should not be allowed anything |
+
+        `getent passwd NAME` shows an account's line from `/etc/passwd`:
+
+        ```
+        {user}@rootcamp:~$ getent passwd root
+        root:x:0:0:root:/root:/bin/bash
+        ```
+
+        The fields: name, `x` (the password is kept elsewhere), UID, GID, description, home directory, shell.
+    more:
+      de: |
+        **Warum `getent` und nicht `cat /etc/passwd`?** In Firmen kommen Konten oft aus einem zentralen Verzeichnis (LDAP, Active Directory) und stehen gar nicht in `/etc/passwd`. `getent` (*get entries*) fragt alle Quellen, die das System kennt. Hier gibt es nur die Dateien, darum zeigen beide dasselbe.
+
+        **Die Grenzen** 1000 und 60000 stehen in `/etc/login.defs` (`UID_MIN`, `UID_MAX`). Fedora und Arch verwenden dieselben Werte; sehr alte Systeme begannen bei 500.
+
+        **Nur der Name oder nur die Nummer:** `whoami` und `id -un` zeigen deinen Namen, `id -u` deine UID.
+
+        **Deine Gruppen:** `adm` darf Protokolle lesen, `cdrom` und `plugdev` dürfen Geräte benutzen, und `sudo` darf Befehle als root ausführen – darum geht es in der nächsten Lektion.
+      en: |
+        **Why `getent` and not `cat /etc/passwd`?** In companies, accounts often come from a central directory (LDAP, Active Directory) and are not in `/etc/passwd` at all. `getent` (*get entries*) asks all sources the system knows. Here there are only the files, so both show the same.
+
+        **The limits** 1000 and 60000 are set in `/etc/login.defs` (`UID_MIN`, `UID_MAX`). Fedora and Arch use the same values; very old systems started at 500.
+
+        **Only the name or only the number:** `whoami` and `id -un` show your name, `id -u` your UID.
+
+        **Your groups:** `adm` may read logs, `cdrom` and `plugdev` may use devices, and `sudo` may run commands as root – that is what the next lesson is about.
+    glossary:
+      - term: UID
+        de: "Benutzernummer (*user ID*) – die Nummer eines Kontos. root hat 0, Menschen haben 1000 bis 60000."
+        en: "The number of an account (*user ID*). root has 0, people have 1000 to 60000."
+      - term: GID
+        de: "Gruppennummer (*group ID*) – die Nummer einer Gruppe."
+        en: "The number of a group (*group ID*)."
+      - term: primary group
+        de: "Hauptgruppe – die Gruppe, die neue Dateien eines Benutzers bekommen. Auf Debian ist es seine eigene Gruppe mit seinem Namen."
+        en: "The group that new files of a user get. On Debian it is the user's own group with their name."
+      - term: system account
+        de: "Systemkonto – ein Konto für einen Dienst, nicht für einen Menschen (UID 1 bis 999). Anmelden kann man sich damit meist nicht."
+        en: "An account for a service, not for a person (UID 1 to 999). Usually nobody can log in with it."
+      - term: root (user)
+        de: "Der Administrator, UID 0. root darf alles."
+        en: "The administrator, UID 0. root may do everything."
+      - term: nobody
+        de: "Konto mit der UID 65534 für Programme, die möglichst wenig dürfen sollen."
+        en: "The account with UID 65534, for programs that should be allowed as little as possible."
+      - term: /etc/passwd
+        de: "Datei mit allen Konten, eine Zeile pro Konto: Name, `x`, UID, GID, Beschreibung, Home-Verzeichnis, Shell. Passwörter stehen nicht darin. `getent passwd` zeigt sie."
+        en: "The file with all accounts, one line per account: name, `x`, UID, GID, description, home directory, shell. It holds no passwords. `getent passwd` shows it."
+    reference:
+      - { cmd: "id", de: "zeigt deine UID, deine Hauptgruppe und alle deine Gruppen", en: "shows your UID, your primary group and all your groups" }
+      - { cmd: "id NAME", de: "dasselbe für ein anderes Konto", en: "the same for another account" }
+      - { cmd: "groups NAME", de: "zeigt nur die Gruppen eines Kontos", en: "shows only the groups of an account" }
+      - { cmd: "getent passwd NAME", de: "zeigt die Zeile eines Kontos aus /etc/passwd (ohne NAME: alle Konten)", en: "shows an account's line from /etc/passwd (without NAME: all accounts)" }
+    setup: m13_base
+    tasks:
+      - id: kim-uid
+        setup: |
+          # kim with a random UID and a group kim with another random number
+          m13_deluser kim
+          u=$(rand_num 1100 1899)
+          while getent passwd "$u" >/dev/null || getent group "$u" >/dev/null; do u=$(rand_num 1100 1899); done
+          g=$(rand_num 1100 1899)
+          while [ "$g" = "$u" ] || getent group "$g" >/dev/null || getent passwd "$g" >/dev/null; do g=$(rand_num 1100 1899); done
+          groupadd -g "$g" kim && useradd -m -s /bin/bash -u "$u" -g kim kim
+        goal:
+          de: |
+            Zeige mit `id kim`, wer kim ist. Die Ausgabe ist so aufgebaut wie deine eigene, nur mit anderen Zahlen.
+
+            Trage kims UID unten ins Antwortfeld ein.
+          en: |
+            Show with `id kim` who kim is. The output is built like your own, only with other numbers.
+
+            Enter kim's UID in the answer field below.
+        objectives:
+          - text: { de: "Welche UID hat kim?", en: "Which UID does kim have?" }
+            answer: true
+            check: |
+              # "1234", "uid=1234" and "uid=1234(kim)" all count
+              a=$(answer | tr -d ' '); a=${a#uid=}; a=${a%(kim)}
+              [[ "$a" =~ ^[0-9]+$ ]] && [ "$((10#$a))" -eq "$(id -u kim)" ]
+        feedback:
+          - when: answer_is_number "$(id -g kim)"
+            de: "Das ist die GID – die Nummer von kims Hauptgruppe."
+            en: "That is the GID – the number of kim's primary group."
+          - when: answer_is_number "$(id -u "$LL_USER")"
+            de: "Das ist deine eigene UID – `id` ohne Namen zeigt dich selbst."
+            en: "That is your own UID – `id` without a name shows yourself."
+        hints:
+          - de: "Tippe `id kim` und drücke [[Enter]]. Die Ausgabe beginnt mit `uid=`."
+            en: "Type `id kim` and press [[Enter]]. The output starts with `uid=`."
+          - de: "Die UID ist die Zahl direkt hinter `uid=`, vor dem Namen in Klammern. Gib nur die Zahl ein."
+            en: "The UID is the number right after `uid=`, before the name in brackets. Enter only the number."
+        solution:
+          commands: id kim
+          note:
+            de: "`id kim` zeigt `uid=…(kim)`: Die Zahl vor `(kim)` ist die UID. Auch `id -u kim` oder `getent passwd kim` (3. Feld) zeigen sie."
+            en: "`id kim` shows `uid=…(kim)`: the number before `(kim)` is the UID. `id -u kim` or `getent passwd kim` (3rd field) show it, too."
+        debrief:
+          de: "kims UID liegt über 1000: Das Konto gehört einem Menschen. Meist haben UID und GID dieselbe Zahl – nötig ist das aber nicht, wie du bei kim siehst."
+          en: "kim's UID is above 1000: the account belongs to a person. UID and GID usually have the same number – but they do not have to, as you can see with kim."
+        tests:
+          pass:
+            - run: id kim
+              answer_cmd: id -u kim
+            - answer_cmd: "getent passwd kim | cut -d: -f3"
+            - answer_cmd: "id kim | cut -d' ' -f1"
+          fail:
+            - answer_cmd: id -u {user}
+              feedback: 1
+            - answer_cmd: id -g kim
+              feedback: 0
+            - answer_cmd: id kim
+
+      - id: alex-groups
+        setup: |
+          # alex with two random extra groups (groups without members)
+          set -- $(shuf -n 2 -e audio video games floppy tape voice)
+          m13_mkuser alex -G "$1,$2" && state_set m13-alex-groups "$1 $2"
+        goal:
+          de: |
+            In welchen Gruppen ist alex – außer in der eigenen Gruppe `alex`? Finde es mit `groups` heraus und trage die Gruppen ein, durch Leerzeichen getrennt.
+          en: |
+            Which groups is alex in – apart from alex's own group `alex`? Find out with `groups` and enter the groups, separated by spaces.
+        objectives:
+          - text: { de: "In welchen Gruppen ist alex noch?", en: "Which other groups is alex in?" }
+            answer: true
+            check: |
+              set -- $(state_get m13-alex-groups)
+              m13_answer_names "$1" "$2" || m13_answer_names alex "$1" "$2"
+        feedback:
+          - when: m13_words | grep -qxE 'adm|cdrom|dip|plugdev|sudo'
+            de: "Das sind deine eigenen Gruppen, nicht die von alex."
+            en: "Those are your own groups, not alex's."
+        hints:
+          - de: "Tippe `groups alex`. Vor dem Doppelpunkt steht, um wen es geht, dahinter stehen die Gruppen."
+            en: "Type `groups alex`. Before the colon is whom it is about, after it are the groups."
+          - de: "Die erste Gruppe hinter dem Doppelpunkt ist die eigene Gruppe `alex`. Gefragt sind die übrigen. `id alex` zeigt dieselben Gruppen mit ihren Nummern."
+            en: "The first group after the colon is alex's own group `alex`. The others are what you need. `id alex` shows the same groups with their numbers."
+        solution:
+          commands: groups alex
+          note:
+            de: "`groups alex` zeigt `alex : alex GRUPPE1 GRUPPE2`. Die erste ist alex' eigene Gruppe, gefragt sind die beiden anderen – in beliebiger Reihenfolge."
+            en: "`groups alex` shows `alex : alex GROUP1 GROUP2`. The first is alex's own group; the answer is the other two – in any order."
+        debrief:
+          de: "`groups` und `id` lesen die Gruppen aus `/etc/group`. Auf einem echten Computer geben solche Gruppen Zugriff auf Geräte: `audio` zum Beispiel auf die Soundkarte."
+          en: "`groups` and `id` read the groups from `/etc/group`. On a real computer such groups give access to devices: `audio`, for example, to the sound card."
+        tests:
+          pass:
+            - run: groups alex
+              answer_cmd: state_get m13-alex-groups
+            - answer_cmd: id -nG alex
+            - answer_cmd: "groups alex | cut -d: -f2 | tr ' ' '\\n' | grep -v '^alex$' | grep -v '^$' | sort -r | paste -sd, -"
+          fail:
+            - answer_cmd: "groups alex | cut -d: -f2 | awk '{print $2}'"
+            - answer_cmd: groups {user}
+              feedback: 0
+
+      - id: sam-shell
+        setup: |
+          m13_mkuser sam && usermod -s "$(rand_pick /bin/bash /bin/sh /bin/dash /usr/sbin/nologin)" sam
+        goal:
+          de: |
+            Welches Programm startet, wenn sich sam anmeldet? Das steht im letzten Feld von sams Zeile in `/etc/passwd`. Hol dir die Zeile mit `getent` und trage das Programm ein.
+          en: |
+            Which program starts when sam logs in? It is in the last field of sam's line in `/etc/passwd`. Get the line with `getent` and enter the program.
+        objectives:
+          - text: { de: "Welche Shell hat sam?", en: "Which shell does sam have?" }
+            answer: true
+            check: s=$(m13_shell sam); [ -n "$s" ] && answer_is "$s" "${s##*/}"
+        feedback:
+          - when: answer_is_path /home/sam
+            de: "Das ist sams Home-Verzeichnis, das vorletzte Feld."
+            en: "That is sam's home directory, the second-to-last field."
+        hints:
+          - de: "Tippe `getent passwd sam`. Die Zeile hat sieben Felder, getrennt durch `:`."
+            en: "Type `getent passwd sam`. The line has seven fields, separated by `:`."
+          - de: "Das letzte Feld steht hinter dem letzten Doppelpunkt. Was die Felder bedeuten, steht in `man 5 passwd`."
+            en: "The last field comes after the last colon. `man 5 passwd` explains what the fields mean."
+        solution:
+          commands: getent passwd sam
+          note:
+            de: "Das letzte Feld der Zeile ist die Shell. Auch `grep '^sam:' /etc/passwd` oder `getent passwd sam | cut -d: -f7` zeigen sie."
+            en: "The last field of the line is the shell. `grep '^sam:' /etc/passwd` or `getent passwd sam | cut -d: -f7` show it, too."
+        debrief:
+          de: "Steht dort `/usr/sbin/nologin`, kann sich sam nicht anmelden: Das Programm meldet nur `This account is currently not available.` und beendet sich. So sind die meisten Systemkonten eingestellt."
+          en: "If it says `/usr/sbin/nologin`, sam cannot log in: the program only prints `This account is currently not available.` and ends. Most system accounts are set up like this."
+        tests:
+          pass:
+            - run: getent passwd sam
+              answer_cmd: "getent passwd sam | cut -d: -f7"
+            - answer_cmd: 'basename "$(getent passwd sam | cut -d: -f7)"'
+          fail:
+            - answer_cmd: "getent passwd sam | cut -d: -f1"
+            - answer_cmd: "getent passwd sam | cut -d: -f6"
+              feedback: 0
+
+      - id: system-accounts
+        goal:
+          de: |
+            Wie viele **Systemkonten** gibt es auf diesem Computer – Konten mit einer UID von 1 bis 999? root zählt nicht mit.
+
+            Werkzeuge, die helfen können: `getent passwd`, `cut`, `sort -n`, `grep -c`, `grep -E`, `wc -l`.
+          en: |
+            How many **system accounts** are there on this computer – accounts with a UID from 1 to 999? root does not count.
+
+            Tools that can help: `getent passwd`, `cut`, `sort -n`, `grep -c`, `grep -E`, `wc -l`.
+        objectives:
+          - text: { de: "Wie viele Systemkonten gibt es?", en: "How many system accounts are there?" }
+            answer: true
+            check: |
+              answer_is_number "$(getent passwd | awk -F: '$3 >= 1 && $3 <= 999' | wc -l)"
+        feedback:
+          - when: |
+              answer_is_number "$(getent passwd | awk -F: '$3 <= 999' | wc -l)"
+            de: "Diese Zahl enthält root (UID 0)."
+            en: "This number includes root (UID 0)."
+          - when: answer_is_number "$(getent passwd | wc -l)"
+            de: "Das ist die Zahl aller Konten, auch der Menschen und von `nobody`."
+            en: "That is the number of all accounts, including the people and `nobody`."
+        hints:
+          - de: "`getent passwd` zeigt alle Konten, eine Zeile pro Konto. Die UID ist das 3. Feld."
+            en: "`getent passwd` shows all accounts, one line per account. The UID is the 3rd field."
+          - de: "Schneide mit `cut -d: -f3` nur die UIDs heraus. Du kannst sie mit `sort -n` sortieren und zählen – oder `grep` zählen lassen: Systemkonten haben eine UID mit ein bis drei Ziffern (`{1,3}`, Modul 10)."
+            en: "Cut out just the UIDs with `cut -d: -f3`. You can sort them with `sort -n` and count them – or let `grep` count: system accounts have a UID with one to three digits (`{1,3}`, module 10)."
+          - de: "`getent passwd | cut -d: -f3 | grep -cxE '[0-9]{1,3}'` zählt die UIDs von 0 bis 999. Zieh root ab – oder erlaube im Muster keine 0 als erste Ziffer."
+            en: "`getent passwd | cut -d: -f3 | grep -cxE '[0-9]{1,3}'` counts the UIDs from 0 to 999. Subtract root – or allow no 0 as the first digit in the pattern."
+        solution:
+          commands: "getent passwd | cut -d: -f3 | grep -cxE '[1-9][0-9]{0,2}'"
+          note:
+            de: "`cut` schneidet die UIDs heraus. Das Muster passt auf Zahlen von 1 bis 999: eine erste Ziffer von 1 bis 9, dann bis zu zwei weitere. `-x` verlangt die ganze Zeile, `-c` zählt. Mit awk geht es auch: `getent passwd | awk -F: '$3 >= 1 && $3 <= 999' | wc -l`."
+            en: "`cut` cuts out the UIDs. The pattern matches numbers from 1 to 999: a first digit from 1 to 9, then up to two more. `-x` requires the whole line, `-c` counts. awk works, too: `getent passwd | awk -F: '$3 >= 1 && $3 <= 999' | wc -l`."
+        debrief:
+          de: "Die meisten Konten gehören Diensten, nicht Menschen. Jeder Dienst läuft unter einem eigenen Konto; so kann er nur seine eigenen Dateien ändern. Die Shell dieser Konten ist meist `/usr/sbin/nologin`."
+          en: "Most accounts belong to services, not to people. Each service runs under an account of its own; that way it can only change its own files. The shell of these accounts is usually `/usr/sbin/nologin`."
+        tests:
+          pass:
+            - answer_cmd: "getent passwd | cut -d: -f3 | grep -cxE '[1-9][0-9]{0,2}'"
+            - answer_cmd: "awk -F: '$3 > 0 && $3 < 1000' /etc/passwd | wc -l"
+          fail:
+            - answer_cmd: "getent passwd | cut -d: -f3 | grep -cxE '[0-9]{1,3}'"
+              feedback: 0
+            - answer_cmd: wc -l < /etc/passwd
+              feedback: 1
+
+  # ---------------------------------------------------------------- 13.2 --
+  - id: sudo
+    title:
+      de: Befehle als root ausführen
+      en: Running commands as root
+    explain:
+      de: |
+        Manche Dateien darf nur **root** lesen, der Administrator. `/etc/shadow` mit den Passwörtern ist so eine Datei:
+
+        ```
+        {user}@rootcamp:~$ head -n 1 /etc/shadow
+        head: cannot open '/etc/shadow' for reading: Permission denied
+        {user}@rootcamp:~$ sudo head -n 1 /etc/shadow
+        [sudo] password for {user}:
+        root:*:20804:0:99999:7:::
+        ```
+
+        `sudo` (*superuser do*) führt einen einzelnen Befehl als root aus. Es fragt nach **deinem** Passwort – dem, das du beim Einrichten deines Kontos gewählt hast. Beim Tippen erscheint nichts, auch keine Sternchen. Danach fragt `sudo` in diesem Terminal 15 Minuten lang nicht mehr.
+
+        `sudo` darf nicht jeder benutzen. Auf Debian dürfen es die Mitglieder der Gruppe `sudo` (auf Fedora heißt sie `wheel`). Was du darfst, zeigt `sudo -l`:
+
+        ```
+        {user}@rootcamp:~$ sudo -l
+        Matching Defaults entries for {user} on rootcamp:
+            env_reset, mail_badpass, …
+
+        User {user} may run the following commands on rootcamp:
+            (ALL : ALL) ALL
+        ```
+
+        Das heißt: jeden Befehl, als jeder Benutzer und jede Gruppe. Führe mit `sudo` nur Befehle aus, die du verstehst.
+      en: |
+        Some files may only be read by **root**, the administrator. `/etc/shadow` with the passwords is such a file:
+
+        ```
+        {user}@rootcamp:~$ head -n 1 /etc/shadow
+        head: cannot open '/etc/shadow' for reading: Permission denied
+        {user}@rootcamp:~$ sudo head -n 1 /etc/shadow
+        [sudo] password for {user}:
+        root:*:20804:0:99999:7:::
+        ```
+
+        `sudo` (*superuser do*) runs a single command as root. It asks for **your** password – the one you chose when you set up your account. Nothing appears while you type, not even stars. After that, `sudo` does not ask again in this terminal for 15 minutes.
+
+        Not everyone may use `sudo`. On Debian the members of the group `sudo` may (on Fedora it is called `wheel`). `sudo -l` shows what you may do:
+
+        ```
+        {user}@rootcamp:~$ sudo -l
+        Matching Defaults entries for {user} on rootcamp:
+            env_reset, mail_badpass, …
+
+        User {user} may run the following commands on rootcamp:
+            (ALL : ALL) ALL
+        ```
+
+        That means: any command, as any user and any group. Only run commands with `sudo` that you understand.
+    more:
+      de: |
+        **Warum nicht immer als root arbeiten?** Als root gibt es kein Sicherheitsnetz: Ein Tippfehler bei `rm` kann das System zerstören. Mit `sudo` bist du nur für einen Befehl root, und das Protokoll (`journalctl`) hält fest, wer was ausgeführt hat.
+
+        **Die Belehrung** (englisch *lecture*): Auf vielen Systemen zeigt `sudo` beim ersten Mal einen kurzen Text: Achte die Privatsphäre anderer, denk nach, bevor du tippst, und große Macht bringt große Verantwortung. Debian lässt diesen Text weg.
+
+        **Die 15 Minuten** gelten für jedes Terminal einzeln. Gespeichert wird dabei nicht das Passwort, sondern nur der Zeitpunkt. `sudo -k` beendet die 15 Minuten sofort: Der nächste `sudo`-Befehl fragt wieder.
+
+        **Die Felder von `/etc/shadow`:** Name, Passwort-Hash, Tag der letzten Änderung (gezählt ab dem 1. Januar 1970) und Fristen für den Passwortwechsel. `man 5 shadow` beschreibt alle.
+      en: |
+        **Why not always work as root?** As root there is no safety net: a typo in `rm` can destroy the system. With `sudo` you are root for one command only, and the log (`journalctl`) records who ran what.
+
+        **The lecture:** on many systems `sudo` shows a short text the first time: respect the privacy of others, think before you type, and great power comes with great responsibility. Debian leaves this text out.
+
+        **The 15 minutes** apply to each terminal separately. sudo does not store the password, only the time. `sudo -k` ends the 15 minutes at once: the next `sudo` command asks again.
+
+        **The fields of `/etc/shadow`:** name, password hash, day of the last change (counted from 1 January 1970) and deadlines for changing the password. `man 5 shadow` describes them all.
+    glossary:
+      - term: sudo
+        de: "*superuser do*: führt einen Befehl als root aus. Fragt nach deinem eigenen Passwort und erlaubt nur, was die sudo-Regeln erlauben."
+        en: "*superuser do*: runs a command as root. Asks for your own password and allows only what the sudo rules allow."
+      - term: password hash
+        de: "Passwort-Hash – eine aus dem Passwort berechnete Zeichenfolge. Aus ihr lässt sich das Passwort nicht zurückrechnen; Linux speichert nur sie (in `/etc/shadow`)."
+        en: "A string computed from a password. The password cannot be computed back from it; Linux stores only the hash (in `/etc/shadow`)."
+      - term: /etc/shadow
+        de: "Datei mit den Passwort-Hashes aller Konten; nur root darf sie lesen. Im zweiten Feld steht der Hash, `!` oder `*` (kein gültiges Passwort). `man 5 shadow` beschreibt alle Felder."
+        en: "The file with the password hashes of all accounts; only root may read it. The second field holds the hash, `!` or `*` (no valid password). `man 5 shadow` describes all fields."
+    reference:
+      - { cmd: "sudo COMMAND", de: "führt COMMAND als root aus (fragt nach deinem Passwort)", en: "runs COMMAND as root (asks for your password)" }
+      - { cmd: "sudo -l", de: "zeigt, was du mit sudo darfst", en: "shows what you may do with sudo" }
+      - { cmd: "sudo -l -U NAME", de: "zeigt, was NAME mit sudo darf (nur für Administratoren)", en: "shows what NAME may do with sudo (administrators only)" }
+      - { cmd: "echo 'TEXT' | sudo tee -a FILE", de: "hängt eine Zeile an eine Datei an, die nur root ändern darf", en: "appends a line to a file that only root may change" }
+      - { cmd: "sudo -k", de: "der nächste sudo-Befehl fragt wieder nach dem Passwort", en: "the next sudo command asks for the password again" }
+    setup: m13_base
+    tasks:
+      - id: shadow
+        setup: |
+          m13_mkuser alex && m13_mkuser sam && m13_mkuser kim || exit 1
+          # one or two of them (never all three) get a password
+          set -- $(shuf -e alex sam kim | head -n "$(rand_num 1 2)")
+          for u in "$@"; do m13_setpw "$u" || exit 1; done
+          state_set m13-with-pw "$*"
+        goal:
+          de: |
+            Lies `/etc/shadow` mit `sudo`. Welche von alex, sam und kim haben ein Passwort?
+
+            Schau auf das zweite Feld der Zeilen: Ein langer Code, der mit `$y$` beginnt, ist ein gespeichertes Passwort. Ein `!` allein heißt: Es ist kein Passwort gesetzt.
+          en: |
+            Read `/etc/shadow` with `sudo`. Which of alex, sam and kim have a password?
+
+            Look at the second field of the lines: a long code that starts with `$y$` is a stored password. A `!` on its own means: no password is set.
+        objectives:
+          - text: { de: "Wer von den dreien hat ein Passwort?", en: "Which of the three have a password?" }
+            answer: true
+            check: m13_answer_names $(state_get m13-with-pw)
+        feedback:
+          - when: m13_answer_names alex kim sam
+            de: "Nicht alle drei haben ein Passwort."
+            en: "Not all three have a password."
+          - when: |
+              w=" $(state_get m13-with-pw) "; set --
+              for u in alex sam kim; do case "$w" in *" $u "*) ;; *) set -- "$@" "$u" ;; esac; done
+              m13_answer_names "$@"
+            de: "Das sind die Konten mit `!` im zweiten Feld – also die ohne Passwort."
+            en: "Those are the accounts with `!` in the second field – the ones without a password."
+        hints:
+          - de: "Ohne `sudo` meldet `cat /etc/shadow` nur *Permission denied*. Setz `sudo` vor den Befehl; sudo fragt dann nach deinem Passwort."
+            en: "Without `sudo`, `cat /etc/shadow` only reports *Permission denied*. Put `sudo` in front of the command; sudo then asks for your password."
+          - de: "`sudo grep -E '^(alex|sam|kim):' /etc/shadow` zeigt nur die drei Zeilen. Was die Felder bedeuten, steht in `man 5 shadow`."
+            en: "`sudo grep -E '^(alex|sam|kim):' /etc/shadow` shows just the three lines. `man 5 shadow` explains what the fields mean."
+          - de: "Mit Passwort: `alex:$y$j9T$…:…`. Ohne Passwort: `alex:!:…`."
+            en: "With a password: `alex:$y$j9T$…:…`. Without one: `alex:!:…`."
+        solution:
+          commands: "sudo grep -E '^(alex|sam|kim):' /etc/shadow"
+          note:
+            de: "`sudo` führt grep als root aus, darum darf es die Datei lesen. Die Konten, deren zweites Feld mit `$y$` beginnt, haben ein Passwort. `sudo tail -n 3 /etc/shadow` oder `sudo less /etc/shadow` gehen auch."
+            en: "`sudo` runs grep as root, so it may read the file. The accounts whose second field starts with `$y$` have a password. `sudo tail -n 3 /etc/shadow` or `sudo less /etc/shadow` work, too."
+        debrief:
+          de: "`/etc/shadow` enthält nur einen **Hash** jedes Passworts – einen daraus berechneten Code, aus dem sich das Passwort nicht zurückrechnen lässt. `$y$` steht für das Verfahren yescrypt."
+          en: "`/etc/shadow` holds only a **hash** of each password – a code computed from it, from which the password cannot be computed back. `$y$` stands for the method yescrypt."
+        tests:
+          pass:
+            - run: "sudo grep -E '^(alex|sam|kim):' /etc/shadow"
+              answer_cmd: state_get m13-with-pw
+            - answer_cmd: "getent shadow alex sam kim | awk -F: '$2 ~ /^[$]y[$]/ {print $1}' | paste -sd, - | sed 's/,/ and /'"
+          fail:
+            - answer_cmd: "getent shadow alex sam kim | awk -F: '$2 == \"!\" {print $1}'"
+              feedback: 1
+            - answer: alex, sam and kim
+              feedback: 0
+            - answer_cmd: |
+                w=$(state_get m13-with-pw)
+                for u in alex sam kim; do case " $w " in *" $u "*) ;; *) echo "$w $u"; break ;; esac; done
+
+      - id: kim-rule
+        setup: |
+          m13_mkuser kim || exit 1
+          c=$(rand_pick "/usr/bin/journalctl -u ssh" "/usr/bin/apt update" "/usr/bin/systemctl restart cron" "/usr/bin/systemctl status nftables")
+          m13_sudoers_reset && printf 'kim ALL=(root) %s\n' "$c" >> "$SUD" || exit 1
+          if ! visudo -cq >/dev/null 2>&1; then m13_sudoers_reset; exit 1; fi
+          state_set m13-kim-cmd "$c"
+        goal:
+          de: |
+            kim darf mit `sudo` genau einen Befehl als root ausführen. Welchen? `sudo -l` zeigt deine eigenen Rechte – mit der Option `-U kim` zeigt es die von kim.
+
+            Trage den Befehl so ein, wie er in der letzten Zeile steht.
+          en: |
+            kim may run exactly one command as root with `sudo`. Which one? `sudo -l` shows your own rights – with the option `-U kim` it shows kim's.
+
+            Enter the command as it appears in the last line.
+        objectives:
+          - text: { de: "Welchen Befehl darf kim als root ausführen?", en: "Which command may kim run as root?" }
+            answer: true
+            check: m13_answer_cmd "$(state_get m13-kim-cmd)"
+        feedback:
+          - when: answer_matches 'ALL'
+            de: "Das sind deine eigenen Rechte, nicht die von kim."
+            en: "Those are your own rights, not kim's."
+          - when: c=$(state_get m13-kim-cmd); a=$(m13_cmd_answer); p=${c%% *}; [ "$a" = "$p" ] || [ "$a" = "${p##*/}" ]
+            de: "Zum Befehl gehören auch die Wörter dahinter: kim darf das Programm nur genau so starten."
+            en: "The words after it belong to the command, too: kim may start the program only exactly like that."
+        hints:
+          - de: "Tippe `sudo -l -U kim`. Nur Administratoren dürfen die Rechte anderer ansehen, darum fragt sudo vielleicht nach deinem Passwort."
+            en: "Type `sudo -l -U kim`. Only administrators may look at other people's rights, so sudo may ask for your password."
+          - de: "Die letzte Zeile beginnt mit `(root)`, das heißt: als root. Danach folgt der Befehl mit vollem Pfad. `man sudo` erklärt `-U` unter OPTIONS."
+            en: "The last line starts with `(root)`, which means: as root. Then comes the command with its full path. `man sudo` explains `-U` under OPTIONS."
+        solution:
+          commands: sudo -l -U kim
+          note:
+            de: "`-l` listet die Rechte, `-U kim` die von kim. In der letzten Zeile steht `(root)` – als root – und dann der Befehl. Mit oder ohne Pfad wird er akzeptiert."
+            en: "`-l` lists the rights, `-U kim` kim's. The last line shows `(root)` – as root – and then the command. It is accepted with or without its path."
+        debrief:
+          de: "kim darf nur diesen einen Befehl, mit genau diesen Argumenten. So gibt man jemandem eine einzelne Aufgabe als Administrator, ohne alle Rechte. In einer späteren Lektion schreibst du so eine Regel selbst."
+          en: "kim may run only this one command, with exactly these arguments. That is how you give someone a single admin task without all rights. In a later lesson you will write such a rule yourself."
+        tests:
+          pass:
+            - run: sudo -l -U kim
+              answer_cmd: state_get m13-kim-cmd
+            - answer_cmd: sudo -l -U kim | tail -n 1
+            - answer_cmd: 'c=$(state_get m13-kim-cmd); echo "${c##*/}"'
+            - answer_cmd: 'echo "sudo $(state_get m13-kim-cmd)"'
+          fail:
+            - answer: root
+            - answer: "(ALL : ALL) ALL"
+              feedback: 0
+            - answer_cmd: 'c=$(state_get m13-kim-cmd); echo "${c%% *}"'
+              feedback: 1
+
+      - id: admins
+        setup: |
+          m13_mkuser alex && m13_mkuser sam && m13_mkuser kim || exit 1
+          m13_sudoers_reset || exit 1
+          # one or two of them are administrators
+          set -- $(shuf -e alex sam kim | head -n "$(rand_num 1 2)")
+          for u in "$@"; do usermod -aG sudo "$u" || exit 1; done
+          state_set m13-admins "$*"
+        goal:
+          de: |
+            Wer von alex, sam und kim ist Administrator – darf also wie du mit `sudo` alles? Finde es heraus und trage die Namen ein.
+
+            Werkzeuge, die helfen können: `groups`, `id`, `getent group`, `sudo -l -U`, `grep`.
+          en: |
+            Which of alex, sam and kim are administrators – may do everything with `sudo`, like you? Find out and enter the names.
+
+            Tools that can help: `groups`, `id`, `getent group`, `sudo -l -U`, `grep`.
+        objectives:
+          - text: { de: "Wer von den dreien ist Administrator?", en: "Which of the three are administrators?" }
+            answer: true
+            check: m13_answer_names $(state_get m13-admins)
+        hints:
+          - de: "Administratoren sind auf Debian die Mitglieder der Gruppe `sudo`. Schau nach, in welchen Gruppen die drei sind."
+            en: "On Debian, administrators are the members of the group `sudo`. Look at which groups the three are in."
+          - de: "`groups alex` zeigt die Gruppen von alex. Schneller geht es mit `getent group sudo`: Es zeigt die Zeile der Gruppe `sudo` aus `/etc/group`, am Ende stehen alle Mitglieder."
+            en: "`groups alex` shows alex's groups. It is quicker with `getent group sudo`: it shows the line of the group `sudo` from `/etc/group`, with all members at the end."
+        solution:
+          commands: getent group sudo
+          note:
+            de: "Das letzte Feld nennt die Mitglieder der Gruppe `sudo` – du bist auch dabei. `groups alex sam kim` oder `sudo -l -U NAME` (zeigt bei Administratoren `(ALL : ALL) ALL`) gehen auch."
+            en: "The last field lists the members of the group `sudo` – you are one of them. `groups alex sam kim` or `sudo -l -U NAME` (shows `(ALL : ALL) ALL` for administrators) work, too."
+        debrief:
+          de: "Die Mitgliedschaft genügt: Die Regel `%sudo ALL=(ALL:ALL) ALL` in `/etc/sudoers` gibt der ganzen Gruppe alle Rechte. Wer jemanden in diese Gruppe aufnimmt, macht ihn zum Administrator."
+          en: "Membership is all it takes: the rule `%sudo ALL=(ALL:ALL) ALL` in `/etc/sudoers` gives the whole group every right. Whoever adds someone to this group makes them an administrator."
+        tests:
+          pass:
+            - run: getent group sudo
+              answer_cmd: state_get m13-admins
+            - answer_cmd: "getent group sudo | cut -d: -f4"
+            - answer_cmd: "for u in alex sam kim; do sudo -l -U $u -u root /usr/bin/id >/dev/null 2>&1 && echo $u; done"
+          fail:
+            - answer_cmd: "for u in alex sam kim; do in_group $u sudo || echo $u; done"
+
+      - id: tee
+        setup: |
+          m13_sudoers_reset || exit 1
+          code=$(rand_code 6)
+          state_set m13-ticket "$code"
+          put_file "$A/ticket.txt" <<EOF
+          Ticket $code
+          Please add this line at the end of /etc/sudoers.d/support:
+          # ticket $code
+          EOF
+        goal:
+          de: |
+            In `~/accounts/ticket.txt` steht eine Zeile, die ans Ende von `/etc/sudoers.d/support` soll. Die Datei gehört root; nur root darf sie ändern.
+
+            Probiere zuerst `sudo echo '…' >> /etc/sudoers.d/support` und lies die Fehlermeldung. Hänge die Zeile dann mit `tee -a` an. Die zwei Zeilen, die schon in der Datei stehen, bleiben erhalten. `sudo visudo -c` prüft die sudo-Regeln auf Fehler (Lektion 6).
+          en: |
+            `~/accounts/ticket.txt` contains a line that should go at the end of `/etc/sudoers.d/support`. The file belongs to root; only root may change it.
+
+            First try `sudo echo '…' >> /etc/sudoers.d/support` and read the error message. Then append the line with `tee -a`. The two lines that are already in the file stay. `sudo visudo -c` checks the sudo rules for mistakes (lesson 6).
+        objectives:
+          - text: { de: "Die Zeile aus dem Ticket steht in `/etc/sudoers.d/support`", en: "The line from the ticket is in `/etc/sudoers.d/support`" }
+            check: file_has_line "$SUD" "# ticket $(state_get m13-ticket)"
+          - text: { de: "Die zwei Zeilen von vorher sind noch da", en: "The two lines from before are still there" }
+            check: file_has_line "$SUD" '# /etc/sudoers.d/support' && file_has_line "$SUD" '# sudo rules for the group support'
+          - text: { de: "Die Datei gehört weiter root, und `sudo visudo -c` findet keinen Fehler", en: "The file still belongs to root, and `sudo visudo -c` finds no error" }
+            check: owner_is "$SUD" root && visudo -cq >/dev/null 2>&1
+        feedback:
+          - when: "[ -f \"$SUD\" ] && ! file_has_line \"$SUD\" '# sudo rules for the group support'"
+            de: "Die zwei Zeilen von vorher fehlen – `tee` ohne `-a` überschreibt die Datei."
+            en: "The two lines from before are missing – `tee` without `-a` overwrites the file."
+          - when: "[ -f \"$SUD\" ] && ! visudo -cq >/dev/null 2>&1"
+            de: "In der Datei steht jetzt eine Zeile, die sudo nicht versteht. `sudo visudo -c` zeigt sie."
+            en: "The file now has a line that sudo does not understand. `sudo visudo -c` shows it."
+        hints:
+          - de: "Die Fehlermeldung beginnt mit `-bash:`, nicht mit `sudo:`. Deine Shell konnte die Datei nicht öffnen – noch bevor `sudo` überhaupt startete."
+            en: "The error message starts with `-bash:`, not with `sudo:`. Your shell could not open the file – before `sudo` even started."
+          - de: "Die Umleitung `>>` macht deine Shell, und die läuft als du. Lass stattdessen ein Programm als root schreiben: `tee -a` hängt an, was es liest (Modul 7). `tee --help` zeigt die Optionen."
+            en: "The redirection `>>` is done by your shell, which runs as you. Let a program running as root do the writing instead: `tee -a` appends what it reads (module 7). `tee --help` shows the options."
+          - de: "`echo 'ZEILE' | sudo tee -a DATEI` – setz die Zeile in einfache Anführungszeichen, sonst hält die Shell alles ab `#` für einen Kommentar."
+            en: "`echo 'LINE' | sudo tee -a FILE` – put the line in single quotes, otherwise the shell takes everything from `#` on as a comment."
+        solution:
+          commands: |
+            cat ~/accounts/ticket.txt
+            tail -n 1 ~/accounts/ticket.txt | sudo tee -a /etc/sudoers.d/support
+            sudo visudo -c
+          note:
+            de: "`tail -n 1` liefert die letzte Zeile des Tickets. `tee -a` läuft durch `sudo` als root und hängt sie an die Datei an; die Shell baut nur die Pipe und öffnet die Datei nie selbst. `echo '# ticket …' | sudo tee -a …` geht genauso. `tee` zeigt die Zeile auch an; `> /dev/null` dahinter versteckt sie."
+            en: "`tail -n 1` gives the last line of the ticket. `tee -a` runs as root through `sudo` and appends it to the file; the shell only builds the pipe and never opens the file itself. `echo '# ticket …' | sudo tee -a …` works the same way. `tee` also prints the line; `> /dev/null` after it hides it."
+        debrief:
+          de: "`sudo` macht nur den Befehl selbst zu root – Umleitungen wie `>` und `>>` gehören zu deiner Shell, und die läuft weiter als du. Darum scheitert `sudo echo … > DATEI` mit `-bash: …: Permission denied`. Mit `| sudo tee` schreibt der Teil, der als root läuft."
+          en: "`sudo` only makes the command itself root – redirections like `>` and `>>` belong to your shell, which still runs as you. That is why `sudo echo … > FILE` fails with `-bash: …: Permission denied`. With `| sudo tee` the part that runs as root does the writing."
+        tests:
+          pass:
+            - run: tail -n 1 ~/accounts/ticket.txt | sudo tee -a /etc/sudoers.d/support
+            - run: |
+                code=$(head -n 1 ~/accounts/ticket.txt | cut -d' ' -f2)
+                echo "# ticket $code" | sudo tee -a /etc/sudoers.d/support > /dev/null
+            - user: root
+              run: tail -n 1 {home}/accounts/ticket.txt >> /etc/sudoers.d/support
+            - run: |
+                code=$(head -n 1 ~/accounts/ticket.txt | cut -d' ' -f2)
+                sudo sh -c "echo '# ticket $code' >> /etc/sudoers.d/support"
+          fail:
+            - run: |
+                code=$(head -n 1 ~/accounts/ticket.txt | cut -d' ' -f2)
+                sudo echo "# ticket $code" >> /etc/sudoers.d/support
+            - run: tail -n 1 ~/accounts/ticket.txt | sudo tee /etc/sudoers.d/support
+              feedback: 0
+            - run: |
+                code=$(head -n 1 ~/accounts/ticket.txt | cut -d' ' -f2)
+                echo "ticket $code" | sudo tee -a /etc/sudoers.d/support
+              feedback: 1
+
+  # ---------------------------------------------------------------- 13.3 --
+  - id: switch-user
+    title:
+      de: Als root oder als jemand anderes arbeiten
+      en: Working as root or as someone else
+    explain:
+      de: |
+        Für mehrere Befehle hintereinander öffnet `sudo -i` eine **root-Shell** – eine Shell, die als root läuft. Die Eingabeaufforderung endet dann mit `#` statt `$`:
+
+        ```
+        {user}@rootcamp:~$ sudo -i
+        root@rootcamp:~# whoami
+        root
+        root@rootcamp:~# exit
+        logout
+        {user}@rootcamp:~$
+        ```
+
+        Mit `exit` kommst du zurück in deine eigene Shell. Bleib nie länger als nötig in einer root-Shell: Jeder Tippfehler trifft dort das ganze System.
+
+        Viele Anleitungen nehmen statt `sudo -i` den Befehl `su -` (*switch user*). `su` fragt nach dem Passwort von **root**. Hier ist das Passwort von root gesperrt – wie auf Ubuntu. Darum klappt `su -` nicht.
+
+        Als ein anderer Benutzer arbeitest du mit `-u`:
+
+        | Befehl | macht |
+        |---|---|
+        | `sudo -u alex BEFEHL` | führt BEFEHL als alex aus |
+        | `sudo -iu alex` | öffnet eine Shell als alex, im Home-Verzeichnis von alex |
+        | `who` | zeigt, wer angemeldet ist (`w`: auch, was gerade läuft) |
+      en: |
+        For several commands in a row, `sudo -i` opens a **root shell** – a shell that runs as root. The prompt then ends with `#` instead of `$`:
+
+        ```
+        {user}@rootcamp:~$ sudo -i
+        root@rootcamp:~# whoami
+        root
+        root@rootcamp:~# exit
+        logout
+        {user}@rootcamp:~$
+        ```
+
+        `exit` takes you back to your own shell. Never stay in a root shell longer than needed: every typo there hits the whole system.
+
+        Many guides use the command `su -` (*switch user*) instead of `sudo -i`. `su` asks for **root's** password. Here root's password is locked – as on Ubuntu. That is why `su -` does not work.
+
+        You work as another user with `-u`:
+
+        | Command | does |
+        |---|---|
+        | `sudo -u alex COMMAND` | runs COMMAND as alex |
+        | `sudo -iu alex` | opens a shell as alex, in alex's home directory |
+        | `who` | shows who is logged in (`w`: also what is running) |
+    more:
+      de: |
+        **`su -` oder `sudo -i`?** `su` stammt aus der Zeit, in der sich alle Administratoren das root-Passwort teilten. `sudo` braucht kein gemeinsames Passwort: Jeder weist sich mit dem eigenen aus, und das Protokoll zeigt, wer es war. Auf Systemen, auf denen root ein eigenes Passwort hat, funktioniert `su -` ganz normal.
+
+        **Der Bindestrich** bei `su -` und das `-i` bei `sudo` starten eine *Login-Shell*: Sie beginnt im Home-Verzeichnis des Benutzers und lädt seine Einstellungen. `sudo -u alex BEFEHL` bleibt dagegen in deinem Verzeichnis.
+
+        **Mit Passwort zu einem anderen Benutzer:** `su - alex` fragt nach dem Passwort von alex.
+      en: |
+        **`su -` or `sudo -i`?** `su` comes from the time when all administrators shared the root password. `sudo` needs no shared password: everyone proves who they are with their own, and the log shows who it was. On systems where root has a password of its own, `su -` works normally.
+
+        **The hyphen** in `su -` and the `-i` of `sudo` start a *login shell*: it begins in the user's home directory and loads their settings. `sudo -u alex COMMAND`, on the other hand, stays in your directory.
+
+        **To another user with a password:** `su - alex` asks for alex's password.
+    glossary:
+      - term: root shell
+        de: "root-Shell – eine Shell, die als root läuft. Ihre Eingabeaufforderung endet mit `#`. `sudo -i` öffnet eine, `exit` beendet sie."
+        en: "A shell that runs as root. Its prompt ends with `#`. `sudo -i` opens one, `exit` ends it."
+      - term: login shell
+        de: "Login-Shell – die erste Shell nach dem Anmelden. Sie liest `/etc/profile` und `~/.profile`."
+        en: "The first shell after logging in. It reads `/etc/profile` and `~/.profile`."
+      - term: su
+        de: "*switch user*: wechselt den Benutzer. Fragt nach dem Passwort des Zielkontos; ohne Namen ist das root."
+        en: "*switch user*: changes the user. Asks for the password of the target account; without a name that is root."
+    reference:
+      - { cmd: "sudo -i", de: "öffnet eine root-Shell; zurück mit exit", en: "opens a root shell; back with exit" }
+      - { cmd: "su -", de: "wird root mit dem Passwort von root (hier nicht möglich)", en: "becomes root with root's password (not possible here)" }
+      - { cmd: "sudo -u NAME COMMAND", de: "führt COMMAND als NAME aus", en: "runs COMMAND as NAME" }
+      - { cmd: "sudo -iu NAME", de: "öffnet eine Login-Shell als NAME", en: "opens a login shell as NAME" }
+      - { cmd: "who", de: "zeigt, wer angemeldet ist", en: "shows who is logged in" }
+      - { cmd: "w", de: "zeigt, wer angemeldet ist und was dort gerade läuft", en: "shows who is logged in and what is running there" }
+    setup: m13_base
+    tasks:
+      - id: root-shell
+        goal:
+          de: |
+            Öffne mit `sudo -i` eine root-Shell. Zeige dort mit `whoami`, wer du jetzt bist, und mit `who`, wer angemeldet ist. Kehre dann mit `exit` in deine eigene Shell zurück.
+          en: |
+            Open a root shell with `sudo -i`. There, show with `whoami` who you are now, and with `who` who is logged in. Then go back to your own shell with `exit`.
+        objectives:
+          - text: { de: "In einer root-Shell hast du `whoami` ausgeführt", en: "You ran `whoami` in a root shell" }
+            sticky: true
+            check: shell_user_is root && last_cmd_matches '^[[:space:]]*(whoami|id)([[:space:]]|$)'
+          - text: { de: "In der root-Shell hast du `who` ausgeführt", en: "You ran `who` in the root shell" }
+            sticky: true
+            check: shell_user_is root && last_cmd_matches '^[[:space:]]*(who|w)([[:space:]]|$)'
+          - text: { de: "Du bist zurück in deiner eigenen Shell (`$`)", en: "You are back in your own shell (`$`)" }
+            check: shell_user_is "$LL_USER"
+        feedback:
+          - when: shell_user_is "$LL_USER" && last_cmd_matches '^[[:space:]]*sudo[[:space:]]+(whoami|who|w|id)([[:space:]]|$)'
+            de: "`sudo whoami` führt nur diesen einen Befehl als root aus – das ist noch keine root-Shell."
+            en: "`sudo whoami` runs only this one command as root – that is not a root shell yet."
+        hints:
+          - de: "Nach `sudo -i` endet die Eingabeaufforderung mit `#`. Erst dann bist du in der root-Shell."
+            en: "After `sudo -i` the prompt ends with `#`. Only then are you in the root shell."
+          - de: "Tippe dort `whoami` und danach `who`. `who` zeigt eine Zeile pro Anmeldung: Name, Terminal, Zeitpunkt. `exit` beendet die root-Shell wieder."
+            en: "Type `whoami` there and then `who`. `who` shows one line per login: name, terminal, time. `exit` ends the root shell again."
+        solution:
+          commands: |
+            sudo -i
+            whoami
+            who
+            exit
+          note:
+            de: "`sudo -i` startet die Login-Shell von root. `whoami` sagt `root`. `who` zeigt weiter deinen Namen, denn angemeldet hast du dich, nicht root. `exit` (oder [[Ctrl+D]]) beendet die root-Shell."
+            en: "`sudo -i` starts root's login shell. `whoami` says `root`. `who` still shows your name, because you logged in, not root. `exit` (or [[Ctrl+D]]) ends the root shell."
+        debrief:
+          de: "`whoami` zeigt, wer du gerade bist, `who`, wer sich angemeldet hat. In der root-Shell unterscheiden sie sich – daran merkst du, dass du als root arbeitest. `w` zeigt noch mehr: was in jeder Anmeldung gerade läuft."
+          en: "`whoami` shows who you are right now, `who` who logged in. In the root shell they differ – that is how you notice that you work as root. `w` shows even more: what is running in each login right now."
+        tests:
+          pass:
+            - steps:
+                - { user: root, run: whoami }
+                - { user: root, run: who }
+                - { run: "true" }
+            - steps:
+                - { user: root, run: id }
+                - { user: root, run: w }
+                - { run: pwd }
+          fail:
+            - steps:
+                - { user: root, run: whoami }
+                - { user: root, run: who }
+            - run: sudo whoami
+              feedback: 0
+
+      - id: su-root
+        review: false
+        goal:
+          de: |
+            Probiere `su -` aus. `su` fragt nach dem Passwort von root. Tippe irgendetwas und drück [[Enter]] – nach ein paar Sekunden kommt eine Antwort.
+
+            Trage den Grund ein, den `su` nennt: den Text hinter `su:`.
+          en: |
+            Try `su -`. `su` asks for root's password. Type anything and press [[Enter]] – an answer comes after a few seconds.
+
+            Enter the reason that `su` gives: the text after `su:`.
+        objectives:
+          - text: { de: "Du hast `su -` ausprobiert", en: "You tried `su -`" }
+            sticky: true
+            check: last_cmd_matches '^[[:space:]]*su([[:space:]]+(-|-l|--login|root))*[[:space:]]*$'
+          - text: { de: "Welchen Grund nennt `su`?", en: "Which reason does `su` give?" }
+            answer: true
+            check: |
+              answer_matches_i '^(su: )?authentication failure\.?$'
+        hints:
+          - de: "Nach `su -` erscheint `Password:`. Was du tippst, bleibt unsichtbar. Drück [[Enter]] und warte kurz."
+            en: "After `su -` you see `Password:`. What you type stays invisible. Press [[Enter]] and wait a moment."
+          - de: "Die Antwort hat die Form *Programm: Grund* (Modul 1). Gesucht ist der Teil hinter `su: `."
+            en: "The answer has the form *program: reason* (module 1). You need the part after `su: `."
+        solution:
+          commands: su -
+          note:
+            de: "`su -` würde eine Login-Shell als root starten, wenn du das Passwort von root kennen würdest. Es ist hier gesperrt, also endet jeder Versuch mit `su: Authentication failure`. `sudo -i` prüft stattdessen dein eigenes Passwort."
+            en: "`su -` would start a login shell as root if you knew root's password. It is locked here, so every attempt ends with `su: Authentication failure`. `sudo -i` checks your own password instead."
+        debrief:
+          de: "`sudo passwd -S root` zeigt im zweiten Feld `L`: Das Passwort von root ist gesperrt. Das ist Absicht – niemand meldet sich direkt als root an; Administratoren nehmen `sudo` mit ihrem eigenen Passwort."
+          en: "`sudo passwd -S root` shows `L` in the second field: root's password is locked. That is deliberate – nobody logs in as root directly; administrators use `sudo` with their own password."
+        tests:
+          pass:
+            - run: "true"
+              last_cmd: su -
+              exit: 1
+              answer: Authentication failure
+            - run: "true"
+              last_cmd: su
+              exit: 1
+              answer: "su: Authentication failure"
+          fail:
+            - run: "true"
+              last_cmd: sudo -i
+              answer: Authentication failure
+            - run: "true"
+              last_cmd: su -
+              exit: 1
+              answer: Password
+
+      - id: as-alex
+        setup: m13_mkuser alex
+        goal:
+          de: |
+            Lege als alex die leere Datei `/home/alex/notes.txt` an. Sie soll alex gehören, damit alex sie später bearbeiten kann. Benutze `sudo -u`.
+          en: |
+            As alex, create the empty file `/home/alex/notes.txt`. It should belong to alex, so that alex can edit it later. Use `sudo -u`.
+        objectives:
+          - text: { de: "`/home/alex/notes.txt` ist da", en: "`/home/alex/notes.txt` exists" }
+            check: "[ -f /home/alex/notes.txt ]"
+          - text: { de: "Die Datei gehört alex", en: "The file belongs to alex" }
+            check: owner_is /home/alex/notes.txt alex
+        feedback:
+          - when: owner_is /home/alex/notes.txt root
+            de: "`notes.txt` gehört root, nicht alex – `sudo` ohne `-u` führt den Befehl als root aus."
+            en: "`notes.txt` belongs to root, not to alex – `sudo` without `-u` runs the command as root."
+        hints:
+          - de: "Ohne `sudo` meldet `touch /home/alex/notes.txt` *Permission denied*: In das Home-Verzeichnis von alex darfst du nichts schreiben."
+            en: "Without `sudo`, `touch /home/alex/notes.txt` reports *Permission denied*: you may not write into alex's home directory."
+          - de: "`sudo -u NAME BEFEHL` führt den Befehl als NAME aus. In `man sudo` steht unter `-u`, was die Option macht."
+            en: "`sudo -u NAME COMMAND` runs the command as NAME. `man sudo` explains the option under `-u`."
+          - de: "`sudo -u alex touch DATEI`. Gehört die Datei schon root, lösch sie vorher mit `sudo rm /home/alex/notes.txt`."
+            en: "`sudo -u alex touch FILE`. If the file already belongs to root, delete it first with `sudo rm /home/alex/notes.txt`."
+        solution:
+          commands: sudo -u alex touch /home/alex/notes.txt
+          note:
+            de: "`touch` läuft als alex, also gehört die neue Datei alex. Mit `sudo -iu alex` und dann `touch notes.txt` geht es auch."
+            en: "`touch` runs as alex, so the new file belongs to alex. `sudo -iu alex` and then `touch notes.txt` works, too."
+        debrief:
+          de: "Jede neue Datei gehört dem, der sie anlegt. Mit `sudo` allein gehörte sie root, und alex könnte sie nicht ändern. Um sie zu sehen, brauchst du übrigens selbst `sudo`: `sudo ls -l /home/alex`."
+          en: "Every new file belongs to whoever creates it. With `sudo` alone it would belong to root, and alex could not change it. By the way, to see it you need `sudo` yourself: `sudo ls -l /home/alex`."
+        tests:
+          pass:
+            - run: sudo -u alex touch /home/alex/notes.txt
+            - run: sudo -iu alex touch notes.txt
+            - user: alex
+              run: touch ~/notes.txt
+          fail:
+            - run: touch /home/alex/notes.txt
+            - run: sudo touch /home/alex/notes.txt
+              feedback: 0
+
+      - id: alex-todo
+        setup: m13_mkuser alex
+        goal:
+          de: |
+            alex möchte eine Erinnerung: Im Home-Verzeichnis von alex soll die Datei `todo.txt` mit der Zeile `call kim on Monday` liegen. Die Datei soll alex gehören.
+          en: |
+            alex wants a reminder: in alex's home directory there should be a file `todo.txt` with the line `call kim on Monday`. The file should belong to alex.
+        objectives:
+          - text: { de: "`/home/alex/todo.txt` enthält die Zeile `call kim on Monday`", en: "`/home/alex/todo.txt` contains the line `call kim on Monday`" }
+            check: file_has_line /home/alex/todo.txt 'call kim on Monday'
+          - text: { de: "Die Datei gehört alex", en: "The file belongs to alex" }
+            check: owner_is /home/alex/todo.txt alex
+        feedback:
+          - when: owner_is /home/alex/todo.txt root
+            de: "`todo.txt` gehört root, nicht alex – der Teil hinter `sudo` lief als root."
+            en: "`todo.txt` belongs to root, not to alex – the part after `sudo` ran as root."
+        hints:
+          - de: "`sudo -u alex echo … > /home/alex/todo.txt` scheitert wie in der letzten Lektion: Die Umleitung macht deine Shell, nicht alex."
+            en: "`sudo -u alex echo … > /home/alex/todo.txt` fails as in the last lesson: the redirection is done by your shell, not by alex."
+          - de: "Lass das Schreiben einen Befehl erledigen, der als alex läuft – `tee` hinter `sudo -u alex`. Oder öffne mit `sudo -iu alex` eine Shell als alex und leite dort um."
+            en: "Let a command that runs as alex do the writing – `tee` after `sudo -u alex`. Or open a shell as alex with `sudo -iu alex` and redirect there."
+          - de: "`echo 'ZEILE' | sudo -u alex tee DATEI`. Gehört die Datei schon root, lösch sie vorher mit `sudo rm /home/alex/todo.txt`."
+            en: "`echo 'LINE' | sudo -u alex tee FILE`. If the file already belongs to root, delete it first with `sudo rm /home/alex/todo.txt`."
+        solution:
+          commands: echo 'call kim on Monday' | sudo -u alex tee /home/alex/todo.txt
+          note:
+            de: "`tee` läuft als alex und legt die Datei an, darum gehört sie alex. Auch möglich: `sudo -iu alex`, dann `echo 'call kim on Monday' > todo.txt` und `exit`."
+            en: "`tee` runs as alex and creates the file, so it belongs to alex. Also possible: `sudo -iu alex`, then `echo 'call kim on Monday' > todo.txt` and `exit`."
+        debrief:
+          de: "Die Falle mit der Umleitung gilt auch für `sudo -u`: `>` macht immer deine eigene Shell. Soll eine Datei jemand anderem gehören, lass sie von einem Befehl schreiben, der als dieser Benutzer läuft."
+          en: "The redirection trap applies to `sudo -u`, too: `>` is always done by your own shell. If a file should belong to someone else, let a command that runs as that user write it."
+        tests:
+          pass:
+            - run: echo 'call kim on Monday' | sudo -u alex tee /home/alex/todo.txt
+            - user: alex
+              run: echo 'call kim on Monday' > ~/todo.txt
+            - run: sudo -u alex sh -c 'echo "call kim on Monday" > /home/alex/todo.txt'
+          fail:
+            - run: sudo -u alex echo 'call kim on Monday' > /home/alex/todo.txt
+            - run: echo 'call kim on Monday' | sudo tee /home/alex/todo.txt
+              feedback: 0
+
+  # ---------------------------------------------------------------- 13.4 --
+  - id: create-users
+    title:
+      de: Benutzer anlegen und löschen
+      en: Creating and deleting users
+    explain:
+      de: |
+        Auf Debian legst du ein Konto am einfachsten mit `adduser` an. Es fragt nach einem Passwort und nach ein paar freiwilligen Angaben – [[Enter]] lässt sie leer:
+
+        ```
+        {user}@rootcamp:~$ sudo adduser sam
+        New password:
+        Retype new password:
+        passwd: password updated successfully
+        Changing the user information for sam
+        Enter the new value, or press ENTER for the default
+                Full Name []:
+                Room Number []:
+                Work Phone []:
+                Home Phone []:
+                Other []:
+        Is the information correct? [Y/n]
+        ```
+
+        `adduser` gibt sam eine eigene Gruppe, das Home-Verzeichnis `/home/sam` und die Shell bash. Ins Home kopiert es die Dateien aus `/etc/skel` (*skeleton*, Gerüst), zum Beispiel `.bashrc`.
+
+        `adduser` gibt es auf Debian und Ubuntu. Auf jedem Linux gibt es `useradd`. Es fragt nichts und macht ohne Optionen wenig: kein Home, die Shell `/bin/sh`, kein Passwort.
+
+        `userdel NAME` löscht ein Konto wieder. Das Home bleibt dabei stehen, wenn du nichts anderes verlangst.
+
+        Diese Programme liegen in `/usr/sbin`, und das steht nur im `PATH` von root (Modul 12). Ohne `sudo` meldet die Shell darum `command not found` – auch bei `useradd --help`. `sudo` findet sie.
+      en: |
+        On Debian the easiest way to create an account is `adduser`. It asks for a password and a few optional details – [[Enter]] leaves them empty:
+
+        ```
+        {user}@rootcamp:~$ sudo adduser sam
+        New password:
+        Retype new password:
+        passwd: password updated successfully
+        Changing the user information for sam
+        Enter the new value, or press ENTER for the default
+                Full Name []:
+                Room Number []:
+                Work Phone []:
+                Home Phone []:
+                Other []:
+        Is the information correct? [Y/n]
+        ```
+
+        `adduser` gives sam a group of their own, the home directory `/home/sam` and the shell bash. It copies the files from `/etc/skel` (*skeleton*) into the home, for example `.bashrc`.
+
+        `adduser` exists on Debian and Ubuntu. Every Linux has `useradd`. It asks nothing and, without options, does little: no home, the shell `/bin/sh`, no password.
+
+        `userdel NAME` deletes an account again. The home stays unless you ask for something else.
+
+        These programs are in `/usr/sbin`, which is only in root's `PATH` (module 12). So without `sudo` the shell reports `command not found` – even for `useradd --help`. `sudo` finds them.
+    more:
+      de: |
+        **Auf Fedora und RHEL** ist `adduser` nur ein anderer Name für `useradd`; Arch hat gar kein `adduser`.
+
+        **`/etc/skel`** ist die Vorlage für jedes neue Home. Was ein Administrator dort ablegt, bekommt jeder neue Benutzer.
+
+        **`deluser`** ist das Gegenstück zu `adduser`. Zum Löschen des Homes braucht es das Paket `perl`, das hier nicht installiert ist.
+
+        **Ein Konto ändern:** `usermod` ändert fast alles, zum Beispiel die Shell (`-s`). `man usermod` listet die Optionen.
+      en: |
+        **On Fedora and RHEL** `adduser` is just another name for `useradd`; Arch has no `adduser` at all.
+
+        **`/etc/skel`** is the template for every new home. Whatever an administrator puts there, every new user gets.
+
+        **`deluser`** is the counterpart of `adduser`. To delete the home it needs the package `perl`, which is not installed here.
+
+        **Changing an account:** `usermod` changes almost everything, for example the shell (`-s`). `man usermod` lists the options.
+    glossary:
+      - term: /etc/skel
+        de: "Vorlage für neue Home-Verzeichnisse (*skeleton*). `adduser` und `useradd -m` kopieren ihren Inhalt ins neue Home."
+        en: "The template for new home directories (*skeleton*). `adduser` and `useradd -m` copy its contents into the new home."
+      - term: adduser
+        de: "Debians freundliches Werkzeug zum Anlegen von Konten. Fragt nach Passwort und Angaben und legt ein Home an."
+        en: "Debian's friendly tool for creating accounts. Asks for a password and details and creates a home."
+      - term: useradd
+        de: "Werkzeug zum Anlegen von Konten, das es auf jedem Linux gibt. Ohne Optionen: kein Home, die Shell `/bin/sh`, kein Passwort."
+        en: "The tool for creating accounts that every Linux has. Without options: no home, the shell `/bin/sh`, no password."
+    reference:
+      - { cmd: "sudo adduser NAME", de: "legt ein Konto mit Home, bash und Passwort an (Debian)", en: "creates an account with home, bash and password (Debian)" }
+      - { cmd: "sudo useradd -m -s /bin/bash NAME", de: "legt ein Konto mit Home und bash an (jedes Linux, ohne Passwort)", en: "creates an account with home and bash (every Linux, no password)" }
+      - { cmd: "sudo userdel -r NAME", de: "löscht ein Konto samt Home-Verzeichnis", en: "deletes an account together with its home directory" }
+      - { cmd: "sudo usermod -s SHELL NAME", de: "ändert die Shell eines Kontos", en: "changes the shell of an account" }
+    setup: m13_base
+    tasks:
+      - id: adduser-alex
+        setup: m13_deluser alex
+        goal:
+          de: |
+            Lege mit `sudo adduser alex` ein Konto für alex an, wie im Beispiel. Denk dir ein Passwort aus – du brauchst es nicht wieder. Die Fragen danach überspringst du mit [[Enter]].
+
+            Sieh dir danach mit `sudo ls -la /home/alex` an, was im neuen Home liegt.
+          en: |
+            Create an account for alex with `sudo adduser alex`, as in the example. Make up a password – you will not need it again. Skip the questions after it with [[Enter]].
+
+            Then look at what is in the new home with `sudo ls -la /home/alex`.
+        objectives:
+          - text: { de: "alex hat ein Konto", en: "alex has an account" }
+            check: user_exists alex
+          - text: { de: "alex hat das Home-Verzeichnis `/home/alex` mit den Dateien aus `/etc/skel`", en: "alex has the home directory `/home/alex` with the files from `/etc/skel`" }
+            check: m13_has_home alex
+          - text: { de: "alex hat die Shell bash", en: "alex has the shell bash" }
+            check: m13_bash alex
+          - text: { de: "alex hat ein Passwort", en: "alex has a password" }
+            check: "[ \"$(m13_status alex)\" = P ]"
+        feedback:
+          - when: user_exists alex && [ ! -e /home/alex ]
+            de: "alex hat kein Home-Verzeichnis."
+            en: "alex has no home directory."
+          - when: user_exists alex && [ -d /home/alex ] && [ "$(m13_status alex)" != P ]
+            de: "alex hat kein Passwort – zum Beispiel, weil die zwei Eingaben bei `adduser` verschieden waren."
+            en: "alex has no password – for example because the two entries in `adduser` were different."
+        hints:
+          - de: "`adduser` braucht root-Rechte, setz also `sudo` davor. sudo fragt zuerst nach **deinem** Passwort, danach fragt adduser nach dem neuen für alex."
+            en: "`adduser` needs root rights, so put `sudo` in front. sudo first asks for **your** password, then adduser asks for the new one for alex."
+          - de: "Tippe das neue Passwort zweimal gleich; auf dem Bildschirm erscheint nichts. Die Fragen nach *Full Name* und so weiter lässt du mit [[Enter]] leer, die letzte beantwortest du mit `Y`."
+            en: "Type the new password the same way twice; nothing appears on the screen. Leave the questions about *Full Name* and so on empty with [[Enter]], and answer the last one with `Y`."
+          - de: "Fehlt nur das Passwort, setzt `sudo passwd alex` es nachträglich. Ist mehr schiefgegangen, lösch das Konto mit `sudo userdel -r alex` und fang neu an."
+            en: "If only the password is missing, `sudo passwd alex` sets it afterwards. If more went wrong, delete the account with `sudo userdel -r alex` and start again."
+        solution:
+          commands: |
+            sudo adduser alex
+            sudo ls -la /home/alex
+          note:
+            de: "adduser legt das Konto, die Gruppe alex und `/home/alex` an, kopiert `/etc/skel` und setzt das Passwort. `ls -la` zeigt die versteckten Dateien `.bashrc`, `.profile` und `.bash_logout` aus `/etc/skel`."
+            en: "adduser creates the account, the group alex and `/home/alex`, copies `/etc/skel` and sets the password. `ls -la` shows the hidden files `.bashrc`, `.profile` and `.bash_logout` from `/etc/skel`."
+        debrief:
+          de: "Schau dir `getent passwd alex` an: Im Feld für die Beschreibung stehen drei Kommas – deine leeren Antworten auf die Fragen. Außerdem hat adduser alex in die Gruppe `users` aufgenommen."
+          en: "Look at `getent passwd alex`: the description field holds three commas – your empty answers to the questions. adduser also added alex to the group `users`."
+        tests:
+          pass:
+            - run: |
+                printf 'Pw-12345\nPw-12345\n' | sudo adduser --comment '' alex
+            - run: |
+                sudo useradd -m -s /bin/bash alex
+                echo 'alex:Pw-12345' | sudo chpasswd
+          fail:
+            - run: sudo adduser --disabled-password --comment '' alex
+              feedback: 1
+            - run: printf 'Pw-12345\nPw-54321\nn\n' | sudo adduser --comment '' alex
+              feedback: 1
+            - run: sudo useradd alex
+              feedback: 0
+
+      - id: useradd-sam
+        setup: m13_deluser sam
+        goal:
+          de: |
+            Lege jetzt sam mit `useradd` an – so, wie es auf jedem Linux geht. sam braucht ein Home-Verzeichnis mit den Dateien aus `/etc/skel` und die Shell bash. Die passenden Optionen zeigt `sudo useradd --help`. Ein Passwort bekommt sam später.
+          en: |
+            Now create sam with `useradd` – the way it works on every Linux. sam needs a home directory with the files from `/etc/skel` and the shell bash. `sudo useradd --help` shows the right options. sam gets a password later.
+        objectives:
+          - text: { de: "sam hat ein Konto", en: "sam has an account" }
+            check: user_exists sam
+          - text: { de: "sam hat das Home-Verzeichnis `/home/sam` mit den Dateien aus `/etc/skel`", en: "sam has the home directory `/home/sam` with the files from `/etc/skel`" }
+            check: m13_has_home sam
+          - text: { de: "sam hat die Shell bash", en: "sam has the shell bash" }
+            check: m13_bash sam
+        feedback:
+          - when: user_exists sam && [ ! -e /home/sam ]
+            de: "sam hat kein Home-Verzeichnis: `useradd` legt es nur auf Wunsch an."
+            en: "sam has no home directory: `useradd` only creates one when asked to."
+          - when: user_exists sam && [ "$(m13_shell sam)" = /bin/sh ]
+            de: "sam hat die Shell `/bin/sh` – das ist der Standard von `useradd`."
+            en: "sam has the shell `/bin/sh` – that is the default of `useradd`."
+        hints:
+          - de: "`sudo useradd --help` listet die Optionen mit einer kurzen Erklärung. Such nach *home* und nach *shell*. `man useradd` erklärt sie ausführlicher."
+            en: "`sudo useradd --help` lists the options with a short explanation. Look for *home* and for *shell*. `man useradd` explains them in more detail."
+          - de: "Die Shell gibst du mit vollem Pfad an: `/bin/bash`. Gibt es sam schon, aber falsch, lösch das Konto zuerst mit `sudo userdel -r sam`."
+            en: "Give the shell with its full path: `/bin/bash`. If sam already exists but is wrong, delete the account first with `sudo userdel -r sam`."
+          - de: "`sudo useradd OPTION OPTION SHELL sam` – eine Option für das Home, eine für die Shell."
+            en: "`sudo useradd OPTION OPTION SHELL sam` – one option for the home, one for the shell."
+        solution:
+          commands: sudo useradd -m -s /bin/bash sam
+          note:
+            de: "`-m` (`--create-home`) legt `/home/sam` an und kopiert `/etc/skel` hinein, `-s /bin/bash` (`--shell`) setzt die Shell. Die Reihenfolge der Optionen ist egal."
+            en: "`-m` (`--create-home`) creates `/home/sam` and copies `/etc/skel` into it, `-s /bin/bash` (`--shell`) sets the shell. The order of the options does not matter."
+        debrief:
+          de: "`useradd` macht genau das, was die Optionen sagen – darum nimmt man es in Skripten. Anders als adduser setzt es kein Passwort: `sudo passwd -S sam` zeigt `L`, noch kann sich niemand als sam anmelden."
+          en: "`useradd` does exactly what the options say – that is why scripts use it. Unlike adduser it sets no password: `sudo passwd -S sam` shows `L`, nobody can log in as sam yet."
+        tests:
+          pass:
+            - run: sudo useradd -m -s /bin/bash sam
+            - run: sudo useradd --shell /bin/bash --create-home sam
+          fail:
+            - run: sudo useradd sam
+              feedback: 0
+            - run: sudo useradd -m sam
+              feedback: 1
+
+      - id: userdel-sam
+        setup: |
+          m13_mkuser sam || exit 1
+          echo 'meeting notes' > /home/sam/notes.txt && chown sam: /home/sam/notes.txt
+        goal:
+          de: |
+            sam hat die Firma verlassen. Lösche sams Konto samt Home-Verzeichnis.
+
+            Probiere zuerst Debians `sudo deluser --remove-home sam` und lies die Meldung. Nimm dann `userdel`; die Option für das Home zeigt `sudo userdel --help`.
+          en: |
+            sam has left the company. Delete sam's account together with the home directory.
+
+            First try Debian's `sudo deluser --remove-home sam` and read the message. Then use `userdel`; `sudo userdel --help` shows the option for the home.
+        objectives:
+          - text: { de: "sams Konto ist gelöscht", en: "sam's account is deleted" }
+            check: "! user_exists sam"
+          - text: { de: "`/home/sam` ist gelöscht", en: "`/home/sam` is deleted" }
+            check: "[ ! -e /home/sam ]"
+        feedback:
+          - when: "! user_exists sam && [ -e /home/sam ]"
+            de: "Das Konto ist weg, `/home/sam` aber nicht: `userdel` ohne Option lässt das Home stehen."
+            en: "The account is gone, but `/home/sam` is not: `userdel` without an option leaves the home in place."
+        hints:
+          - de: "Die Meldung von `deluser` beginnt mit `fatal:` und nennt ein fehlendes Paket. Installieren musst du es nicht – `userdel` kann das auch."
+            en: "The message of `deluser` starts with `fatal:` and names a missing package. You do not have to install it – `userdel` can do this, too."
+          - de: "`sudo userdel --help` listet die Optionen. Eine davon entfernt das Home-Verzeichnis (*remove home directory*)."
+            en: "`sudo userdel --help` lists the options. One of them removes the home directory."
+          - de: "`sudo userdel OPTION sam`. Hast du schon ohne Option gelöscht, entfernst du das Home mit `sudo rm -r /home/sam`."
+            en: "`sudo userdel OPTION sam`. If you already deleted without the option, remove the home with `sudo rm -r /home/sam`."
+        solution:
+          commands: sudo userdel -r sam
+          note:
+            de: "`-r` (`--remove`) löscht `/home/sam` und die Maildatei. Die Meldung `userdel: sam mail spool (/var/mail/sam) not found` ist harmlos: sam hatte nie Post. `sudo userdel sam` und danach `sudo rm -r /home/sam` geht auch."
+            en: "`-r` (`--remove`) deletes `/home/sam` and the mail file. The message `userdel: sam mail spool (/var/mail/sam) not found` is harmless: sam never had mail. `sudo userdel sam` followed by `sudo rm -r /home/sam` works, too."
+        debrief:
+          de: "userdel hat auch sams Gruppe sam gelöscht. Dateien von sam außerhalb des Homes bleiben liegen und zeigen in `ls -l` dann eine Nummer statt eines Namens. Auf echten Servern suchst du sie vor dem Löschen (`sudo find / -user sam`)."
+          en: "userdel also deleted sam's group sam. Files of sam outside the home stay and then show a number instead of a name in `ls -l`. On real servers, look for them before deleting (`sudo find / -user sam`)."
+        tests:
+          pass:
+            - run: sudo userdel -r sam
+            - run: sudo userdel sam && sudo rm -r /home/sam
+            - run: sudo deluser sam && sudo rm -rf /home/sam
+          fail:
+            - run: sudo deluser --remove-home sam
+            - run: sudo userdel sam
+              feedback: 0
+
+      - id: fix-kim
+        setup: |
+          m13_deluser kim
+          useradd kim
+        goal:
+          de: |
+            Jemand hat kims Konto mit `useradd kim` angelegt, ohne Optionen. kim meldet: kein Home-Verzeichnis und eine seltsame Shell. Bring das Konto in Ordnung – kim braucht ein Home mit den Dateien aus `/etc/skel` und bash. kim hat noch nie damit gearbeitet; es gibt nichts zu retten.
+          en: |
+            Someone created kim's account with `useradd kim`, without options. kim reports: no home directory and a strange shell. Fix the account – kim needs a home with the files from `/etc/skel` and bash. kim has never worked with it; there is nothing to keep.
+        objectives:
+          - text: { de: "kim hat ein Konto", en: "kim has an account" }
+            check: user_exists kim
+          - text: { de: "kim hat das Home-Verzeichnis `/home/kim` mit den Dateien aus `/etc/skel`", en: "kim has the home directory `/home/kim` with the files from `/etc/skel`" }
+            check: m13_has_home kim
+          - text: { de: "kim hat die Shell bash", en: "kim has the shell bash" }
+            check: m13_bash kim
+        feedback:
+          - when: user_exists kim && m13_bash kim && [ ! -e /home/kim ]
+            de: "kims Shell stimmt jetzt, aber es gibt kein `/home/kim`."
+            en: "kim's shell is right now, but there is no `/home/kim`."
+          - when: user_exists kim && [ -d /home/kim ] && owner_is /home/kim root
+            de: "`/home/kim` gehört root, nicht kim."
+            en: "`/home/kim` belongs to root, not to kim."
+        hints:
+          - de: "`getent passwd kim` zeigt, was das Konto jetzt hat: welches Home, welche Shell. Gibt es `/home/kim` überhaupt?"
+            en: "`getent passwd kim` shows what the account has now: which home, which shell. Does `/home/kim` exist at all?"
+          - de: "Es gibt nichts zu retten: Du darfst das Konto löschen und richtig neu anlegen – mit den Werkzeugen aus den letzten Aufgaben."
+            en: "There is nothing to keep: you may delete the account and create it again properly – with the tools of the last tasks."
+          - de: "`sudo userdel kim`, danach `sudo useradd …` mit den beiden Optionen oder `sudo adduser kim`."
+            en: "`sudo userdel kim`, then `sudo useradd …` with the two options, or `sudo adduser kim`."
+        solution:
+          commands: |
+            sudo userdel kim
+            sudo useradd -m -s /bin/bash kim
+          note:
+            de: "Weil kim das Konto nie benutzt hat, ist Löschen und neu Anlegen der schnellste Weg. Ein benutztes Konto würdest du stattdessen ändern: `sudo usermod -s /bin/bash kim` für die Shell und `sudo mkhomedir_helper kim` für ein Home mit den Dateien aus `/etc/skel`."
+            en: "Because kim never used the account, deleting and creating it again is the quickest way. An account in use you would change instead: `sudo usermod -s /bin/bash kim` for the shell and `sudo mkhomedir_helper kim` for a home with the files from `/etc/skel`."
+        debrief:
+          de: "`useradd` ohne Optionen ist eine bekannte Falle; `adduser` oder `useradd -m -s /bin/bash` vermeiden sie. Prüf neue Konten gleich mit `getent passwd NAME` und `sudo ls -la /home/NAME`."
+          en: "`useradd` without options is a well-known trap; `adduser` or `useradd -m -s /bin/bash` avoid it. Check new accounts right away with `getent passwd NAME` and `sudo ls -la /home/NAME`."
+        tests:
+          pass:
+            - run: sudo userdel kim && sudo useradd -m -s /bin/bash kim
+            - run: sudo usermod -s /bin/bash kim && sudo mkhomedir_helper kim
+            - run: |
+                sudo userdel kim
+                printf 'Pw-12345\nPw-12345\n' | sudo adduser --comment '' kim
+          fail:
+            - run: sudo usermod -s /bin/bash kim
+              feedback: 0
+            - run: sudo usermod -s /bin/bash kim && sudo mkdir /home/kim
+              feedback: 1
+
+  # ---------------------------------------------------------------- 13.5 --
+  - id: groups
+    title:
+      de: Gruppen anlegen und Mitglieder verwalten
+      en: Creating groups and managing members
+    explain:
+      de: |
+        Gruppen fassen Benutzer zusammen, die gemeinsame Rechte brauchen. Alle Gruppen stehen in `/etc/group`; `getent group NAME` zeigt eine Zeile:
+
+        ```
+        {user}@rootcamp:~$ getent group sudo
+        sudo:x:27:{user}
+        ```
+
+        Die Felder: Name, `x`, Gruppennummer (GID) und die Mitglieder, durch Kommas getrennt.
+
+        So legst du eine Gruppe an und nimmst jemanden auf:
+
+        ```
+        {user}@rootcamp:~$ sudo addgroup support
+        {user}@rootcamp:~$ sudo usermod -aG support sam
+        {user}@rootcamp:~$ getent group support
+        support:x:1004:sam
+        ```
+
+        `-G` nennt **Zusatzgruppen** (englisch *supplementary groups*) – so heißen alle Gruppen eines Benutzers außer der Hauptgruppe. `-a` (*append*) heißt: hinzufügen. **Vergiss das `-a` nicht:** `usermod -G support sam` nimmt sam aus allen anderen Gruppen heraus – nur die Hauptgruppe bleibt. Mit `gpasswd -d sam support` verlässt sam die Gruppe wieder.
+
+        `addgroup` gibt es auf Debian und Ubuntu, `groupadd` auf jedem Linux.
+      en: |
+        Groups bring together users who need the same rights. All groups are in `/etc/group`; `getent group NAME` shows one line:
+
+        ```
+        {user}@rootcamp:~$ getent group sudo
+        sudo:x:27:{user}
+        ```
+
+        The fields: name, `x`, group number (GID) and the members, separated by commas.
+
+        This is how you create a group and add someone:
+
+        ```
+        {user}@rootcamp:~$ sudo addgroup support
+        {user}@rootcamp:~$ sudo usermod -aG support sam
+        {user}@rootcamp:~$ getent group support
+        support:x:1004:sam
+        ```
+
+        `-G` names **supplementary groups** – that is what all of a user's groups apart from the primary group are called. `-a` (*append*) means: add. **Do not forget the `-a`:** `usermod -G support sam` takes sam out of all other groups – only the primary group stays. With `gpasswd -d sam support` sam leaves the group again.
+
+        `addgroup` exists on Debian and Ubuntu, `groupadd` on every Linux.
+    more:
+      de: |
+        **Debians Kurzformen:** `sudo adduser sam support` nimmt sam in die Gruppe auf, `sudo deluser sam support` nimmt sam heraus. `sudo gpasswd -a sam support` ist die Form für jedes Linux.
+
+        **Gruppen löschen:** `sudo delgroup support` oder `sudo groupdel support`. Die Mitglieder verlieren dabei nur diese eine Gruppe.
+
+        **Die Hauptgruppe** eines Benutzers steht nicht in der Mitgliederliste, sondern als GID in `/etc/passwd`. Deshalb zeigt `getent group sam` keine Mitglieder, obwohl sam in dieser Gruppe ist.
+      en: |
+        **Debian's short forms:** `sudo adduser sam support` adds sam to the group, `sudo deluser sam support` takes sam out. `sudo gpasswd -a sam support` is the form for every Linux.
+
+        **Deleting groups:** `sudo delgroup support` or `sudo groupdel support`. The members only lose this one group.
+
+        **A user's primary group** is not in the member list but appears as the GID in `/etc/passwd`. That is why `getent group sam` shows no members, although sam is in this group.
+    glossary:
+      - term: /etc/group
+        de: "Datei mit allen Gruppen. Jede Zeile: Name, `x`, GID und die Mitglieder, durch Kommas getrennt."
+        en: "The file with all groups. Each line: name, `x`, GID and the members, separated by commas."
+      - term: supplementary group
+        de: "Zusatzgruppe – jede Gruppe eines Benutzers außer der Hauptgruppe. `usermod -aG` fügt eine hinzu."
+        en: "Any group of a user apart from the primary group. `usermod -aG` adds one."
+    reference:
+      - { cmd: "getent group NAME", de: "zeigt die Zeile einer Gruppe aus /etc/group: GID und Mitglieder", en: "shows a group's line from /etc/group: GID and members" }
+      - { cmd: "sudo addgroup NAME", de: "legt eine Gruppe an (Debian; überall: groupadd)", en: "creates a group (Debian; everywhere: groupadd)" }
+      - { cmd: "sudo usermod -aG GROUP NAME", de: "nimmt NAME in GROUP auf und lässt die anderen Gruppen", en: "adds NAME to GROUP and keeps the other groups" }
+      - { cmd: "sudo gpasswd -d NAME GROUP", de: "nimmt NAME aus GROUP heraus", en: "takes NAME out of GROUP" }
+      - { cmd: "sudo gpasswd -a NAME GROUP", de: "nimmt NAME in GROUP auf", en: "adds NAME to GROUP" }
+      - { cmd: "sudo delgroup NAME", de: "löscht eine Gruppe (Debian; überall: groupdel)", en: "deletes a group (Debian; everywhere: groupdel)" }
+    setup: m13_base
+    tasks:
+      - id: create-group
+        setup: |
+          m13_nogroup || exit 1
+          g=$(rand_pick audio video games floppy tape voice)
+          m13_mkuser alex -G "$g" && state_set m13-alex-other "$g"
+        goal:
+          de: |
+            Lege die Gruppe `support` an und nimm alex auf – wie im Beispiel oben, nur mit alex statt sam. Prüf das Ergebnis mit `getent group support`.
+          en: |
+            Create the group `support` and add alex – as in the example above, only with alex instead of sam. Check the result with `getent group support`.
+        objectives:
+          - text: { de: "Die Gruppe `support` gibt es", en: "The group `support` exists" }
+            check: group_exists support
+          - text: { de: "alex ist Mitglied von `support`", en: "alex is a member of `support`" }
+            check: in_group alex support
+          - text: { de: "alex behält die Gruppe, in der alex vorher schon war", en: "alex keeps the group alex was in before" }
+            check: in_group alex "$(state_get m13-alex-other)"
+        feedback:
+          - when: in_group alex support && ! in_group alex "$(state_get m13-alex-other)"
+            de: "alex hat die vorherige Gruppe verloren: `usermod -G` ohne `-a` ersetzt alle Gruppen."
+            en: "alex lost the previous group: `usermod -G` without `-a` replaces all groups."
+        hints:
+          - de: "Zwei Schritte: erst die Gruppe anlegen, dann alex aufnehmen. Beide brauchen `sudo`."
+            en: "Two steps: first create the group, then add alex. Both need `sudo`."
+          - de: "`usermod -aG GRUPPE NAME` – zuerst die Gruppe, dann der Benutzer. `man usermod` erklärt unter `-G`, was ohne `-a` passiert."
+            en: "`usermod -aG GROUP NAME` – the group first, then the user. `man usermod` explains under `-G` what happens without `-a`."
+        solution:
+          commands: |
+            sudo addgroup support
+            sudo usermod -aG support alex
+            getent group support
+          note:
+            de: "addgroup legt die Gruppe mit der nächsten freien GID an; `usermod -aG` nimmt alex auf und lässt alex' andere Gruppen in Ruhe. `sudo groupadd support` und `sudo gpasswd -a alex support` gehen genauso."
+            en: "addgroup creates the group with the next free GID; `usermod -aG` adds alex and leaves alex's other groups alone. `sudo groupadd support` and `sudo gpasswd -a alex support` work just as well."
+        debrief:
+          de: "`getent group support` nennt alex jetzt als Mitglied, `groups alex` zeigt es von alex' Seite. Beide lesen dieselbe Datei, `/etc/group`."
+          en: "`getent group support` now lists alex as a member, `groups alex` shows it from alex's side. Both read the same file, `/etc/group`."
+        tests:
+          pass:
+            - run: sudo addgroup support && sudo usermod -aG support alex
+            - run: sudo groupadd support && sudo gpasswd -a alex support
+            - run: sudo addgroup support && sudo adduser alex support
+          fail:
+            - run: sudo addgroup support
+            - run: sudo addgroup support && sudo usermod -G support alex
+              feedback: 0
+
+      - id: leave
+        setup: |
+          m13_mkuser alex && m13_mkuser sam && m13_mkuser kim -G users || exit 1
+          m13_group alex sam kim
+        goal:
+          de: |
+            kim arbeitet nicht mehr im Support. Nimm kim mit `gpasswd` aus der Gruppe `support`. alex und sam bleiben drin, und kim behält die anderen Gruppen.
+          en: |
+            kim no longer works in support. Take kim out of the group `support` with `gpasswd`. alex and sam stay in it, and kim keeps the other groups.
+        objectives:
+          - text: { de: "kim ist nicht mehr in `support`", en: "kim is no longer in `support`" }
+            check: group_exists support && ! in_group kim support
+          - text: { de: "alex und sam sind weiter in `support`", en: "alex and sam are still in `support`" }
+            check: in_group alex support && in_group sam support
+          - text: { de: "kim ist weiter in der Gruppe `users`", en: "kim is still in the group `users`" }
+            check: in_group kim users
+        feedback:
+          - when: "! group_exists support"
+            de: "Die Gruppe `support` gibt es nicht mehr."
+            en: "The group `support` no longer exists."
+          - when: "! in_group alex support || ! in_group sam support"
+            de: "In `support` fehlt jetzt jemand, der bleiben sollte."
+            en: "Someone who should stay is now missing from `support`."
+          - when: user_exists kim && ! in_group kim users
+            de: "kim ist nicht mehr in der Gruppe `users`."
+            en: "kim is no longer in the group `users`."
+        hints:
+          - de: "`getent group support` zeigt, wer gerade Mitglied ist."
+            en: "`getent group support` shows who is a member right now."
+          - de: "`gpasswd --help` zeigt die Optionen: eine fügt hinzu (*add*), eine entfernt (*delete*). Danach folgen der Benutzer und die Gruppe."
+            en: "`gpasswd --help` shows the options: one to add a user (*add*), one to remove a user (*delete*). The user and the group follow."
+        solution:
+          commands: sudo gpasswd -d kim support
+          note:
+            de: "`gpasswd -d` nimmt einen Benutzer aus einer Gruppe und meldet `Removing user kim from group support`. Auf Debian macht `sudo deluser kim support` dasselbe."
+            en: "`gpasswd -d` takes one user out of one group and reports `Removing user kim from group support`. On Debian `sudo deluser kim support` does the same."
+        debrief:
+          de: "`gpasswd -d` ändert nur diese eine Gruppe. Mit `usermod -G` müsstest du alle anderen Gruppen von kim aufzählen – eine vergessene wäre weg. Das Gegenstück zum Aufnehmen ist `gpasswd -a`."
+          en: "`gpasswd -d` changes only this one group. With `usermod -G` you would have to list all of kim's other groups – a forgotten one would be gone. The counterpart for adding is `gpasswd -a`."
+        tests:
+          pass:
+            - run: sudo gpasswd -d kim support
+            - run: sudo deluser kim support
+            - run: sudo usermod -G users kim
+          fail:
+            - run: sudo groupdel support
+              feedback: 0
+            - run: sudo gpasswd -d sam support
+              feedback: 1
+            - run: sudo usermod -G '' kim
+              feedback: 2
+
+      - id: members
+        setup: |
+          m13_mkuser alex -G "$(rand_pick audio video games)" && m13_mkuser sam -G "$(rand_pick floppy tape voice)" && m13_mkuser kim -G users || exit 1
+          for u in alex sam kim; do state_set "m13-other-$u" "$(id -nG "$u" | tr ' ' '\n' | grep -vxF "$u" | head -n 1)"; done
+          # the list and the group differ: someone is missing and someone is too many
+          set -- $(shuf -e alex sam kim)
+          if [ "$(rand_num 1 2)" = 1 ]; then want=$1; have=$(shuf -n "$(rand_num 1 2)" -e "$2" "$3")
+          else want="$1 $2"; have="$3 $(rand_pick "" "$1" "$2")"; fi
+          m13_group $have || exit 1
+          state_set m13-want "$(printf '%s\n' $want | sort | paste -sd' ' -)"
+          { echo 'Support team (as of today):'; printf -- '- %s\n' $want | shuf; } | put_file "$A/support.txt"
+        goal:
+          de: |
+            In `~/accounts/support.txt` steht, wer zum Support-Team gehört. Sorg dafür, dass genau diese Benutzer in der Gruppe `support` sind – nicht mehr und nicht weniger. Alle behalten ihre anderen Gruppen.
+
+            Werkzeuge, die helfen können: `cat`, `getent group`, `usermod -aG`, `gpasswd -a`, `gpasswd -d`.
+          en: |
+            `~/accounts/support.txt` says who belongs to the support team. Make sure that exactly these users are in the group `support` – no more and no fewer. Everyone keeps their other groups.
+
+            Tools that can help: `cat`, `getent group`, `usermod -aG`, `gpasswd -a`, `gpasswd -d`.
+        objectives:
+          - text: { de: "In `support` sind genau die Benutzer aus der Liste", en: "`support` holds exactly the users from the list" }
+            check: group_exists support && [ "$(m13_members)" = "$(state_get m13-want)" ]
+          - text: { de: "Alle behalten ihre anderen Gruppen", en: "Everyone keeps their other groups" }
+            check: |
+              for u in alex sam kim; do in_group "$u" "$(state_get "m13-other-$u")" || exit 1; done
+        feedback:
+          - when: "! group_exists support"
+            de: "Die Gruppe `support` gibt es nicht mehr."
+            en: "The group `support` no longer exists."
+          - when: |
+              for u in alex sam kim; do user_exists "$u" && ! in_group "$u" "$(state_get "m13-other-$u")" && exit 0; done; exit 1
+            de: "Jemand hat eine andere Gruppe verloren: `usermod -G` ohne `-a` ersetzt alle Gruppen."
+            en: "Someone lost another group: `usermod -G` without `-a` replaces all groups."
+        hints:
+          - de: "Vergleiche die Liste in `~/accounts/support.txt` mit der Ausgabe von `getent group support`. Wer fehlt, wer ist zu viel?"
+            en: "Compare the list in `~/accounts/support.txt` with the output of `getent group support`. Who is missing, who is too many?"
+          - de: "Wer fehlt, kommt mit `usermod -aG` oder `gpasswd -a` dazu. Wer zu viel ist, geht mit `gpasswd -d`."
+            en: "Whoever is missing joins with `usermod -aG` or `gpasswd -a`. Whoever is too many leaves with `gpasswd -d`."
+          - de: "`sudo gpasswd -a NAME support` und `sudo gpasswd -d NAME support` – einmal für jeden Namen, der nicht stimmt."
+            en: "`sudo gpasswd -a NAME support` and `sudo gpasswd -d NAME support` – once for each name that is wrong."
+        solution:
+          commands: |
+            cat ~/accounts/support.txt
+            getent group support
+            sudo gpasswd -a NAME support
+            sudo gpasswd -d NAME support
+          note:
+            de: "Setz für NAME die Benutzer ein, die nicht stimmen: `-a` für jeden, der fehlt, `-d` für jeden, der zu viel ist. `sudo gpasswd -M alex,kim support` setzt die ganze Mitgliederliste auf einmal (steht in `man gpasswd`)."
+            en: "Replace NAME with the users that are wrong: `-a` for each one missing, `-d` for each one too many. `sudo gpasswd -M alex,kim support` sets the whole member list at once (see `man gpasswd`)."
+        debrief:
+          de: "Eine Liste mit dem echten Zustand vergleichen und nur die Unterschiede ändern – das ist Alltag für Administratoren. `gpasswd -M` ersetzt die ganze Liste: praktisch, aber jeder, den du vergisst, verliert die Gruppe."
+          en: "Comparing a list with the real state and changing only the differences is everyday admin work. `gpasswd -M` replaces the whole list: handy, but everyone you forget loses the group."
+        tests:
+          pass:
+            - run: |
+                want=$(sed -n 's/^- //p' ~/accounts/support.txt)
+                for u in alex sam kim; do
+                  if echo "$want" | grep -qx "$u"; then sudo gpasswd -a "$u" support; else sudo gpasswd -d "$u" support; fi
+                done
+            - run: sudo gpasswd -M "$(sed -n 's/^- //p' ~/accounts/support.txt | paste -sd, -)" support
+          fail:
+            - run: |
+                for u in $(sed -n 's/^- //p' ~/accounts/support.txt); do sudo usermod -aG support "$u"; done
+            - run: |
+                want=$(sed -n 's/^- //p' ~/accounts/support.txt)
+                for u in $want; do sudo usermod -G support "$u"; done
+                for u in alex sam kim; do echo "$want" | grep -qx "$u" || sudo gpasswd -d "$u" support; done
+              feedback: 1
+            - run: sudo groupdel support
+              feedback: 0
+
+      - id: new-login
+        setup: |
+          m13_heal
+          m13_mkuser alex && m13_mkuser sam || exit 1
+          m13_group alex sam || exit 1
+          if in_group "$LL_USER" support; then gpasswd -d "$LL_USER" support >/dev/null; fi
+          put_dir "$A" && fresh_dir "$A/team" 770 root:support
+        goal:
+          de: |
+            Das Verzeichnis `~/accounts/team` gehört root und der Gruppe `support`; nur Mitglieder dieser Gruppe dürfen darin etwas anlegen. Nimm dich selbst in die Gruppe auf und lege dann in dem Verzeichnis die Datei `hello.txt` an. Sie soll dir gehören, nicht root.
+
+            Lies genau, was passiert – und prüf mit `id`, welche Gruppen deine Shell hat.
+          en: |
+            The directory `~/accounts/team` belongs to root and the group `support`; only members of this group may create anything in it. Add yourself to the group and then create the file `hello.txt` in the directory. It should belong to you, not to root.
+
+            Read carefully what happens – and check with `id` which groups your shell has.
+        objectives:
+          - text: { de: "Du bist Mitglied von `support`", en: "You are a member of `support`" }
+            check: in_group "$LL_USER" support
+          - text: { de: "`~/accounts/team/hello.txt` ist da und gehört dir", en: "`~/accounts/team/hello.txt` exists and belongs to you" }
+            check: "[ -f \"$A/team/hello.txt\" ] && owner_is \"$A/team/hello.txt\" \"$LL_USER\""
+          - text: { de: "Du bist weiter in der Gruppe `sudo`", en: "You are still in the group `sudo`" }
+            check: in_group "$LL_USER" sudo
+        feedback:
+          - when: "! in_group \"$LL_USER\" sudo"
+            de: "Du bist nicht mehr in der Gruppe `sudo`: `usermod -G` ohne `-a` hat dir alle anderen Gruppen genommen. Nach der nächsten Anmeldung könntest du `sudo` nicht mehr benutzen. *Aufgabe → Aufgabe neu vorbereiten* gibt dir deine Gruppen zurück."
+            en: "You are no longer in the group `sudo`: `usermod -G` without `-a` took away all your other groups. After the next login you could no longer use `sudo`. *Task → Re-prepare task* gives you your groups back."
+          - when: owner_is "$A/team/hello.txt" root
+            de: "`hello.txt` gehört root, nicht dir."
+            en: "`hello.txt` belongs to root, not to you."
+        hints:
+          - de: "Nach `usermod -aG` steht die Gruppe in `/etc/group`. Vergleiche `id {user}` (liest die Datei) mit `id` ohne Namen (zeigt deine laufende Shell)."
+            en: "After `usermod -aG` the group is in `/etc/group`. Compare `id {user}` (reads the file) with `id` without a name (shows your running shell)."
+          - de: "Die Gruppen einer Shell werden bei der Anmeldung festgelegt; eine laufende Shell bekommt keine neuen mehr. Melde dich neu an: *Terminal → Shell neu starten*."
+            en: "A shell's groups are fixed when you log in; a running shell gets no new ones. Log in again: *Terminal → Restart shell*."
+          - de: "Danach: `touch ~/accounts/team/hello.txt`. Ohne neue Anmeldung geht es mit `newgrp support` – das öffnet eine Shell mit der neuen Gruppe (zurück mit `exit`)."
+            en: "Then: `touch ~/accounts/team/hello.txt`. Without logging in again, `newgrp support` works – it opens a shell with the new group (back with `exit`)."
+        solution:
+          commands: |
+            sudo usermod -aG support {user}
+            newgrp support
+            touch ~/accounts/team/hello.txt
+            exit
+          note:
+            de: "Nach `usermod -aG` steht die Mitgliedschaft in `/etc/group`, aber deine laufende Shell behält die Gruppen von ihrer Anmeldung. `newgrp support` startet eine Shell mit der neuen Gruppe (zurück mit `exit`); *Terminal → Shell neu starten* geht genauso."
+            en: "After `usermod -aG` the membership is in `/etc/group`, but your running shell keeps the groups from its login. `newgrp support` starts a shell with the new group (back with `exit`); *Terminal → Restart shell* works just as well."
+        debrief:
+          de: "Neue Gruppen erreichen nur Programme, die nach einer neuen Anmeldung starten – eine klassische Falle: Der Administrator nimmt dich in eine Gruppe auf, und es „geht nicht“, bis du dich neu anmeldest. Die nächste Lektion nimmt dich wieder aus `support` heraus."
+          en: "New groups only reach programs that start after a new login – a classic pitfall: the administrator adds you to a group, and it \"does not work\" until you log in again. The next lesson takes you out of `support` again."
+        tests:
+          pass:
+            - steps:
+                - run: sudo usermod -aG support {user}
+                - run: touch ~/accounts/team/hello.txt
+            - run: |
+                sudo gpasswd -a {user} support
+                sg support -c 'touch ~/accounts/team/hello.txt'
+          fail:
+            - run: |
+                sudo usermod -aG support {user}
+                touch ~/accounts/team/hello.txt
+            - run: |
+                sudo usermod -aG support {user}
+                sudo touch ~/accounts/team/hello.txt
+              feedback: 1
+            - steps:
+                - run: sudo usermod -G support {user}
+                - run: touch ~/accounts/team/hello.txt
+              feedback: 0
+
+  # ---------------------------------------------------------------- 13.6 --
+  - id: passwords-rights
+    title:
+      de: Passwörter setzen und sudo-Rechte vergeben
+      en: Setting passwords and granting sudo rights
+    explain:
+      de: |
+        `passwd` ändert dein eigenes Passwort. Mit `sudo` und einem Namen setzt du das Passwort eines anderen Kontos, ohne das alte zu kennen. `-S` zeigt den Zustand:
+
+        ```
+        {user}@rootcamp:~$ sudo passwd -S alex
+        alex P 2026-12-19 0 99999 7 -1
+        ```
+
+        | Zustand | bedeutet |
+        |---|---|
+        | `P` | ein Passwort ist gesetzt |
+        | `L` | gesperrt (*locked*) oder nie gesetzt – mit einem Passwort kommt niemand hinein. `passwd -l` sperrt, `passwd -u` entsperrt |
+        | `NP` | leeres Passwort – Anmelden ganz ohne Passwort |
+
+        **Vorsicht:** `sudo passwd` ohne Namen ändert das Passwort von root.
+
+        Wer was mit `sudo` darf, steht in `/etc/sudoers` und in den Dateien in `/etc/sudoers.d`. Eine Regel:
+
+        ```
+        %support  ALL=(root)  /usr/bin/systemctl status cron
+        ```
+
+        `%support` – alle Mitglieder der Gruppe; `ALL` – auf jedem Computer; `(root)` – als root; dann der erlaubte Befehl mit vollem Pfad und genau diesen Argumenten. (`systemctl` startet, stoppt und prüft Dienste wie `cron`, der zeitgesteuerte Aufgaben ausführt – Module 19 und 22.)
+
+        Bearbeite diese Dateien nur mit `sudo visudo -f DATEI`: visudo prüft beim Speichern, ob alles stimmt. Nach einem Tippfehler darin zeigt `sudo` bei jedem Aufruf eine Fehlermeldung; auf älteren Systemen sperrt er dich sogar ganz aus. `sudo visudo -c` prüft alle Dateien.
+      en: |
+        `passwd` changes your own password. With `sudo` and a name you set the password of another account without knowing the old one. `-S` shows the state:
+
+        ```
+        {user}@rootcamp:~$ sudo passwd -S alex
+        alex P 2026-12-19 0 99999 7 -1
+        ```
+
+        | State | means |
+        |---|---|
+        | `P` | a password is set |
+        | `L` | locked, or never set – nobody gets in with a password. `passwd -l` locks, `passwd -u` unlocks |
+        | `NP` | empty password – logging in without any password |
+
+        **Careful:** `sudo passwd` without a name changes root's password.
+
+        Who may do what with `sudo` is in `/etc/sudoers` and in the files in `/etc/sudoers.d`. A rule:
+
+        ```
+        %support  ALL=(root)  /usr/bin/systemctl status cron
+        ```
+
+        `%support` – all members of the group; `ALL` – on every computer; `(root)` – as root; then the allowed command with its full path and exactly these arguments. (`systemctl` starts, stops and checks services such as `cron`, which runs scheduled tasks – modules 19 and 22.)
+
+        Edit these files only with `sudo visudo -f FILE`: visudo checks when you save whether everything is right. After a typo in them, `sudo` shows an error message every time; on older systems it even locks you out completely. `sudo visudo -c` checks all files.
+    more:
+      de: |
+        **Wenn visudo einen Fehler findet,** fragt es `What now?`. `e` öffnet die Datei wieder, `x` verwirft deine Änderungen. `Q` speichert trotzdem – das solltest du nie tun.
+
+        **Rechte der Dateien:** Dateien in `/etc/sudoers.d` müssen root gehören und den Modus 0440 haben (nur lesen). Sonst meldet `visudo -c` zum Beispiel `bad permissions, should be mode 0440`. Eine neue Datei legt `visudo -f` mit 0640 an; `sudo visudo -P -f DATEI` (*perms*, steht in `man visudo`) gibt ihr gleich 0440.
+
+        **Der Editor:** visudo öffnet hier nano. Mit `sudo EDITOR=vi visudo -f DATEI` nimmst du einen anderen.
+
+        **`usermod -L`** sperrt ein Passwort wie `passwd -l`, `usermod -U` entsperrt es.
+      en: |
+        **When visudo finds an error,** it asks `What now?`. `e` opens the file again, `x` throws your changes away. `Q` saves anyway – you should never do that.
+
+        **Permissions of the files:** files in `/etc/sudoers.d` must belong to root and have the mode 0440 (read only). Otherwise `visudo -c` reports, for example, `bad permissions, should be mode 0440`. `visudo -f` creates a new file with 0640; `sudo visudo -P -f FILE` (*perms*, see `man visudo`) gives it 0440 right away.
+
+        **The editor:** visudo opens nano here. With `sudo EDITOR=vi visudo -f FILE` you use another one.
+
+        **`usermod -L`** locks a password like `passwd -l`, `usermod -U` unlocks it.
+    glossary:
+      - term: sudoers
+        de: "Die Regeln, wer was mit `sudo` darf: `/etc/sudoers` und die Dateien in `/etc/sudoers.d`. Nur mit `visudo` bearbeiten."
+        en: "The rules of who may do what with `sudo`: `/etc/sudoers` and the files in `/etc/sudoers.d`. Edit them only with `visudo`."
+      - term: visudo
+        de: "Bearbeitet sudo-Regeln und prüft sie vor dem Speichern. `visudo -c` prüft nur."
+        en: "Edits sudo rules and checks them before saving. `visudo -c` only checks."
+      - term: least privilege
+        de: "Prinzip der geringsten Rechte – jeder Benutzer und jedes Programm bekommt nur die Rechte, die es für seine Aufgabe braucht."
+        en: "The principle of least privilege – every user and every program gets only the rights needed for its task."
+      - term: locked password
+        de: "Gesperrtes Passwort – vor dem Hash in `/etc/shadow` steht ein `!`, kein Passwort passt mehr. `passwd -u` hebt die Sperre auf; das alte Passwort gilt dann wieder."
+        en: "A `!` stands in front of the hash in `/etc/shadow`, so no password matches any more. `passwd -u` removes the lock; the old password is valid again."
+    reference:
+      - { cmd: "sudo passwd NAME", de: "setzt das Passwort von NAME", en: "sets NAME's password" }
+      - { cmd: "sudo passwd -S NAME", de: "zeigt den Zustand des Passworts: P, L oder NP", en: "shows the state of the password: P, L or NP" }
+      - { cmd: "sudo passwd -l NAME", de: "sperrt das Passwort (-u entsperrt es)", en: "locks the password (-u unlocks it)" }
+      - { cmd: "sudo visudo -f /etc/sudoers.d/FILE", de: "bearbeitet eine Datei mit sudo-Regeln und prüft sie beim Speichern", en: "edits a file with sudo rules and checks it when saving" }
+      - { cmd: "sudo visudo -c", de: "prüft alle Dateien mit sudo-Regeln", en: "checks all files with sudo rules" }
+    setup: m13_base
+    tasks:
+      - id: passwd-sam
+        setup: |
+          m13_mkuser sam || exit 1
+          state_set m13-rootsig "$(m13_hash root | sha256sum)"
+        goal:
+          de: |
+            sam hat noch kein Passwort (`L`). Gib sam eines: `sudo passwd sam`. Denk dir ein Passwort aus; du brauchst es nicht wieder. Prüf danach mit `sudo passwd -S sam`, dass im zweiten Feld `P` steht.
+          en: |
+            sam has no password yet (`L`). Give sam one: `sudo passwd sam`. Make up a password; you will not need it again. Then check with `sudo passwd -S sam` that the second field says `P`.
+        objectives:
+          - text: { de: "sam hat ein Passwort (`P`)", en: "sam has a password (`P`)" }
+            check: "[ \"$(m13_status sam)\" = P ]"
+        feedback:
+          - when: "[ \"$(m13_hash root | sha256sum)\" != \"$(state_get m13-rootsig)\" ]"
+            de: "Das Passwort von root hat sich geändert – `sudo passwd` ohne Namen meint root."
+            en: "root's password has changed – `sudo passwd` without a name means root."
+        hints:
+          - de: "Ohne `sudo` antwortet `passwd sam`: *You may not view or modify password information for sam.* Nur root darf Passwörter anderer setzen."
+            en: "Without `sudo`, `passwd sam` answers: *You may not view or modify password information for sam.* Only root may set other people's passwords."
+          - de: "`passwd` fragt zweimal nach dem neuen Passwort; beim Tippen siehst du nichts. `man passwd` beschreibt auch `-S`."
+            en: "`passwd` asks twice for the new password; you see nothing while typing. `man passwd` also describes `-S`."
+        solution:
+          commands: |
+            sudo passwd sam
+            sudo passwd -S sam
+          note:
+            de: "sudo fragt zuerst nach deinem Passwort (wenn 15 Minuten um sind), dann fragt passwd zweimal nach dem neuen für sam. `-S` zeigt danach `P`. Für Skripte setzt `echo 'sam:NEUES-PASSWORT' | sudo chpasswd` es ohne Fragen."
+            en: "sudo first asks for your password (if 15 minutes have passed), then passwd asks twice for sam's new one. `-S` then shows `P`. For scripts, `echo 'sam:NEW-PASSWORD' | sudo chpasswd` sets it without questions."
+        debrief:
+          de: "Als root fragt passwd nie nach dem alten Passwort – so hilft ein Administrator jemandem, der seines vergessen hat. Hast du aus Versehen das Passwort von root geändert, sperrt `sudo passwd -l root` es wieder."
+          en: "As root, passwd never asks for the old password – that is how an administrator helps someone who forgot theirs. If you changed root's password by mistake, `sudo passwd -l root` locks it again."
+        tests:
+          pass:
+            - run: |
+                printf 'Pw-12345\nPw-12345\n' | sudo passwd sam
+            - run: echo 'sam:Pw-12345' | sudo chpasswd
+          fail:
+            - run: |
+                printf 'Pw-12345\nPw-12345\n' | passwd sam
+            - run: |
+                printf 'Pw-12345\nPw-12345\n' | sudo passwd
+              feedback: 0
+
+      - id: lock-kim
+        setup: |
+          m13_mkuser kim && m13_setpw kim && state_set m13-kim-hash "$(m13_hash kim)"
+        goal:
+          de: |
+            kim ist für drei Monate in Elternzeit. Sperre kims Passwort mit `passwd`, damit sich niemand als kim anmelden kann. Das Passwort selbst soll erhalten bleiben – wenn kim zurück ist, entsperrst du es einfach wieder.
+          en: |
+            kim is on parental leave for three months. Lock kim's password with `passwd`, so that nobody can log in as kim. The password itself should be kept – when kim is back, you simply unlock it again.
+        objectives:
+          - text: { de: "kims Passwort ist gesperrt (`L`)", en: "kim's password is locked (`L`)" }
+            check: "[ \"$(m13_status kim)\" = L ]"
+          - text: { de: "Das alte Passwort ist noch gespeichert", en: "The old password is still stored" }
+            check: h=$(m13_hash kim); [ -n "$h" ] && [ "${h#!}" = "$(state_get m13-kim-hash)" ]
+        feedback:
+          - when: "[ \"$(m13_status kim)\" = NP ]"
+            de: "kim hat jetzt gar kein Passwort mehr: Jeder kann sich ohne Passwort als kim anmelden."
+            en: "kim now has no password at all: anyone can log in as kim without a password."
+        hints:
+          - de: "`sudo passwd -S kim` zeigt den Zustand jetzt: `P`."
+            en: "`sudo passwd -S kim` shows the state now: `P`."
+          - de: "In `passwd --help` stehen eine Option zum Sperren (*lock*) und eine zum Löschen des Passworts (*delete*). Verwechsle sie nicht."
+            en: "`passwd --help` lists an option to lock and one to delete the password. Do not mix them up."
+        solution:
+          commands: |
+            sudo passwd -l kim
+            sudo passwd -S kim
+          note:
+            de: "`passwd -l` setzt ein `!` vor den gespeicherten Hash: Kein Passwort passt mehr, aber der Hash bleibt. `passwd -u` entfernt das `!` wieder. `sudo usermod -L kim` macht dasselbe."
+            en: "`passwd -l` puts a `!` in front of the stored hash: no password matches any more, but the hash stays. `passwd -u` removes the `!` again. `sudo usermod -L kim` does the same."
+        debrief:
+          de: "Die Sperre verhindert nur das Anmelden mit Passwort. Mit einem SSH-Schlüssel (Modul 24) käme kim noch hinein. `man passwd` nennt den Weg, ein Konto ganz zu schließen: `usermod --expiredate 1`."
+          en: "The lock only stops logging in with the password. With an SSH key (module 24) kim could still get in. `man passwd` names the way to close an account completely: `usermod --expiredate 1`."
+        tests:
+          pass:
+            - run: sudo passwd -l kim
+            - run: sudo usermod -L kim
+          fail:
+            - run: sudo passwd -S kim
+            - run: sudo passwd -d kim
+              feedback: 0
+
+      - id: rule
+        setup: |
+          m13_mkuser alex && m13_mkuser sam && m13_mkuser kim || exit 1
+          m13_group alex sam && m13_sudoers_reset || exit 1
+          cmds=("/usr/bin/systemctl restart cron" "/usr/bin/systemctl restart ssh" "/usr/bin/journalctl -u cron" "/usr/bin/apt update")
+          others=("/usr/bin/systemctl stop cron" "/usr/bin/systemctl stop ssh" "/usr/bin/journalctl -u ssh" "/usr/bin/apt install htop")
+          i=$(rand_num 0 3)
+          state_set m13-cmd "${cmds[$i]}"
+          state_set m13-other "${others[$i]}"
+          printf '%s\n' 'Request from the support team:' 'please allow us to run this command as root with sudo:' "${cmds[$i]}" | put_file "$A/request.txt"
+        goal:
+          de: |
+            Das Support-Team hat einen Wunsch: `~/accounts/request.txt`. Erlaube allen Mitgliedern der Gruppe `support`, genau diesen einen Befehl als root auszuführen. Schreib die Regel mit `sudo visudo -f /etc/sudoers.d/support` ans Ende der Datei.
+          en: |
+            The support team has a request: `~/accounts/request.txt`. Allow all members of the group `support` to run exactly this one command as root. Write the rule at the end of the file with `sudo visudo -f /etc/sudoers.d/support`.
+        objectives:
+          - text: { de: "`sudo visudo -c` findet keinen Fehler", en: "`sudo visudo -c` finds no error" }
+            check: visudo -cq >/dev/null 2>&1
+          - text: { de: "In `/etc/sudoers.d/support` steht eine Regel für die Gruppe `support`", en: "`/etc/sudoers.d/support` has a rule for the group `support`" }
+            check: grep -Eq '^[[:space:]]*%support[[:space:]]' "$SUD"
+          - text: { de: "alex und sam dürfen den Befehl als root ausführen", en: "alex and sam may run the command as root" }
+            check: c=$(state_get m13-cmd); [ -n "$c" ] && m13_may alex $c && m13_may sam $c
+          - text: { de: "Sonst nichts: kim darf ihn nicht, und andere Befehle sind nicht erlaubt", en: "Nothing else: kim may not run it, and other commands are not allowed" }
+            check: c=$(state_get m13-cmd); o=$(state_get m13-other); ! m13_may kim $c && ! m13_may alex $o && ! m13_may alex /usr/bin/id
+        feedback:
+          - when: "! visudo -cq >/dev/null 2>&1"
+            de: "`sudo visudo -c` meldet einen Fehler."
+            en: "`sudo visudo -c` reports an error."
+          - when: grep -Eq '^[[:space:]]*support[[:space:]]' "$SUD"
+            de: "Die Regel beginnt mit `support` ohne `%` – so gilt sie für einen Benutzer namens support."
+            en: "The rule starts with `support` without `%` – that way it applies to a user named support."
+          - when: o=$(state_get m13-other); m13_may alex /usr/bin/id || m13_may alex $o
+            de: "Die Mitglieder von `support` dürfen jetzt mehr als diesen einen Befehl."
+            en: "The members of `support` may now run more than this one command."
+        hints:
+          - de: "Lies den Wunsch mit `cat ~/accounts/request.txt`. Die Regel sieht aus wie im Beispiel oben, nur mit diesem Befehl."
+            en: "Read the request with `cat ~/accounts/request.txt`. The rule looks like the example above, only with this command."
+          - de: "`sudo visudo -f /etc/sudoers.d/support` öffnet die Datei in nano. Schreib die Regel in eine neue letzte Zeile, speichere mit [[Ctrl+O]] und [[Enter]], beende mit [[Ctrl+X]]. Fragt visudo `What now?`, öffnet `e` die Datei wieder."
+            en: "`sudo visudo -f /etc/sudoers.d/support` opens the file in nano. Write the rule into a new last line, save with [[Ctrl+O]] and [[Enter]], quit with [[Ctrl+X]]. If visudo asks `What now?`, `e` opens the file again."
+          - de: "`%support ALL=(root) BEFEHL` – den Befehl genau so, wie er im Wunsch steht, mit vollem Pfad."
+            en: "`%support ALL=(root) COMMAND` – the command exactly as it is in the request, with its full path."
+        solution:
+          commands: |
+            cat ~/accounts/request.txt
+            sudo visudo -f /etc/sudoers.d/support
+            sudo -l -U alex
+          note:
+            de: "In nano kommt ans Ende die Zeile `%support ALL=(root) /usr/bin/systemctl restart cron` – mit dem Befehl aus deinem Wunsch. `sudo -l -U alex` zeigt danach das neue Recht. Ohne Editor geht es mit `echo '%support ALL=(root) …' | sudo tee -a /etc/sudoers.d/support`; dann prüft aber niemand vor dem Speichern, also danach `sudo visudo -c`."
+            en: "In nano, add the line `%support ALL=(root) /usr/bin/systemctl restart cron` at the end – with the command from your request. `sudo -l -U alex` then shows the new right. Without an editor, `echo '%support ALL=(root) …' | sudo tee -a /etc/sudoers.d/support` works; but then nothing checks before saving, so run `sudo visudo -c` afterwards."
+        debrief:
+          de: "So eine Regel gibt genau eine Aufgabe und nichts sonst – das **Prinzip der geringsten Rechte** (englisch *least privilege*). Die Mitglieder von support tippen dabei ihr eigenes Passwort; `NOPASSWD:` vor dem Befehl würde das abschalten."
+          en: "Such a rule gives exactly one task and nothing else – the **principle of least privilege**. The members of support type their own password for it; `NOPASSWD:` in front of the command would turn that off."
+        tests:
+          pass:
+            - run: |
+                c=$(tail -n 1 ~/accounts/request.txt)
+                echo "%support ALL=(root) $c" | sudo tee -a /etc/sudoers.d/support
+            - run: |
+                c=$(tail -n 1 ~/accounts/request.txt)
+                t=$(mktemp)
+                sudo cat /etc/sudoers.d/support > "$t"
+                echo "%support  ALL = (ALL)  $c" >> "$t"
+                sudo EDITOR="cp $t" visudo -f /etc/sudoers.d/support
+          fail:
+            - run: |
+                c=$(tail -n 1 ~/accounts/request.txt)
+                echo "%support ALL=(root) ${c#/usr/bin/}" | sudo tee -a /etc/sudoers.d/support
+              feedback: 0
+            - run: |
+                c=$(tail -n 1 ~/accounts/request.txt)
+                echo "support ALL=(root) $c" | sudo tee -a /etc/sudoers.d/support
+              feedback: 1
+            - run: echo '%support ALL=(ALL) ALL' | sudo tee -a /etc/sudoers.d/support
+              feedback: 2
+            - run: |
+                c=$(tail -n 1 ~/accounts/request.txt)
+                echo "%support ALL=(root) ${c%% *}" | sudo tee -a /etc/sudoers.d/support
+              feedback: 2
+
+      - id: admin-sam
+        setup: |
+          m13_mkuser alex && m13_mkuser sam && m13_mkuser kim || exit 1
+          m13_group alex sam && m13_sudoers_reset
+        goal:
+          de: |
+            sam vertritt dich im Urlaub und soll alles dürfen, was du darfst: jeden Befehl als root. alex und kim bekommen keine neuen Rechte, und sam bleibt im Support-Team.
+          en: |
+            sam stands in for you during your holiday and should be allowed everything you are: any command as root. alex and kim get no new rights, and sam stays in the support team.
+        objectives:
+          - text: { de: "sam darf mit `sudo` jeden Befehl als root ausführen", en: "sam may run any command as root with `sudo`" }
+            check: m13_may sam /usr/bin/id && m13_may sam /usr/sbin/visudo && m13_may sam /usr/bin/bash
+          - text: { de: "alex und kim dürfen nicht mehr als vorher", en: "alex and kim may do no more than before" }
+            check: "! m13_may alex /usr/bin/id && ! m13_may kim /usr/bin/id"
+          - text: { de: "sam ist weiter in der Gruppe `support`", en: "sam is still in the group `support`" }
+            check: in_group sam support
+          - text: { de: "`sudo visudo -c` findet keinen Fehler", en: "`sudo visudo -c` finds no error" }
+            check: visudo -cq >/dev/null 2>&1
+        feedback:
+          - when: user_exists sam && ! in_group sam support
+            de: "sam ist nicht mehr in der Gruppe `support` – `usermod -G` ohne `-a` ersetzt alle Gruppen."
+            en: "sam is no longer in the group `support` – `usermod -G` without `-a` replaces all groups."
+          - when: m13_may alex /usr/bin/id
+            de: "Jetzt darf auch alex alles."
+            en: "Now alex may do everything, too."
+        hints:
+          - de: "Wie bist du selbst Administrator geworden? `id` zeigt es dir."
+            en: "How did you become an administrator yourself? `id` shows you."
+          - de: "Zwei Wege: sam in die Gruppe `sudo` aufnehmen, wie in der letzten Lektion gelernt – oder eine Regel nur für sam schreiben. `sudo -l -U sam` zeigt danach, was sam darf."
+            en: "Two ways: add sam to the group `sudo`, as learned in the last lesson – or write a rule just for sam. `sudo -l -U sam` then shows what sam may do."
+        solution:
+          commands: |
+            sudo usermod -aG sudo sam
+            sudo -l -U sam
+          note:
+            de: "Als Mitglied der Gruppe `sudo` bekommt sam die Regel `%sudo ALL=(ALL:ALL) ALL` aus `/etc/sudoers`. Die Regel `sam ALL=(ALL:ALL) ALL` in `/etc/sudoers.d/support` geht auch. Eine Regel für `%support` würde auch alex zum Administrator machen."
+            en: "As a member of the group `sudo`, sam gets the rule `%sudo ALL=(ALL:ALL) ALL` from `/etc/sudoers`. The rule `sam ALL=(ALL:ALL) ALL` in `/etc/sudoers.d/support` works, too. A rule for `%support` would make alex an administrator as well."
+        debrief:
+          de: "Nimm lieber die Gruppe: `getent group sudo` zeigt dann alle Administratoren an einer Stelle. Genauso leicht nimmst du die Rechte wieder weg: `sudo gpasswd -d sam sudo`."
+          en: "Prefer the group: `getent group sudo` then shows all administrators in one place. Taking the rights away again is just as easy: `sudo gpasswd -d sam sudo`."
+        tests:
+          pass:
+            - run: sudo usermod -aG sudo sam
+            - run: sudo adduser sam sudo
+            - run: echo 'sam ALL=(ALL:ALL) ALL' | sudo tee -a /etc/sudoers.d/support
+          fail:
+            - run: sudo usermod -G sudo sam
+              feedback: 0
+            - run: echo '%support ALL=(ALL:ALL) ALL' | sudo tee -a /etc/sudoers.d/support
+              feedback: 1
+
+  # ---------------------------------------------------------------- 13.7 --
+  - id: review
+    title:
+      de: Wiederholung
+      en: Review
+    explain:
+      de: |
+        In dieser Lektion setzt du alles zusammen. Die Aufgaben nennen nur noch das Ziel, nicht mehr die Befehle. Was du brauchst:
+
+        | Frage | Werkzeug |
+        |---|---|
+        | Wer bin ich, in welchen Gruppen? | `id`, `groups` |
+        | Wie ist ein Konto eingestellt? | `getent passwd`, `sudo passwd -S` |
+        | Wer ist in einer Gruppe? | `getent group` |
+        | Konten | `adduser`, `useradd -m -s`, `usermod`, `userdel -r` |
+        | Gruppen | `addgroup`, `usermod -aG`, `gpasswd -d`, `delgroup` |
+        | Rechte | `sudo -l -U`, `visudo -f`, `visudo -c` |
+
+        Zwei Paare werden oft verwechselt: `su` fragt nach dem Passwort des Zielkontos, `sudo` nach deinem. `usermod -G` ersetzt alle Gruppen, `usermod -aG` fügt eine hinzu.
+      en: |
+        In this lesson you put everything together. The tasks only name the goal now, not the commands. What you need:
+
+        | Question | Tool |
+        |---|---|
+        | Who am I, in which groups? | `id`, `groups` |
+        | How is an account set up? | `getent passwd`, `sudo passwd -S` |
+        | Who is in a group? | `getent group` |
+        | Accounts | `adduser`, `useradd -m -s`, `usermod`, `userdel -r` |
+        | Groups | `addgroup`, `usermod -aG`, `gpasswd -d`, `delgroup` |
+        | Rights | `sudo -l -U`, `visudo -f`, `visudo -c` |
+
+        Two pairs are often mixed up: `su` asks for the target account's password, `sudo` for yours. `usermod -G` replaces all groups, `usermod -aG` adds one.
+    setup: m13_base
+    tasks:
+      - id: last
+        review: false
+        goal:
+          de: |
+            Wer hat sich wann angemeldet? Dafür gibt es klassisch den Befehl `last`. Probier ihn aus.
+
+            Finde in der Dokumentation des Pakets `util-linux` heraus, wo `last` geblieben ist, und trage den Namen des Pakets ein, in dem er jetzt steckt.
+          en: |
+            Who logged in when? The classic command for this is `last`. Try it.
+
+            Find out in the documentation of the package `util-linux` where `last` has gone, and enter the name of the package it is in now.
+        objectives:
+          - text: { de: "In welchem Paket steckt `last` jetzt?", en: "Which package is `last` in now?" }
+            answer: true
+            check: answer_is_i wtmpdb
+        feedback:
+          - when: answer_is_i util-linux
+            de: "In `util-linux` war `last` früher. Gesucht ist das Paket, in dem es jetzt steckt."
+            en: "`last` used to be in `util-linux`. You need the package it is in now."
+        hints:
+          - de: "`last` gibt es hier nicht: *command not found*. Debian notiert wichtige Änderungen eines Pakets in `/usr/share/doc/PAKET` (Modul 4)."
+            en: "`last` does not exist here: *command not found*. Debian notes important changes of a package in `/usr/share/doc/PACKAGE` (module 4)."
+          - de: "Sieh dir `/usr/share/doc/util-linux` an. Die Datei `NEWS.Debian.gz` ist gepackt: `zless` zeigt sie, `/last` sucht darin."
+            en: "Look at `/usr/share/doc/util-linux`. The file `NEWS.Debian.gz` is compressed: `zless` shows it, `/last` searches in it."
+          - de: "Die Zeile lautet: *last(1) has been split off to the … package.*"
+            en: "The line reads: *last(1) has been split off to the … package.*"
+        solution:
+          commands: |
+            last
+            ls /usr/share/doc/util-linux
+            zless /usr/share/doc/util-linux/NEWS.Debian.gz
+          note:
+            de: "`NEWS.Debian.gz` sagt, dass `last` ins Paket `wtmpdb` umgezogen ist. Es ist hier nicht installiert; wer gerade angemeldet ist, zeigt `who`."
+            en: "`NEWS.Debian.gz` says that `last` moved to the package `wtmpdb`. It is not installed here; `who` shows who is logged in right now."
+        debrief:
+          de: "Seit Debian 13 steckt `last` im eigenen Paket `wtmpdb`. Viele Anleitungen zeigen `last` noch, als gäbe es den Befehl überall. Fehlt ein Befehl, klärt die Dokumentation des Pakets solche Überraschungen oft schnell."
+          en: "Since Debian 13, `last` is in a package of its own, `wtmpdb`. Many guides still show `last` as if the command existed everywhere. When a command is missing, the package documentation often clears up such surprises quickly."
+        tests:
+          pass:
+            - run: zcat /usr/share/doc/util-linux/NEWS.Debian.gz | grep -m1 'last(1)'
+              answer: wtmpdb
+            - answer: " WTMPDB "
+          fail:
+            - answer: lastlog
+            - answer: util-linux
+              feedback: 0
+
+      - id: locked-out
+        setup: |
+          m13_mkuser alex && m13_setpw alex || exit 1
+          state_set m13-alex-hash "$(m13_hash alex)"
+          case $(rand_num 1 3) in
+            1) passwd -l alex >/dev/null ;;
+            2) usermod -s /usr/sbin/nologin alex ;;
+            3) passwd -l alex >/dev/null && usermod -s /usr/sbin/nologin alex ;;
+          esac
+        goal:
+          de: |
+            alex meldet sich: „Ich komme nicht mehr in mein Konto, obwohl mein Passwort stimmt.“ Finde heraus, was mit dem Konto nicht stimmt, und behebe es. alex will das alte Passwort weiter benutzen.
+          en: |
+            alex calls: "I cannot get into my account any more, although my password is right." Find out what is wrong with the account and fix it. alex wants to keep using the old password.
+        objectives:
+          - text: { de: "alex kann sich wieder mit dem alten Passwort anmelden", en: "alex can log in with the old password again" }
+            check: s=$(m13_shell alex); [ "$(m13_hash alex)" = "$(state_get m13-alex-hash)" ] && [ -n "$s" ] && grep -qxF -- "$s" /etc/shells
+        feedback:
+          - when: "[ \"$(m13_status alex)\" = P ] && [ \"$(m13_hash alex)\" != \"$(state_get m13-alex-hash)\" ]"
+            de: "alex hat jetzt ein neues Passwort – das alte gilt nicht mehr."
+            en: "alex now has a new password – the old one is no longer valid."
+          - when: "[ \"$(m13_status alex)\" = NP ]"
+            de: "alex hat jetzt gar kein Passwort mehr."
+            en: "alex now has no password at all."
+        hints:
+          - de: "Zwei Dinge können eine Anmeldung verhindern: das Passwort und die Shell. `sudo passwd -S alex` zeigt das eine, `getent passwd alex` das andere."
+            en: "Two things can prevent a login: the password and the shell. `sudo passwd -S alex` shows one, `getent passwd alex` the other."
+          - de: "`L` heißt gesperrt – `passwd` hat eine Option zum Entsperren. Steht als Shell `/usr/sbin/nologin` da, kann sich alex nicht anmelden; `sudo -iu alex` zeigt dir, was alex dann sieht."
+            en: "`L` means locked – `passwd` has an option to unlock. If the shell is `/usr/sbin/nologin`, alex cannot log in; `sudo -iu alex` shows you what alex sees then."
+          - de: "`sudo passwd -u NAME` und `sudo usermod -s SHELL NAME` – nimm nur, was wirklich kaputt ist, und prüf danach beides noch einmal."
+            en: "`sudo passwd -u NAME` and `sudo usermod -s SHELL NAME` – use only what is really broken, and check both again afterwards."
+        solution:
+          commands: |
+            sudo passwd -S alex
+            getent passwd alex
+            sudo passwd -u alex
+            sudo usermod -s /bin/bash alex
+          note:
+            de: "`passwd -u` hebt die Sperre auf, wenn `-S` ein `L` zeigt; `usermod -s /bin/bash` gibt alex wieder eine Shell, wenn dort `nologin` steht. `sudo chsh -s /bin/bash alex` setzt die Shell auch. Ein neues Passwort wäre falsch: Dann würde das alte nicht mehr gelten."
+            en: "`passwd -u` removes the lock when `-S` shows `L`; `usermod -s /bin/bash` gives alex a shell again when it says `nologin`. `sudo chsh -s /bin/bash alex` also sets the shell. A new password would be wrong: the old one would no longer be valid."
+        debrief:
+          de: "Kommt jemand nicht ins Konto, prüf beides: den Zustand des Passworts mit `passwd -S` und die Shell mit `getent passwd`. `This account is currently not available.` ist die Meldung von nologin."
+          en: "When someone cannot get into their account, check both: the state of the password with `passwd -S` and the shell with `getent passwd`. `This account is currently not available.` is the message of nologin."
+        tests:
+          pass:
+            - run: |
+                [ "$(sudo passwd -S alex | cut -d' ' -f2)" = L ] && sudo passwd -u alex
+                [ "$(getent passwd alex | cut -d: -f7)" = /bin/bash ] || sudo usermod -s /bin/bash alex
+            - run: |
+                sudo usermod -U alex
+                sudo chsh -s /bin/bash alex
+          fail:
+            - run: |
+                sudo passwd -S alex
+                getent passwd alex
+            - run: |
+                printf 'Pw-12345\nPw-12345\n' | sudo passwd alex
+                sudo usermod -s /bin/bash alex
+              feedback: 0
+            - run: |
+                sudo passwd -d alex
+                sudo usermod -s /bin/bash alex
+              feedback: 1
+
+      - id: new-colleague
+        setup: |
+          m13_deluser kim
+          m13_mkuser alex && m13_mkuser sam || exit 1
+          m13_group alex sam && m13_sudoers_reset || exit 1
+          echo '%support ALL=(root) /usr/bin/systemctl restart cron' >> "$SUD"
+        goal:
+          de: |
+            kim fängt im Support an. Richte kims Konto so ein wie die der anderen: mit Home-Verzeichnis und bash, mit einem Passwort und in der Gruppe `support`. Über die Regel in `/etc/sudoers.d/support` darf kim dann cron neu starten – mehr nicht.
+          en: |
+            kim starts in support. Set up kim's account like the others: with a home directory and bash, with a password and in the group `support`. Through the rule in `/etc/sudoers.d/support` kim may then restart cron – nothing more.
+        objectives:
+          - text: { de: "kim hat ein Konto mit Home-Verzeichnis und bash", en: "kim has an account with a home directory and bash" }
+            check: user_exists kim && m13_has_home kim && m13_bash kim
+          - text: { de: "kim hat ein Passwort", en: "kim has a password" }
+            check: "[ \"$(m13_status kim)\" = P ]"
+          - text: { de: "kim ist in der Gruppe `support`", en: "kim is in the group `support`" }
+            check: in_group kim support
+          - text: { de: "kim darf mit `sudo` cron neu starten, aber nichts anderes", en: "kim may restart cron with `sudo`, but nothing else" }
+            check: m13_may kim /usr/bin/systemctl restart cron && ! m13_may kim /usr/bin/id
+        feedback:
+          - when: user_exists kim && [ ! -e /home/kim ]
+            de: "kim hat kein Home-Verzeichnis."
+            en: "kim has no home directory."
+          - when: m13_may kim /usr/bin/id
+            de: "kim darf jetzt alles – mehr als nötig."
+            en: "kim may now do everything – more than needed."
+        hints:
+          - de: "Drei Teile: das Konto mit Home und bash, das Passwort, die Gruppe. Die Regel steht schon; sie wirkt, sobald kim in `support` ist."
+            en: "Three parts: the account with home and bash, the password, the group. The rule is already there; it takes effect as soon as kim is in `support`."
+          - de: "`adduser` erledigt Konto und Passwort in einem Schritt, danach nimmt `usermod -aG` kim in die Gruppe auf. `sudo -l -U kim` zeigt dir am Ende, was kim darf."
+            en: "`adduser` does the account and the password in one step, then `usermod -aG` adds kim to the group. At the end, `sudo -l -U kim` shows you what kim may do."
+        solution:
+          commands: |
+            sudo adduser kim
+            sudo usermod -aG support kim
+            sudo -l -U kim
+          note:
+            de: "adduser legt das Konto mit Home, bash und Passwort an; `usermod -aG` nimmt kim in die Gruppe auf. `sudo useradd -m -s /bin/bash -G support kim` und `sudo passwd kim` machen dasselbe auf jedem Linux."
+            en: "adduser creates the account with home, bash and password; `usermod -aG` adds kim to the group. `sudo useradd -m -s /bin/bash -G support kim` and `sudo passwd kim` do the same on every Linux."
+        debrief:
+          de: "kim brauchte keine eigene Regel: Rechte, die eine Gruppe hat, bekommt jedes neue Mitglied sofort. Darum geben Administratoren Rechte an Gruppen, nicht an einzelne Menschen."
+          en: "kim did not need a rule of their own: rights that a group has reach every new member at once. That is why administrators give rights to groups, not to single people."
+        tests:
+          pass:
+            - run: |
+                printf 'Pw-12345\nPw-12345\n' | sudo adduser --comment '' kim
+                sudo usermod -aG support kim
+            - run: |
+                sudo useradd -m -s /bin/bash -G support kim
+                echo 'kim:Pw-12345' | sudo chpasswd
+          fail:
+            - run: |
+                sudo useradd -G support kim
+                echo 'kim:Pw-12345' | sudo chpasswd
+              feedback: 0
+            - run: |
+                printf 'Pw-12345\nPw-12345\n' | sudo adduser --comment '' kim
+                sudo usermod -aG support,sudo kim
+              feedback: 1
+
+      - id: humans
+        setup: |
+          # one to three of the practice accounts exist
+          want=$(shuf -e alex sam kim | head -n "$(rand_num 1 3)")
+          for u in alex sam kim; do
+            if echo "$want" | grep -qx "$u"; then m13_mkuser "$u" || exit 1; else m13_deluser "$u"; fi
+          done
+          put_dir "$A" && remove "$A/humans.txt"
+        goal:
+          de: |
+            Schreib die Namen aller Konten, die Menschen gehören (UID 1000 bis 60000), in die Datei `~/accounts/humans.txt` – einen Namen pro Zeile, alphabetisch sortiert.
+          en: |
+            Write the names of all accounts that belong to people (UID 1000 to 60000) into the file `~/accounts/humans.txt` – one name per line, sorted alphabetically.
+        objectives:
+          - text: { de: "`~/accounts/humans.txt` enthält genau diese Namen", en: "`~/accounts/humans.txt` holds exactly these names" }
+            check: file_lines_any_order "$A/humans.txt" "$(m13_humans)"
+          - text: { de: "Die Namen sind alphabetisch sortiert", en: "The names are sorted alphabetically" }
+            check: file_lines_are "$A/humans.txt" "$(m13_humans)"
+        feedback:
+          - when: file_has_line "$A/humans.txt" nobody
+            de: "In der Liste steht `nobody` – nobody hat die UID 65534."
+            en: "The list contains `nobody` – nobody has the UID 65534."
+        hints:
+          - de: "Die UID ist das 3. Feld von `getent passwd`, der Name das 1."
+            en: "The UID is the 3rd field of `getent passwd`, the name the 1st."
+          - de: "Mit `cut -d: -f1,3` bleiben Name und UID übrig. Menschen haben hier eine vierstellige UID – das erkennt `grep -E` mit `{4}`. Danach brauchst du nur noch die Namen, sortiert."
+            en: "With `cut -d: -f1,3` only the name and the UID remain. People have a four-digit UID here – `grep -E` recognizes that with `{4}`. After that you only need the names, sorted."
+          - de: "`getent passwd | cut -d: -f1,3 | grep -E ':[0-9]{4}$' | cut -d: -f1 | sort > ~/accounts/humans.txt`"
+            en: "`getent passwd | cut -d: -f1,3 | grep -E ':[0-9]{4}$' | cut -d: -f1 | sort > ~/accounts/humans.txt`"
+        solution:
+          commands: |
+            getent passwd | cut -d: -f1,3 | grep -E ':[0-9]{4}$' | cut -d: -f1 | sort > ~/accounts/humans.txt
+            cat ~/accounts/humans.txt
+          note:
+            de: "`cut` lässt Name und UID übrig, `grep` behält die Zeilen mit einer vierstelligen UID, das zweite `cut` nur die Namen; `sort` sortiert, `>` schreibt die Datei. awk kann Zahlen auch direkt vergleichen: `getent passwd | awk -F: '$3 >= 1000 && $3 <= 60000 {print $1}' | sort`."
+            en: "`cut` leaves the name and the UID, `grep` keeps the lines with a four-digit UID, the second `cut` only the names; `sort` sorts, `>` writes the file. awk can also compare numbers directly: `getent passwd | awk -F: '$3 >= 1000 && $3 <= 60000 {print $1}' | sort`."
+        debrief:
+          de: "Auch dein eigener Name steht auf der Liste – du bist einer der Menschen auf diesem Computer. Solche Listen sind der Anfang vieler Aufgaben, zum Beispiel zu prüfen, wer noch ein Konto braucht."
+          en: "Your own name is on the list, too – you are one of the people on this computer. Lists like this are the start of many tasks, for example checking who still needs an account."
+        tests:
+          pass:
+            - run: |
+                getent passwd | awk -F: '$3 >= 1000 && $3 <= 60000 {print $1}' | sort > ~/accounts/humans.txt
+            - run: |
+                getent passwd | cut -d: -f1,3 | grep -E ':[0-9]{4}$' | cut -d: -f1 | sort > ~/accounts/humans.txt
+          fail:
+            - run: |
+                getent passwd | awk -F: '$3 >= 1000 {print $1}' | sort > ~/accounts/humans.txt
+              feedback: 0
+            - run: |
+                getent passwd | awk -F: '$3 >= 1000 && $3 <= 60000 {print $1}' | sort -r > ~/accounts/humans.txt
+
+      - id: cleanup
+        setup: |
+          m13_mkuser alex && m13_mkuser sam && m13_mkuser kim || exit 1
+          m13_group alex sam kim && m13_sudoers_reset || exit 1
+          echo '%support ALL=(root) /usr/bin/systemctl restart cron' >> "$SUD"
+        goal:
+          de: |
+            Die Übungen dieses Moduls sind vorbei. Räum auf: Lösche die Konten alex, sam und kim mit ihren Home-Verzeichnissen, die Gruppe `support` und die Datei `/etc/sudoers.d/support`. Danach soll `sudo visudo -c` keinen Fehler finden.
+          en: |
+            The exercises of this module are over. Clean up: delete the accounts alex, sam and kim with their home directories, the group `support` and the file `/etc/sudoers.d/support`. After that `sudo visudo -c` should find no error.
+        objectives:
+          - text: { de: "alex, sam und kim gibt es nicht mehr", en: "alex, sam and kim no longer exist" }
+            check: "! user_exists alex && ! user_exists sam && ! user_exists kim"
+          - text: { de: "Ihre Home-Verzeichnisse sind gelöscht", en: "Their home directories are deleted" }
+            check: "[ ! -e /home/alex ] && [ ! -e /home/sam ] && [ ! -e /home/kim ]"
+          - text: { de: "Die Gruppe `support` gibt es nicht mehr", en: "The group `support` no longer exists" }
+            check: "! group_exists support"
+          - text: { de: "`/etc/sudoers.d/support` ist gelöscht, und `sudo visudo -c` findet keinen Fehler", en: "`/etc/sudoers.d/support` is deleted, and `sudo visudo -c` finds no error" }
+            check: "[ ! -e \"$SUD\" ] && visudo -cq >/dev/null 2>&1"
+          - text: { de: "Du darfst weiter `sudo` benutzen", en: "You may still use `sudo`" }
+            check: in_group "$LL_USER" sudo
+        feedback:
+          - when: |
+              for u in alex sam kim; do ! user_exists "$u" && [ -e "/home/$u" ] && exit 0; done; exit 1
+            de: "Ein Konto ist gelöscht, sein Home-Verzeichnis aber nicht."
+            en: "An account is deleted, but its home directory is not."
+        hints:
+          - de: "Erst die Konten, dann die Gruppe, zuletzt die Datei. `getent passwd`, `getent group support` und `ls /etc/sudoers.d` zeigen, was noch da ist."
+            en: "First the accounts, then the group, last the file. `getent passwd`, `getent group support` and `ls /etc/sudoers.d` show what is still there."
+          - de: "`userdel` braucht eine Option, damit das Home mitgeht. Für die Gruppe gibt es `delgroup` oder `groupdel`, für die Datei `rm` – alles mit `sudo`."
+            en: "`userdel` needs an option so that the home goes, too. For the group there is `delgroup` or `groupdel`, for the file `rm` – all with `sudo`."
+        solution:
+          commands: |
+            sudo userdel -r alex
+            sudo userdel -r sam
+            sudo userdel -r kim
+            sudo delgroup support
+            sudo rm /etc/sudoers.d/support
+            sudo visudo -c
+          note:
+            de: "`userdel -r` löscht jedes Konto mit Home und eigener Gruppe, `delgroup` die Gruppe support, `rm` die Datei mit der Regel. `sudo groupdel support` geht auf jedem Linux."
+            en: "`userdel -r` deletes each account with its home and its own group, `delgroup` the group support, `rm` the file with the rule. `sudo groupdel support` works on every Linux."
+        debrief:
+          de: "Das System ist jetzt wie vor diesem Modul – bis auf dein eigenes Konto, das seine Gruppen und seine sudo-Rechte behält. Bevor du auf einem echten Server ein Konto löschst, prüf, ob ihm noch Dateien gehören oder Programme laufen."
+          en: "The system is now as it was before this module – apart from your own account, which keeps its groups and its sudo rights. Before you delete an account on a real server, check whether it still owns files or runs programs."
+        tests:
+          pass:
+            - run: |
+                for u in alex sam kim; do sudo userdel -r "$u"; done
+                sudo delgroup support
+                sudo rm /etc/sudoers.d/support
+            - run: |
+                sudo deluser alex; sudo deluser sam; sudo deluser kim
+                sudo rm -rf /home/alex /home/sam /home/kim
+                sudo groupdel support
+                sudo rm -f /etc/sudoers.d/support
+          fail:
+            - run: |
+                for u in alex sam kim; do sudo userdel "$u"; done
+                sudo delgroup support
+                sudo rm /etc/sudoers.d/support
+              feedback: 0
+            - run: |
+                for u in alex sam kim; do sudo userdel -r "$u"; done
+                sudo delgroup support

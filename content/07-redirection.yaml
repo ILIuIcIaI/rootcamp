@@ -1,0 +1,2321 @@
+id: redirection
+title:
+  de: Umleitungen und Pipes
+  en: Redirection and pipes
+description:
+  de: Ausgaben in Dateien schreiben, Fehlermeldungen getrennt behandeln, Eingaben aus Dateien lesen und Befehle mit Pipes zu kleinen Werkzeugketten verbinden.
+  en: Write output into files, handle error messages separately, read input from files and connect commands into small tool chains with pipes.
+
+# Shared bash for the setups and checks of this module. All practice files
+# live in ~/streams; every lesson setup empties it in place.
+functions: |
+  # ------------------------------------------------------- practice trees --
+
+  # m07_photos MIN MAX - ~/streams/photos holds MIN to MAX random photos
+  # IMG_NNNN.jpg and nothing else; their names are remembered (m07-photos)
+  m07_photos() {
+    local d="$LL_HOME/streams/photos" num
+    empty_dir "$d" || return 1
+    for num in $(shuf -i 1000-9999 -n "$(rand_num "$1" "$2")"); do
+      head -c "$(rand_num 2000 9000)" /dev/urandom | put_file "$d/IMG_$num.jpg" || return 1
+    done
+    state_set m07-photos "$(ls "$d")"
+  }
+
+  # m07_notes - ~/streams/notes holds 4-5 readable notes and two notes that
+  # nobody may read (mode 000); the lines of the readable ones are
+  # remembered (m07-notes)
+  m07_notes() {
+    local d="$LL_HOME/streams/notes" days todo k i j c t=0 note all=""
+    empty_dir "$d" || return 1
+    mapfile -t days < <(shuf -e monday tuesday wednesday thursday friday saturday sunday)
+    mapfile -t todo < <(shuf -e "Call the dentist" "Buy stamps" "Water the plants" "Return the library books" \
+      "Pay the electricity bill" "Pick up the parcel" "Book the train tickets" "Clean the bike" \
+      "Send a birthday card" "Fix the kitchen light" "Renew the passport" "Back up the laptop")
+    k=$(rand_num 4 5)
+    for ((i = 0; i < k; i++)); do
+      c=$(rand_num 1 2); note=""
+      for ((j = 0; j < c; j++)); do note+="${todo[t]}"$'\n'; t=$((t + 1)); done
+      printf '%s' "$note" | put_file "$d/${days[i]}.txt" || return 1
+      all+=$note
+    done
+    for ((i = k; i < k + 2; i++)); do
+      printf 'Private: %s\n' "$(rand_code 8)" | put_file "$d/${days[i]}.txt" 000 || return 1
+    done
+    state_set m07-notes "$all"
+  }
+
+  # m07_inbox - ~/streams/inbox holds 25-60 mails, each changed at another
+  # time; remembered: m07-inbox (how many), m07-newest and m07-oldest (names)
+  m07_inbox() {
+    local d="$LL_HOME/streams/inbox" n now i=0 num
+    empty_dir "$d" || return 1
+    n=$(rand_num 25 60); now=$(date +%s)
+    for num in $(shuf -i 1000-9999 -n "$n"); do
+      i=$((i + 1))
+      printf 'Subject: message %s\n' "$num" | put_file "$d/message-$num.eml" || return 1
+      touch -d "@$((now - i * 3600 - RANDOM % 3000))" "$d/message-$num.eml"
+      [ "$i" -gt 1 ] || state_set m07-newest "message-$num.eml"
+      state_set m07-oldest "message-$num.eml"
+    done
+    state_set m07-inbox "$n"
+  }
+
+  # m07_names MIN MAX - prints MIN to MAX first names, one per line, in an
+  # order that is not sorted yet
+  m07_names() {
+    local list
+    while :; do
+      list=$(shuf -n "$(rand_num "$1" "$2")" -e Anna Ben Clara David Emma Felix Greta Hannah Ida Jonas Karl \
+        Lena Leon Mia Mila Milan Noah Olivia Paul Rosa Sophie Theo Vera Walter Xenia Yusuf Zoe Emil Emily \
+        Finn Frida Jan Jana Luis Luisa)
+      [ "$list" != "$(sort <<< "$list")" ] && break
+    done
+    printf '%s\n' "$list"
+  }
+
+  # m07_name_list - prints the names of the traps lesson (remembered as
+  # m07-names); a new list is made if none is remembered
+  m07_name_list() {
+    [ -n "$(state_get m07-names)" ] || state_set m07-names "$(m07_names 8 12)"
+    printf '%s\n' "$(state_get m07-names)"
+  }
+
+  # m07_logs - ~/streams/logs for the review: 4-6 log files (their lines are
+  # remembered as m07-logs), a directory old.log, notes.txt and readme.md,
+  # each changed at another time
+  m07_logs() {
+    local d="$LL_HOME/streams/logs" msgs f c j text all="" now i=0 e
+    empty_dir "$d" || return 1
+    msgs=("backup started" "backup finished" "disk check passed" "user login" "user logout"
+      "update installed" "service restarted" "cache cleared" "report sent" "mail queue empty")
+    for f in $(shuf -n "$(rand_num 4 6)" -e system app backup mail web cron auth update); do
+      c=$(rand_num 2 4); text=""
+      for ((j = 0; j < c; j++)); do
+        text+=$(printf '2026-12-%02d %02d:%02d:%02d %s (job %s)' $((RANDOM % 14 + 1)) $((RANDOM % 24)) \
+          $((RANDOM % 60)) $((RANDOM % 60)) "${msgs[RANDOM % 10]}" "$(rand_code 4)")$'\n'
+      done
+      printf '%s' "$text" | put_file "$d/$f.log" || return 1
+      all+=$text
+    done
+    state_set m07-logs "$all"
+    printf 'Archived logs from last year.\n' | put_file "$d/old.log/archive.txt"
+    printf 'Remember to rotate the logs.\nAsk Sam about the backup job.\n' | put_file "$d/notes.txt"
+    printf '# Logs\nThis folder keeps the log files of the server.\n' | put_file "$d/readme.md"
+    now=$(date +%s)
+    for e in $(ls -A "$d" | shuf); do
+      i=$((i + 1))
+      touch -d "@$((now - i * 3600 - RANDOM % 3000))" "$d/$e"
+    done
+  }
+
+  # --------------------------------------------------------------- checks --
+
+  # m07_lines FILE - the lines of FILE without spaces at their end and
+  # without empty lines
+  m07_lines() { sed 's/[[:space:]]*$//' "$1" 2>/dev/null | grep -v '^$'; }
+
+  # m07_names_of FILE - the same, and a path in front of a name is cut off
+  # (ls DIR/* writes photos/IMG_1234.jpg)
+  m07_names_of() { sed 's#.*/##; s/[[:space:]]*$//' "$1" 2>/dev/null | grep -v '^$'; }
+
+  # m07_names_in FILE DIR - FILE lists the names in DIR, one per line, in
+  # any order (a path in front of a name is fine)
+  m07_names_in() {
+    [ -f "$1" ] && [ -d "$2" ] && [ "$(m07_names_of "$1" | LC_ALL=C sort)" = "$(ls -A "$2" | LC_ALL=C sort)" ]
+  }
+
+  # m07_text_has HAVE WANT - each non-empty line of WANT is a whole line of HAVE
+  m07_text_has() {
+    local l
+    while IFS= read -r l; do
+      [ -z "$l" ] || grep -qxF -- "$l" <<< "$1" || return 1
+    done <<< "$2"
+  }
+
+  # m07_has_lines FILE TEXT - each non-empty line of TEXT is a whole line of FILE
+  m07_has_lines() { [ -f "$1" ] && m07_text_has "$(cat -- "$1")" "$2"; }
+
+  # m07_only_lines FILE TEXT - FILE is not empty, and each of its lines is
+  # one of the lines of TEXT (empty lines do not count)
+  m07_only_lines() {
+    [ -s "$1" ] && ! grep -v '^[[:space:]]*$' "$1" | grep -vxF -f <(printf '%s\n' "$2" | grep .) | grep -q .
+  }
+
+  # m07_kept FILE KEY - FILE still starts with the lines remembered as KEY
+  m07_kept() {
+    local old; old=$(state_get "$2")
+    [ -f "$1" ] && [ -n "$old" ] && [ "$(head -n "$(grep -c '' <<< "$old")" "$1")" = "$old" ]
+  }
+
+  # m07_added FILE KEY - prints the non-empty lines of FILE below the lines
+  # remembered as KEY
+  m07_added() { tail -n "+$(( $(state_get "$2" | grep -c '') + 1 ))" "$1" 2>/dev/null | grep -v '^[[:space:]]*$'; }
+
+  # m07_lost FILE KEY - FILE exists, but the first of the lines remembered
+  # as KEY is no longer in it
+  m07_lost() { [ -f "$1" ] && ! grep -qxF -- "$(state_get "$2" | head -n 1)" "$1"; }
+
+  # m07_now - the line on stdin holds a time (05:43:44) or today's date
+  m07_now() { grep -Eq "[0-9]{1,2}:[0-9]{2}:[0-9]{2}|$(date +%F)|$(date +%d.%m.%Y)"; }
+
+  # m07_elsewhere NAME - a file NAME was written during this task in the
+  # learner's current directory or in the home, not in ~/streams
+  m07_elsewhere() {
+    local d
+    for d in "${LL_CWD:-}" "$LL_HOME"; do
+      [ -n "$d" ] && [ "$(realpath -m -- "$d")" != "$LL_HOME/streams" ] || continue
+      [ -f "$d/$1" ] && changed_since_task "$d/$1" && return 0
+    done
+    return 1
+  }
+
+  # m07_answer_dir - prints the answer as an absolute path: quotes and a
+  # colon at the end are removed, a relative path starts at LL_CWD
+  m07_answer_dir() {
+    local a; a=$(answer); a=${a//[\'\"‘’‚“”„]/}; a=${a%:}
+    [ -n "$a" ] || return 1
+    case "$a" in
+      '~'*) a=$LL_HOME${a#'~'} ;;
+      /*) ;;
+      *) [ -n "${LL_CWD:-}" ] || return 1; a=$LL_CWD/$a ;;
+    esac
+    realpath -m -- "$a"
+  }
+
+lessons:
+  # ---------------------------------------------------------------- 7.1 --
+  - id: to-file
+    title:
+      de: Ausgaben in eine Datei schreiben
+      en: Saving output in a file
+    explain:
+      de: |
+        Was ein Befehl ausgibt, erscheint normalerweise auf dem Bildschirm. Genauer: Es geht in seine **Standardausgabe** (englisch *standard output*, kurz *stdout*). Mit `>` leitest du sie in eine Datei um. Das nennt man **Umleitung** (englisch *redirection*):
+
+        ```
+        {user}@rootcamp:~/streams$ date > now.txt
+        {user}@rootcamp:~/streams$ cat now.txt
+        Tue Dec 15 05:43:44 PM CET 2026
+        ```
+
+        Auf dem Bildschirm erscheint nichts – die Ausgabe steht jetzt in `now.txt`.
+
+        - `>` legt die Datei an. Gibt es sie schon, wird sie **ohne Rückfrage geleert** und neu geschrieben.
+        - `>>` hängt die Ausgabe an das Ende der Datei an (englisch *append*). Der alte Inhalt bleibt.
+
+        ```
+        {user}@rootcamp:~/streams$ echo "Time to learn." >> now.txt
+        {user}@rootcamp:~/streams$ cat now.txt
+        Tue Dec 15 05:43:44 PM CET 2026
+        Time to learn.
+        ```
+
+        Die Übungsdateien dieses Moduls liegen in `~/streams`. Wechsle mit `cd ~/streams` dorthin. `>` tippst du mit [[Shift+<]].
+      en: |
+        What a command prints normally appears on the screen. More precisely, it goes to its **standard output** (*stdout*). With `>` you send it into a file instead. This is called a **redirection**:
+
+        ```
+        {user}@rootcamp:~/streams$ date > now.txt
+        {user}@rootcamp:~/streams$ cat now.txt
+        Tue Dec 15 05:43:44 PM CET 2026
+        ```
+
+        Nothing appears on the screen – the output is now in `now.txt`.
+
+        - `>` creates the file. If it already exists, it is **emptied without asking** and written again.
+        - `>>` appends the output to the end of the file. The old content stays.
+
+        ```
+        {user}@rootcamp:~/streams$ echo "Time to learn." >> now.txt
+        {user}@rootcamp:~/streams$ cat now.txt
+        Tue Dec 15 05:43:44 PM CET 2026
+        Time to learn.
+        ```
+
+        The practice files of this module are in `~/streams`. Go there with `cd ~/streams`. On a German keyboard you type `>` with [[Shift+<]].
+    more:
+      de: |
+        **Die Shell leitet um, nicht der Befehl.** `date` schreibt einfach in seine Standardausgabe und kennt den Namen der Datei nicht. Die Shell öffnet die Datei, bevor sie `date` startet, und verbindet sie mit seiner Standardausgabe. Darum funktioniert `>` mit jedem Befehl.
+
+        **Terminal oder Datei?** Manche Programme prüfen, wohin ihre Ausgabe geht. `ls` schreibt im Terminal die Namen platzsparend nebeneinander und farbig, in eine Datei dagegen einen Namen pro Zeile und ohne Farben. Unter Debian ist `ls` übrigens ein *Alias* für `ls --color=auto` (mehr dazu in Modul 12) – *auto* heißt: Farben nur im Terminal.
+
+        **Leerzeichen:** `date >now.txt` und `date > now.txt` bedeuten dasselbe. Üblich ist ein Leerzeichen vor und nach `>`.
+      en: |
+        **The shell redirects, not the command.** `date` simply writes to its standard output and does not know the name of the file. The shell opens the file before it starts `date` and connects it to its standard output. That is why `>` works with every command.
+
+        **Terminal or file?** Some programs check where their output goes. In the terminal, `ls` writes the names side by side to save space, and in colour; into a file it writes one name per line and without colours. By the way, on Debian `ls` is an *alias* for `ls --color=auto` (more about that in module 12) – *auto* means: colours only in the terminal.
+
+        **Spaces:** `date >now.txt` and `date > now.txt` mean the same. It is common to put a space before and after `>`.
+    glossary:
+      - term: standard output (stdout)
+        de: "Standardausgabe – der Kanal, auf den ein Befehl seine normale Ausgabe schreibt. Normalerweise ist das der Bildschirm."
+        en: "The channel a command writes its normal output to. Usually that is the screen."
+      - term: redirection
+        de: "Umleitung – die Shell schickt eine Ausgabe in eine Datei (`>`, `>>`) oder liest eine Eingabe aus einer Datei (`<`)."
+        en: "The shell sends output into a file (`>`, `>>`) or reads input from a file (`<`)."
+      - term: append
+        de: "Anhängen – neue Zeilen ans Ende einer Datei schreiben, ohne den alten Inhalt zu löschen (`>>`)."
+        en: "To write new lines to the end of a file without deleting the old content (`>>`)."
+    reference:
+      - { cmd: "COMMAND > FILE", de: "schreibt die Ausgabe in FILE; ein vorhandenes FILE wird vorher geleert", en: "writes the output into FILE; an existing FILE is emptied first" }
+      - { cmd: "COMMAND >> FILE", de: "hängt die Ausgabe an FILE an", en: "appends the output to FILE" }
+    setup: |
+      empty_dir "$LL_HOME/streams"
+    tasks:
+      - id: kernel
+        goal:
+          de: |
+            Schreib die Kernel-Version (`uname -r`) mit `>` in die Datei `~/streams/kernel.txt`. Auf dem Bildschirm erscheint dabei nichts. Sieh danach mit `cat` nach, was in der Datei steht.
+          en: |
+            Write the kernel version (`uname -r`) into the file `~/streams/kernel.txt` with `>`. Nothing appears on the screen. Then use `cat` to look at what is in the file.
+        setup: |
+          ensure_dir "$LL_HOME/streams"
+          remove "$LL_HOME/streams/kernel.txt"
+        objectives:
+          - text: { de: "`~/streams/kernel.txt` enthält die Kernel-Version", en: "`~/streams/kernel.txt` contains the kernel version" }
+            check: file_has_line "$LL_HOME/streams/kernel.txt" "$(uname -r)"
+        feedback:
+          - when: file_has_line "$LL_HOME/streams/kernel.txt" Linux
+            de: "In `kernel.txt` steht `Linux` – der Name des Kernels, nicht seine Version."
+            en: "`kernel.txt` contains `Linux` – the name of the kernel, not its version."
+          - when: test ! -e "$LL_HOME/streams/kernel.txt" && m07_elsewhere kernel.txt
+            de: "`kernel.txt` liegt nicht in `~/streams`, sondern in dem Verzeichnis, in dem du den Befehl ausgeführt hast."
+            en: "`kernel.txt` is not in `~/streams`, but in the directory in which you ran the command."
+        hints:
+          - de: "Die Form ist immer `BEFEHL > DATEI`: zuerst der Befehl, dann `>`, dann der Name der Datei."
+            en: "The form is always `COMMAND > FILE`: first the command, then `>`, then the name of the file."
+          - de: "Ohne Pfad landet die Datei im aktuellen Verzeichnis (`pwd`). Wechsle vorher mit `cd ~/streams` dorthin oder schreib den ganzen Pfad: `uname -r > ~/streams/kernel.txt`."
+            en: "Without a path, the file ends up in the current directory (`pwd`). Go there first with `cd ~/streams`, or write the full path: `uname -r > ~/streams/kernel.txt`."
+        solution:
+          commands: |
+            cd ~/streams
+            uname -r > kernel.txt
+            cat kernel.txt
+          note:
+            de: "`>` schickt die Ausgabe von `uname -r` in die Datei statt auf den Bildschirm; `cat` zeigt den Inhalt. Mit dem ganzen Pfad (`uname -r > ~/streams/kernel.txt`) klappt es von jedem Verzeichnis aus."
+            en: "`>` sends the output of `uname -r` into the file instead of to the screen; `cat` shows the content. With the full path (`uname -r > ~/streams/kernel.txt`) it works from any directory."
+        debrief:
+          de: "Die Shell hat `kernel.txt` angelegt und die Ausgabe hineingeschickt; `uname` hat davon nichts gemerkt. Darum funktioniert `>` mit jedem Befehl, der etwas ausgibt."
+          en: "The shell created `kernel.txt` and sent the output into it; `uname` did not notice anything. That is why `>` works with every command that prints something."
+        tests:
+          pass:
+            - run: "uname -r > ~/streams/kernel.txt"
+            - { cwd: "{home}/streams", run: "uname -r > kernel.txt; cat kernel.txt" }
+            - run: "cat /proc/sys/kernel/osrelease > /home/{user}/streams/kernel.txt"
+            - run: "cd streams/ && uname -r >> kernel.txt"
+            - run: "uname --kernel-release 1>~/streams//kernel.txt"
+            - { before: "rm -rf {home}/streams && echo junk > {home}/streams && chown {user}: {home}/streams", run: "uname -r > ~/streams/kernel.txt" }
+          fail:
+            - { run: "uname -r", feedback: none }
+            - { run: "uname > ~/streams/kernel.txt", feedback: 0 }
+            - run: "uname -a > ~/streams/kernel.txt"
+            - { cwd: "/tmp", run: "uname -r > kernel.txt", feedback: 1 }
+            - { run: "uname -r > kernel.txt", feedback: 1 }
+            - { run: "uname -r > ~/streams/Kernel.txt", feedback: none }
+
+      - id: photos
+        goal:
+          de: |
+            In `~/streams/photos` liegen Fotos. Speichere mit `ls` und `>` ihre Namen in der Datei `~/streams/photos.txt`. Vergleiche die Datei (`cat`) mit der Ausgabe von `ls` ohne Umleitung: Was ist anders? Trage ein, wie viele Zeilen die Datei hat.
+          en: |
+            There are photos in `~/streams/photos`. Save their names in the file `~/streams/photos.txt` with `ls` and `>`. Compare the file (`cat`) with the output of `ls` without redirection: what is different? Enter how many lines the file has.
+        setup: |
+          m07_photos 5 8
+          remove "$LL_HOME/streams/photos.txt"
+        objectives:
+          - text: { de: "`~/streams/photos.txt` enthält die Namen aller Fotos, einen pro Zeile", en: "`~/streams/photos.txt` contains the names of all photos, one per line" }
+            check: m07_names_in "$LL_HOME/streams/photos.txt" "$LL_HOME/streams/photos"
+          - text: { de: "Anzahl der Zeilen in `photos.txt`", en: "Number of lines in `photos.txt`" }
+            answer: true
+            check: answer_is_number "$(ls -A "$LL_HOME/streams/photos" | wc -l)"
+        feedback:
+          - when: head -n 1 "$LL_HOME/streams/photos.txt" 2>/dev/null | grep -q '^total '
+            de: "In `photos.txt` steht die lange Liste von `ls -l` (mit `total` und den Rechten). Gesucht sind nur die Namen."
+            en: "`photos.txt` contains the long listing of `ls -l` (with `total` and the permissions). Only the names are wanted."
+          - when: grep -qx '\.\.' "$LL_HOME/streams/photos.txt" 2>/dev/null
+            de: "In `photos.txt` stehen auch `.` und `..`. Gesucht sind nur die Namen der Fotos."
+            en: "`photos.txt` also contains `.` and `..`. Only the names of the photos are wanted."
+          - when: test -e "$LL_HOME/streams/photos/photos.txt"
+            de: "`photos.txt` liegt in `~/streams/photos` statt in `~/streams`."
+            en: "`photos.txt` is in `~/streams/photos` instead of in `~/streams`."
+          - when: grep -qx 'photos' "$LL_HOME/streams/photos.txt" 2>/dev/null
+            de: "In `photos.txt` stehen die Namen aus `~/streams`, nicht die aus `~/streams/photos`."
+            en: "`photos.txt` contains the names in `~/streams`, not the ones in `~/streams/photos`."
+        hints:
+          - de: "`ls` bekommt das Verzeichnis als Argument; dahinter folgen `>` und die Zieldatei."
+            en: "`ls` gets the directory as its argument; after that come `>` and the target file."
+          - de: "`ls ~/streams/photos > ~/streams/photos.txt`, danach `cat ~/streams/photos.txt`. Die Zeilen zählt `wc -l` für dich (Modul 3)."
+            en: "`ls ~/streams/photos > ~/streams/photos.txt`, then `cat ~/streams/photos.txt`. `wc -l` counts the lines for you (module 3)."
+        solution:
+          commands: |
+            cd ~/streams
+            ls photos > photos.txt
+            cat photos.txt
+            wc -l photos.txt
+          note:
+            de: "`ls` schreibt die Namen in die Datei, einen pro Zeile. `wc -l` zählt die Zeilen; du kannst sie auch in der Ausgabe von `cat` abzählen."
+            en: "`ls` writes the names into the file, one per line. `wc -l` counts the lines; you can also count them in the output of `cat`."
+        debrief:
+          de: "Im Terminal schreibt `ls` die Namen nebeneinander, in eine Datei aber einen pro Zeile und ohne Farben – `ls` prüft, wohin seine Ausgabe geht. So kann jedes andere Programm die Liste Zeile für Zeile lesen."
+          en: "In the terminal `ls` writes the names side by side, but into a file one per line and without colours – `ls` checks where its output goes. That way any other program can read the list line by line."
+        tests:
+          pass:
+            - { run: "ls ~/streams/photos > ~/streams/photos.txt", answer_cmd: "ls {home}/streams/photos | wc -l" }
+            - { cwd: "{home}/streams", run: "ls -1 photos > photos.txt; cat photos.txt", answer_cmd: "wc -l < {home}/streams/photos.txt" }
+            - { cwd: "{home}/streams/photos", run: "ls > ../photos.txt", answer_cmd: "grep -c '' {home}/streams/photos.txt" }
+            - { run: "ls ~/streams/photos/* > ~/streams/photos.txt", answer_cmd: "ls {home}/streams/photos | wc -l" }
+            - { cwd: "{home}/streams", run: "ls -t photos/ >> photos.txt", answer_cmd: "wc -l < {home}/streams/photos.txt" }
+          fail:
+            - { run: "ls ~/streams/photos", answer_cmd: "ls {home}/streams/photos | wc -l", feedback: none }
+            - { run: "ls -l ~/streams/photos > ~/streams/photos.txt", feedback: 0 }
+            - { run: "ls -a ~/streams/photos > ~/streams/photos.txt", feedback: 1 }
+            - { cwd: "{home}/streams/photos", run: "ls > photos.txt", feedback: 2 }
+            - { cwd: "{home}/streams", run: "ls > photos.txt", feedback: 3 }
+            - { run: "ls ~/streams/photos > ~/streams/photos.txt", answer: "1" }
+
+      - id: append
+        goal:
+          de: |
+            Auf deiner Einkaufsliste `~/streams/shopping.txt` fehlt etwas. Hänge mit `echo` und `>>` die Zeile `coffee` an. Die anderen Einträge müssen erhalten bleiben.
+          en: |
+            Something is missing from your shopping list `~/streams/shopping.txt`. Append the line `coffee` with `echo` and `>>`. The other entries must stay.
+        setup: |
+          f="$LL_HOME/streams/shopping.txt"
+          shuf -n "$(rand_num 4 6)" -e milk bread eggs butter apples rice pasta cheese tomatoes onions yogurt honey tea oranges carrots flour | put_file "$f"
+          state_set m07-shopping "$(cat "$f")"
+        objectives:
+          - text: { de: "Die bisherigen Einträge stehen noch in der Liste", en: "The earlier entries are still on the list" }
+            check: m07_kept "$LL_HOME/streams/shopping.txt" m07-shopping
+          - text: { de: "`coffee` ist als neue letzte Zeile dazugekommen", en: "`coffee` has been added as the new last line" }
+            check: |
+              f="$LL_HOME/streams/shopping.txt"
+              m07_kept "$f" m07-shopping && [ "$(m07_added "$f" m07-shopping | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')" = coffee ]
+        feedback:
+          - when: |
+              f="$LL_HOME/streams/shopping.txt"
+              m07_lost "$f" m07-shopping && [ "$(m07_lines "$f")" = coffee ]
+            de: "Die anderen Einträge sind weg: `>` hat die Datei geleert, bevor `echo` hineinschrieb."
+            en: "The other entries are gone: `>` emptied the file before `echo` wrote into it."
+          - when: |
+              f="$LL_HOME/streams/shopping.txt"
+              m07_kept "$f" m07-shopping && [ "$(m07_added "$f" m07-shopping | grep -c coffee)" -gt 1 ]
+            de: "`coffee` steht jetzt mehr als einmal am Ende der Liste."
+            en: "`coffee` is now at the end of the list more than once."
+          - when: m07_elsewhere shopping.txt
+            de: "Die neue Zeile steht in einer anderen `shopping.txt`, nicht in `~/streams/shopping.txt`."
+            en: "The new line is in another `shopping.txt`, not in `~/streams/shopping.txt`."
+        hints:
+          - de: "`>` würde die Liste leeren. Zum Anhängen gibt es eine eigene Schreibweise – sieh in die Erklärung."
+            en: "`>` would empty the list. There is a separate notation for appending – look at the explanation."
+          - de: "`echo coffee >> ~/streams/shopping.txt`, dann mit `cat` prüfen. Ist die Liste schon kaputt? Mit *Aufgabe → Aufgabe neu vorbereiten* bekommst du sie zurück."
+            en: "`echo coffee >> ~/streams/shopping.txt`, then check with `cat`. Is the list already broken? *Task → Re-prepare task* gives it back to you."
+        solution:
+          commands: |
+            echo coffee >> ~/streams/shopping.txt
+            cat ~/streams/shopping.txt
+          note:
+            de: "`>>` hängt die Ausgabe von `echo` als neue Zeile an. Die alten Zeilen bleiben unberührt."
+            en: "`>>` appends the output of `echo` as a new line. The old lines are not touched."
+        debrief:
+          de: "`>>` passt für alles, was wachsen soll: Listen, Notizen, Protokolle. Ein einziges `>` an dieser Stelle hätte die ganze Liste ohne Warnung gelöscht – einen Papierkorb gibt es dafür nicht."
+          en: "`>>` is right for everything that should grow: lists, notes, logs. A single `>` here would have deleted the whole list without a warning – and there is no trash for that."
+        tests:
+          pass:
+            - run: "echo coffee >> ~/streams/shopping.txt"
+            - { cwd: "{home}/streams", run: 'printf "coffee\n" >> shopping.txt' }
+            - { cwd: "{home}/streams", run: "echo coffee | tee -a shopping.txt" }
+            - { cwd: "{home}/streams", run: "echo 'coffee ' >> ./shopping.txt; echo >> shopping.txt" }
+          fail:
+            - { run: "echo coffee > ~/streams/shopping.txt", feedback: 0 }
+            - { run: "echo coffee >> ~/streams/shopping.txt; echo coffee >> ~/streams/shopping.txt", feedback: 1 }
+            - { run: "echo sugar >> ~/streams/shopping.txt", feedback: none }
+            - { run: "echo coffee >> shopping.txt", feedback: 2 }
+            - { cwd: "{home}/streams", run: "echo Coffee >> shopping.txt", feedback: none }
+
+      - id: report
+        goal:
+          de: |
+            Lege `~/streams/report.txt` mit genau drei Zeilen an: deinem Benutzernamen, dem Namen des Computers und der Kernel-Version – in dieser Reihenfolge. Tippe die Werte nicht selbst, sondern lass sie von den passenden Befehlen in die Datei schreiben.
+          en: |
+            Create `~/streams/report.txt` with exactly three lines: your user name, the name of the computer and the kernel version – in this order. Do not type the values yourself; let the right commands write them into the file.
+        setup: |
+          ensure_dir "$LL_HOME/streams"
+          remove "$LL_HOME/streams/report.txt"
+        objectives:
+          - text: { de: "`report.txt` enthält die drei Zeilen in der richtigen Reihenfolge", en: "`report.txt` contains the three lines in the right order" }
+            check: file_lines_are "$LL_HOME/streams/report.txt" "$(printf '%s\n' "$LL_USER" "$(hostname)" "$(uname -r)")"
+        feedback:
+          - when: |
+              f="$LL_HOME/streams/report.txt"
+              [ "$(m07_lines "$f" | wc -l)" -eq 1 ] && grep -qxF -e "$LL_USER" -e "$(hostname)" -e "$(uname -r)" "$f"
+            de: "In `report.txt` steht nur eine Zeile: Jedes `>` hat die Datei vorher wieder geleert."
+            en: "`report.txt` contains only one line: every `>` emptied the file again first."
+          - when: file_lines_any_order "$LL_HOME/streams/report.txt" "$(printf '%s\n' "$LL_USER" "$(hostname)" "$(uname -r)")"
+            de: "Die drei Zeilen stimmen, aber ihre Reihenfolge nicht."
+            en: "The three lines are right, but their order is not."
+          - when: test "$(m07_lines "$LL_HOME/streams/report.txt" | wc -l)" -gt 3
+            de: "In `report.txt` stehen mehr als drei Zeilen – mindestens eine ist doppelt oder zu viel."
+            en: "`report.txt` contains more than three lines – at least one is there twice or does not belong."
+          - when: test ! -e "$LL_HOME/streams/report.txt" && m07_elsewhere report.txt
+            de: "`report.txt` liegt nicht in `~/streams`, sondern in dem Verzeichnis, in dem du die Befehle ausgeführt hast."
+            en: "`report.txt` is not in `~/streams`, but in the directory in which you ran the commands."
+        hints:
+          - de: "Drei Befehle aus Modul 1 liefern die Werte: `whoami`, `hostname` und `uname -r`."
+            en: "Three commands from module 1 give you the values: `whoami`, `hostname` and `uname -r`."
+          - de: "Der erste Befehl legt die Datei mit `>` an. Die beiden anderen hängen mit `>>` an."
+            en: "The first command creates the file with `>`. The other two append with `>>`."
+          - de: "`whoami > ~/streams/report.txt`, dann `hostname >> …` und `uname -r >> …` mit derselben Datei. Zum Schluss `cat` – und bei Bedarf noch einmal von vorn."
+            en: "`whoami > ~/streams/report.txt`, then `hostname >> …` and `uname -r >> …` with the same file. Finally `cat` – and start again if needed."
+        solution:
+          commands: |
+            cd ~/streams
+            whoami > report.txt
+            hostname >> report.txt
+            uname -r >> report.txt
+            cat report.txt
+          note:
+            de: "Nur der erste Befehl benutzt `>`, danach hängt `>>` an. Mit [[↑]] holst du den letzten Befehl zurück und änderst nur den Anfang."
+            en: "Only the first command uses `>`; after that, `>>` appends. With [[↑]] you bring back the last command and only change its beginning."
+        debrief:
+          de: "Das Muster „einmal `>`, danach nur noch `>>`“ brauchst du oft, wenn eine Datei aus mehreren Befehlen entsteht. Ein Blick mit `cat` am Ende zeigt sofort, ob ein `>` zu viel dabei war."
+          en: "You will often need the pattern \"one `>`, then only `>>`\" when a file is built from several commands. A look with `cat` at the end shows at once whether there was one `>` too many."
+        tests:
+          pass:
+            - run: "whoami > ~/streams/report.txt; hostname >> ~/streams/report.txt; uname -r >> ~/streams/report.txt"
+            - { cwd: "{home}/streams", run: "{ whoami; hostname; uname -r; } > report.txt" }
+            - { cwd: "{home}/streams", run: "id -un > report.txt; uname -n >> report.txt; uname -r >> report.txt; echo >> report.txt" }
+            - { cwd: "{home}/streams", run: "whoami >> report.txt; cat /etc/hostname >> report.txt; uname -r | tee -a report.txt" }
+          fail:
+            - { cwd: "{home}/streams", run: "whoami > report.txt; hostname > report.txt; uname -r > report.txt", feedback: 0 }
+            - { cwd: "{home}/streams", run: "hostname > report.txt; whoami >> report.txt; uname -r >> report.txt", feedback: 1 }
+            - { cwd: "{home}/streams", run: "whoami > report.txt; hostname >> report.txt; hostname >> report.txt; uname -r >> report.txt", feedback: 2 }
+            - { run: "whoami > report.txt; hostname >> report.txt; uname -r >> report.txt", feedback: 3 }
+            - { cwd: "{home}/streams", run: "whoami > report.txt; hostname >> report.txt", feedback: none }
+
+      - id: lost-error
+        goal:
+          de: |
+            Was passiert mit Fehlermeldungen? Probiere es aus: Hänge die Ausgabe von `ls ~/streams/nothing-here` mit `>>` an die Datei `~/streams/log.txt` an. Achte darauf, was auf dem Bildschirm erscheint. Wie viele Zeilen hat `log.txt` danach?
+          en: |
+            What happens to error messages? Try it: append the output of `ls ~/streams/nothing-here` to the file `~/streams/log.txt` with `>>`. Watch what appears on the screen. How many lines does `log.txt` have afterwards?
+        setup: |
+          s="$LL_HOME/streams"
+          remove "$s/nothing-here"
+          for i in $(seq 1 "$(rand_num 4 9)"); do
+            printf '2026-12-%02d 08:%02d backup finished\n' "$i" "$((RANDOM % 60))"
+          done | put_file "$s/log.txt"
+          state_set m07-log "$(cat "$s/log.txt")"
+        objectives:
+          - text: { de: "Du hast die Ausgabe von `ls ~/streams/nothing-here` mit `>>` angehängt", en: "You appended the output of `ls ~/streams/nothing-here` with `>>`" }
+            sticky: true
+            check: |
+              last_cmd_matches '(^|[^[:alnum:]_.-])ls[[:space:]].*nothing-here' && last_cmd_matches '>>' && ! last_cmd_matches '2>|&>'
+          - text: { de: "Anzahl der Zeilen in `log.txt`", en: "Number of lines in `log.txt`" }
+            answer: true
+            check: |
+              f="$LL_HOME/streams/log.txt"
+              m07_kept "$f" m07-log && answer_is_number "$(wc -l < "$f")"
+        feedback:
+          - when: m07_lost "$LL_HOME/streams/log.txt" m07-log
+            de: "Die alten Einträge in `log.txt` sind weg: Ein `>` hat die Datei geleert."
+            en: "The old entries in `log.txt` are gone: a `>` emptied the file."
+          - when: |
+              f="$LL_HOME/streams/log.txt"
+              m07_kept "$f" m07-log && answer_is_number "$(( $(wc -l < "$f") + 1 ))"
+            de: "So viele Zeilen wären es, wenn die Fehlermeldung in `log.txt` gelandet wäre. Sieh mit `cat` nach, was wirklich in der Datei steht."
+            en: "That would be the number if the error message had ended up in `log.txt`. Use `cat` to look at what is really in the file."
+          - when: m07_elsewhere log.txt
+            de: "Die Ausgabe ging an eine `log.txt` im aktuellen Verzeichnis, nicht an `~/streams/log.txt`."
+            en: "The output went to a `log.txt` in the current directory, not to `~/streams/log.txt`."
+        hints:
+          - de: "Tippe `ls ~/streams/nothing-here >> ~/streams/log.txt` und lies, was auf dem Bildschirm steht."
+            en: "Type `ls ~/streams/nothing-here >> ~/streams/log.txt` and read what is on the screen."
+          - de: "Zähle die Zeilen mit `wc -l ~/streams/log.txt` oder sieh mit `cat` nach: Ist eine neue Zeile dazugekommen? Ist `log.txt` kaputt? *Aufgabe → Aufgabe neu vorbereiten* stellt die Datei wieder her."
+            en: "Count the lines with `wc -l ~/streams/log.txt`, or look with `cat`: has a new line been added? Is `log.txt` broken? *Task → Re-prepare task* restores the file."
+        solution:
+          commands: |
+            ls ~/streams/nothing-here >> ~/streams/log.txt
+            cat ~/streams/log.txt
+            wc -l ~/streams/log.txt
+          note:
+            de: "Die Meldung `ls: cannot access '/home/{user}/streams/nothing-here': No such file or directory` erscheint trotz `>>` auf dem Bildschirm. `log.txt` bleibt, wie sie war."
+            en: "The message `ls: cannot access '/home/{user}/streams/nothing-here': No such file or directory` appears on the screen despite `>>`. `log.txt` stays as it was."
+        debrief:
+          de: "Fehlermeldungen benutzen einen eigenen Kanal. `>` und `>>` leiten nur die normale Ausgabe um – darum stand die Meldung auf dem Bildschirm. Wie du auch Fehlermeldungen umleitest, lernst du in der nächsten Lektion."
+          en: "Error messages use a channel of their own. `>` and `>>` only redirect the normal output – that is why the message appeared on the screen. You will learn how to redirect error messages, too, in the next lesson."
+        tests:
+          pass:
+            - { run: "ls ~/streams/nothing-here >> ~/streams/log.txt", answer_cmd: "wc -l < {home}/streams/log.txt" }
+            - { cwd: "{home}/streams", run: "ls nothing-here >>log.txt", answer_cmd: "grep -c '' {home}/streams/log.txt" }
+            - { cwd: "{home}/streams", run: "ls >> log.txt nothing-here", answer_cmd: "wc -l < {home}/streams/log.txt" }
+            - { cwd: "{home}/streams", run: "ls -l ./nothing-here 1>> ./log.txt", answer_cmd: "wc -l < {home}/streams/log.txt" }
+            - steps:
+                - { answer_cmd: "wc -l < {home}/streams/log.txt" }
+                - { run: "ls ~/streams/nothing-here >> ~/streams/log.txt" }
+          fail:
+            - { run: "ls ~/streams/nothing-here >> ~/streams/log.txt", answer_cmd: "echo $(( $(wc -l < {home}/streams/log.txt) + 1 ))", feedback: 1 }
+            - { answer_cmd: "wc -l < {home}/streams/log.txt", feedback: none }
+            - cwd: /tmp
+              run: |
+                rm -f log.txt
+                ls ~/streams/nothing-here >> log.txt
+              answer: "0"
+              feedback: 2
+            - { run: "ls ~/streams/nothing-here >> ~/streams/log.txt", answer: "0" }
+            - { run: "ls ~/streams/nothing-here > ~/streams/log.txt", answer: "0", feedback: 0 }
+            - { run: "ls ~/streams/nothing-here >> ~/streams/log.txt 2>&1", answer_cmd: "wc -l < {home}/streams/log.txt", feedback: none }
+
+  # ---------------------------------------------------------------- 7.2 --
+  - id: errors
+    title:
+      de: Fehlermeldungen umleiten
+      en: Redirecting error messages
+    explain:
+      de: |
+        Jeder Befehl hat zwei Ausgabekanäle: die **Standardausgabe** (*stdout*, Nummer 1) für Ergebnisse und die **Standardfehlerausgabe** (englisch *standard error*, kurz *stderr*, Nummer 2) für Fehlermeldungen. Beide gehen auf den Bildschirm. `>` leitet nur Kanal 1 um – darum bleiben Fehlermeldungen trotz `>` sichtbar. Für Kanal 2 schreibst du `2>`, ohne Leerzeichen zwischen `2` und `>`:
+
+        ```
+        {user}@rootcamp:~/streams$ ls photos videos > found.txt 2> errors.txt
+        {user}@rootcamp:~/streams$ cat errors.txt
+        ls: cannot access 'videos': No such file or directory
+        ```
+
+        - `/dev/null` kennst du aus Modul 3: ein Gerät, das alles schluckt. `2> /dev/null` wirft Fehlermeldungen weg, `> /dev/null` die normale Ausgabe.
+        - `> all.txt 2>&1` schreibt beide Kanäle in dieselbe Datei. `2>&1` heißt: Kanal 2 geht dorthin, wohin Kanal 1 gerade zeigt. In bash geht das kürzer mit `&> all.txt`.
+      en: |
+        Every command has two output channels: **standard output** (*stdout*, number 1) for results and **standard error** (*stderr*, number 2) for error messages. Both go to the screen. `>` only redirects channel 1 – that is why error messages stay visible despite `>`. For channel 2 you write `2>`, without a space between `2` and `>`:
+
+        ```
+        {user}@rootcamp:~/streams$ ls photos videos > found.txt 2> errors.txt
+        {user}@rootcamp:~/streams$ cat errors.txt
+        ls: cannot access 'videos': No such file or directory
+        ```
+
+        - You know `/dev/null` from module 3: a device that swallows everything. `2> /dev/null` throws error messages away, `> /dev/null` the normal output.
+        - `> all.txt 2>&1` writes both channels into the same file. `2>&1` means: channel 2 goes where channel 1 points right now. In bash, `&> all.txt` is shorter.
+    more:
+      de: |
+        **Warum zwei Kanäle?** So kannst du Ergebnisse in eine Datei schreiben und siehst Probleme trotzdem sofort. Und eine Ergebnisdatei bleibt sauber, auch wenn etwas schiefgeht.
+
+        **Kanal 0** ist die Standardeingabe – mehr dazu in der nächsten Lektion. Die Kanalnummern heißen *file descriptors* (Dateideskriptoren).
+
+        **Weitere Formen:** `2>>` hängt Fehlermeldungen an eine Datei an, `&>>` hängt beide Kanäle an. `&>` gibt es in bash, aber nicht in jeder Shell; `> DATEI 2>&1` funktioniert überall.
+
+        **Tippen:** Auf der deutschen Tastatur ist `&` [[Shift+6]] und `/` [[Shift+7]].
+      en: |
+        **Why two channels?** That way you can write results into a file and still see problems at once. And a result file stays clean even when something goes wrong.
+
+        **Channel 0** is standard input – more about it in the next lesson. The channel numbers are called *file descriptors*.
+
+        **More forms:** `2>>` appends error messages to a file, `&>>` appends both channels. `&>` exists in bash, but not in every shell; `> FILE 2>&1` works everywhere.
+
+        **Typing:** on a German keyboard, `&` is [[Shift+6]] and `/` is [[Shift+7]].
+    glossary:
+      - term: standard error (stderr)
+        de: "Standardfehlerausgabe (Kanal 2) – hierhin schreiben Befehle ihre Fehlermeldungen. Normalerweise ist das der Bildschirm."
+        en: "Channel 2 – commands write their error messages here. Usually that is the screen."
+      - term: /dev/null
+        de: "Gerätedatei, die alles verschluckt, was man hineinschreibt. Damit wirft man Ausgaben weg."
+        en: "A device file that swallows everything written into it. Used to throw output away."
+      - term: file descriptor
+        de: "Dateideskriptor – Nummer eines Ein- oder Ausgabekanals: 0 = Standardeingabe, 1 = Standardausgabe, 2 = Standardfehlerausgabe."
+        en: "The number of an input or output channel: 0 = standard input, 1 = standard output, 2 = standard error."
+    reference:
+      - { cmd: "COMMAND 2> FILE", de: "schreibt die Fehlermeldungen in FILE", en: "writes the error messages into FILE" }
+      - { cmd: "COMMAND 2> /dev/null", de: "wirft die Fehlermeldungen weg", en: "throws the error messages away" }
+      - { cmd: "COMMAND > /dev/null", de: "wirft die normale Ausgabe weg", en: "throws the normal output away" }
+      - { cmd: "COMMAND > FILE 2>&1", de: "schreibt Ausgabe und Fehlermeldungen in FILE", en: "writes output and error messages into FILE" }
+      - { cmd: "COMMAND &> FILE", de: "dasselbe, kürzer (nur bash)", en: "the same, shorter (bash only)" }
+      - { cmd: "COMMAND >> FILE 2>&1", de: "hängt Ausgabe und Fehlermeldungen an FILE an", en: "appends output and error messages to FILE" }
+    # Every task creates the files it needs itself, so that it also works when
+    # the learner comes back to it after another lesson emptied ~/streams.
+    setup: |
+      empty_dir "$LL_HOME/streams"
+    tasks:
+      - id: split
+        goal:
+          de: |
+            In `~/streams` gibt es `photos`, aber kein `videos`. Führe dort `ls photos videos` so aus, dass die Liste der Fotos in `found.txt` landet und die Fehlermeldung in `errors.txt`: `ls photos videos > found.txt 2> errors.txt`. Sieh dir danach beide Dateien an.
+          en: |
+            In `~/streams` there is `photos`, but no `videos`. Run `ls photos videos` there so that the list of photos ends up in `found.txt` and the error message in `errors.txt`: `ls photos videos > found.txt 2> errors.txt`. Then look at both files.
+        setup: |
+          s="$LL_HOME/streams"
+          m07_photos 4 7
+          remove "$s/found.txt" "$s/errors.txt" "$s/videos"
+        objectives:
+          - text: { de: "`~/streams/found.txt` enthält die Fotos, aber keine Fehlermeldung", en: "`~/streams/found.txt` contains the photos, but no error message" }
+            check: |
+              f="$LL_HOME/streams/found.txt"
+              m07_has_lines "$f" "$(state_get m07-photos)" && ! grep -q 'cannot access' "$f"
+          - text: { de: "`~/streams/errors.txt` enthält die Fehlermeldung über `videos`", en: "`~/streams/errors.txt` contains the error message about `videos`" }
+            check: file_matches "$LL_HOME/streams/errors.txt" "videos.*No such file or directory"
+        feedback:
+          - when: m07_has_lines "$LL_HOME/streams/errors.txt" "$(state_get m07-photos | head -n 1)"
+            de: "In `errors.txt` steht die normale Ausgabe (die Namen der Fotos) statt der Fehlermeldung."
+            en: "`errors.txt` contains the normal output (the names of the photos) instead of the error message."
+          - when: file_contains "$LL_HOME/streams/found.txt" "cannot access"
+            de: "In `found.txt` steht auch die Fehlermeldung. Sie soll allein in `errors.txt` stehen."
+            en: "`found.txt` also contains the error message. It should be in `errors.txt` only."
+          - when: test ! -e "$LL_HOME/streams/errors.txt" && m07_elsewhere errors.txt
+            de: "`errors.txt` liegt nicht in `~/streams`, sondern in dem Verzeichnis, in dem du den Befehl ausgeführt hast."
+            en: "`errors.txt` is not in `~/streams`, but in the directory in which you ran the command."
+        hints:
+          - de: "Normale Ausgabe ist Kanal 1 (`>`), Fehlermeldungen sind Kanal 2 (`2>`). Beide Umleitungen stehen hinter dem Befehl und seinen Argumenten."
+            en: "Normal output is channel 1 (`>`), error messages are channel 2 (`2>`). Both redirections come after the command and its arguments."
+          - de: "Zwischen `2` und `>` darf kein Leerzeichen stehen – sonst ist `2` ein Argument für `ls`. Tippe in `~/streams`: `ls photos videos > found.txt 2> errors.txt`."
+            en: "There must be no space between `2` and `>` – otherwise `2` is an argument for `ls`. In `~/streams`, type: `ls photos videos > found.txt 2> errors.txt`."
+        solution:
+          commands: |
+            cd ~/streams
+            ls photos videos > found.txt 2> errors.txt
+            cat found.txt
+            cat errors.txt
+          note:
+            de: "`>` schickt Kanal 1 nach `found.txt`, `2>` schickt Kanal 2 nach `errors.txt`. Die Reihenfolge der beiden Umleitungen ist hier egal."
+            en: "`>` sends channel 1 to `found.txt`, `2>` sends channel 2 to `errors.txt`. The order of the two redirections does not matter here."
+        debrief:
+          de: "Auf dem Bildschirm erschien nichts – beide Kanäle gingen in Dateien. Die Zeile `photos:` in `found.txt` schreibt `ls`, weil es mehr als einen Namen bekommen hat: Dann setzt es über jede Liste den Namen des Verzeichnisses."
+          en: "Nothing appeared on the screen – both channels went into files. `ls` writes the line `photos:` in `found.txt` because it got more than one name: then it puts the name of the directory above each list."
+        tests:
+          pass:
+            - { cwd: "{home}/streams", run: "ls photos videos > found.txt 2> errors.txt" }
+            - run: "ls ~/streams/photos ~/streams/videos 2> ~/streams/errors.txt > ~/streams/found.txt"
+            - { cwd: "{home}/streams", run: "ls videos photos/ 2>errors.txt >found.txt" }
+            - { cwd: "{home}/streams", run: "ls -1 photos videos 1> found.txt 2> errors.txt" }
+            - before: "mkdir -p /tmp/m07-keep && echo keep > /tmp/m07-keep/keep.txt && rm -rf {home}/streams && ln -s /tmp/m07-keep {home}/streams"
+              cwd: "{home}/streams"
+              run: "test -f /tmp/m07-keep/keep.txt && ls photos videos > found.txt 2> errors.txt"
+          fail:
+            - { cwd: "{home}/streams", run: "ls photos videos 2 > errors.txt", feedback: 0 }
+            - { cwd: "{home}/streams", run: "ls photos videos > found.txt 2>&1", feedback: 1 }
+            - { cwd: "{home}/streams", run: "ls photos videos > found.txt", feedback: none }
+            - { run: "ls photos videos > found.txt 2> errors.txt", feedback: 2 }
+
+      - id: discard-errors
+        goal:
+          de: |
+            In `~/streams/notes` liegen Notizen. Speichere den Inhalt aller Notizen in `~/streams/all-notes.txt` – in `~/streams` geht das mit `cat notes/*`. Zwei Notizen darfst du nicht lesen: Wirf ihre Fehlermeldungen mit `/dev/null` weg, sodass sie weder auf dem Bildschirm noch in der Datei landen.
+          en: |
+            There are notes in `~/streams/notes`. Save the content of all notes in `~/streams/all-notes.txt` – in `~/streams`, `cat notes/*` does that. You may not read two of the notes: throw their error messages away with `/dev/null`, so that they end up neither on the screen nor in the file.
+        setup: |
+          m07_notes
+          remove "$LL_HOME/streams/all-notes.txt"
+        objectives:
+          - text: { de: "`all-notes.txt` enthält alle Notizen, die du lesen darfst", en: "`all-notes.txt` contains all notes you may read" }
+            check: m07_has_lines "$LL_HOME/streams/all-notes.txt" "$(state_get m07-notes)"
+          - text: { de: "`all-notes.txt` enthält keine Fehlermeldungen", en: "`all-notes.txt` contains no error messages" }
+            check: m07_only_lines "$LL_HOME/streams/all-notes.txt" "$(state_get m07-notes)"
+          - text: { de: "Die Fehlermeldungen sind in `/dev/null` gelandet", en: "The error messages went to `/dev/null`" }
+            sticky: true
+            # the command that wrote all-notes.txt sent channel 2 to /dev/null
+            check: |
+              f="$LL_HOME/streams/all-notes.txt"
+              last_cmd_matches '2>>?[[:space:]]*/dev/null' && last_cmd_matches 'all-notes' &&
+                m07_has_lines "$f" "$(state_get m07-notes)" && m07_only_lines "$f" "$(state_get m07-notes)"
+        feedback:
+          - when: file_contains "$LL_HOME/streams/all-notes.txt" "Permission denied"
+            de: "In `all-notes.txt` stehen die Meldungen `Permission denied`: Kanal 2 ging mit in die Datei."
+            en: "`all-notes.txt` contains the `Permission denied` messages: channel 2 went into the file as well."
+          - when: |
+              f="$LL_HOME/streams/all-notes.txt"
+              [ -f "$f" ] && [ ! -s "$f" ]
+            de: "`all-notes.txt` ist leer: `cat` hat keine Notiz gelesen. Den Grund hätte die Fehlermeldung genannt – sie ist in `/dev/null` verschwunden."
+            en: "`all-notes.txt` is empty: `cat` did not read a single note. The error message would have named the reason – it vanished into `/dev/null`."
+        hints:
+          - de: "`cat notes/*` gibt alle Notizen aus (Modul 5: `*` steht für alle Namen). Die Fehlermeldungen kommen auf Kanal 2."
+            en: "`cat notes/*` prints all notes (module 5: `*` stands for all names). The error messages come on channel 2."
+          - de: "Du brauchst zwei Umleitungen: `>` für die Datei und `2>` für die Fehlermeldungen – mit dem Ziel `/dev/null`."
+            en: "You need two redirections: `>` for the file and `2>` for the error messages – with the target `/dev/null`."
+          - de: "In `~/streams`: `cat notes/* > all-notes.txt 2> /dev/null`."
+            en: "In `~/streams`: `cat notes/* > all-notes.txt 2> /dev/null`."
+        solution:
+          commands: |
+            cd ~/streams
+            cat notes/* > all-notes.txt 2> /dev/null
+            cat all-notes.txt
+          note:
+            de: "`notes/*` steht für alle Dateien in `notes`. `>` schreibt den Inhalt in die Datei, `2> /dev/null` wirft die beiden `Permission denied`-Meldungen weg."
+            en: "`notes/*` stands for all files in `notes`. `>` writes the content into the file, `2> /dev/null` throws the two `Permission denied` messages away."
+        debrief:
+          de: "`2> /dev/null` ist praktisch, wenn du Fehlermeldungen kennst und sie nur stören. Aber Vorsicht: Was in `/dev/null` landet, siehst du nie wieder – wirf nur weg, was du verstanden hast."
+          en: "`2> /dev/null` is handy when you know the error messages and they only get in the way. But careful: whatever ends up in `/dev/null` is gone for good – only throw away what you have understood."
+        tests:
+          pass:
+            - { cwd: "{home}/streams", run: "cat notes/* > all-notes.txt 2> /dev/null" }
+            - run: "cat ~/streams/notes/* 2>/dev/null >~/streams/all-notes.txt"
+            - { cwd: "{home}/streams/notes", run: "cat *.txt 2>>/dev/null 1>../all-notes.txt" }
+            - steps:
+                - { cwd: "{home}/streams", run: "cat notes/* > all-notes.txt" }
+                - { cwd: "{home}/streams", run: "cat notes/* 2>/dev/null | tee all-notes.txt" }
+          fail:
+            - { cwd: "{home}/streams", run: "cat notes/* > all-notes.txt 2>&1", feedback: 0 }
+            - { run: "cat notes/* > ~/streams/all-notes.txt 2> /dev/null", feedback: 1 }
+            - { cwd: "{home}/streams", run: "cat notes/* 2> /dev/null", feedback: none }
+            - { cwd: "{home}/streams", run: "cat notes/* > all-notes.txt", feedback: none }
+            - steps:
+                - { run: "cat notes/* > ~/streams/all-notes.txt 2>/dev/null" }
+                - { cwd: "{home}/streams", run: "cat notes/* > all-notes.txt" }
+              feedback: none
+
+      - id: only-errors
+        goal:
+          de: |
+            Unter `/etc` gibt es Verzeichnisse, in die du nicht hineinschauen darfst. `ls -R /etc` zeigt alles in `/etc` samt Unterverzeichnissen – und meldet diese Verzeichnisse als Fehler. Sorge dafür, dass nur die Fehlermeldungen auf dem Bildschirm erscheinen, und trage den Pfad eines dieser Verzeichnisse ein. Werkzeuge: `ls -R`, `>`, `2>`, `/dev/null`.
+          en: |
+            Under `/etc` there are directories you may not look into. `ls -R /etc` shows everything in `/etc` including the subdirectories – and reports these directories as errors. Make sure that only the error messages appear on the screen, and enter the path of one of these directories. Tools: `ls -R`, `>`, `2>`, `/dev/null`.
+        objectives:
+          - text: { de: "Die normale Ausgabe von `ls -R` ist in `/dev/null` verschwunden", en: "The normal output of `ls -R` vanished into `/dev/null`" }
+            sticky: true
+            # a recursive listing (ls -R, or find), channel 1 to /dev/null,
+            # channel 2 still on the screen
+            check: |
+              last_cmd_matches '(^|[^[:alnum:]_.-])(ls[[:space:]](.*[[:space:]])?(-[[:alpha:]]*R|--recursive)|find[[:space:]])' &&
+                last_cmd_matches '(^|[^2&])>[[:space:]]*/dev/null' && ! last_cmd_matches '/dev/null.*2>&1|2>>?[[:space:]]*/dev/null'
+          - text: { de: "Pfad eines Verzeichnisses unter `/etc`, das du nicht öffnen darfst", en: "Path of a directory under `/etc` that you may not open" }
+            answer: true
+            check: |
+              a=$(m07_answer_dir) || exit 1
+              case "$a" in /etc/?*) ;; *) exit 1 ;; esac
+              [ -d "$a" ] && ! as_user ls "$a" >/dev/null 2>&1
+        feedback:
+          - when: answer_matches_i "cannot open|permission denied"
+            de: "Trage nur den Pfad ein – das Stück zwischen den Anführungszeichen."
+            en: "Enter only the path – the part between the quotes."
+          - when: |
+              a=$(m07_answer_dir) || exit 1
+              case "$a" in /etc/?*) ;; *) exit 1 ;; esac
+              [ -d "$a" ] && as_user ls "$a" >/dev/null 2>&1
+            de: "In dieses Verzeichnis darfst du hineinschauen. Gesucht ist eines, das `ls -R` als Fehler meldet."
+            en: "You may look into this directory. One that `ls -R` reports as an error is wanted."
+        hints:
+          - de: "Die normale Ausgabe von `ls -R /etc` ist sehr lang und verdeckt die Fehlermeldungen. Welchen Kanal willst du loswerden?"
+            en: "The normal output of `ls -R /etc` is very long and hides the error messages. Which channel do you want to get rid of?"
+          - de: "Kanal 1 wirfst du mit `> /dev/null` weg. Dann bleibt nur Kanal 2 auf dem Bildschirm."
+            en: "You throw channel 1 away with `> /dev/null`. Then only channel 2 stays on the screen."
+          - de: "`ls -R /etc > /dev/null` – jede Zeile hat die Form `ls: cannot open directory 'PFAD': Permission denied`."
+            en: "`ls -R /etc > /dev/null` – every line has the form `ls: cannot open directory 'PATH': Permission denied`."
+        solution:
+          commands: |
+            ls -R /etc > /dev/null
+          note:
+            de: "`-R` (*recursive*) zeigt auch alle Unterverzeichnisse. `> /dev/null` wirft die lange Liste weg; übrig bleiben die Fehlermeldungen, zum Beispiel für `/etc/ssl/private`."
+            en: "`-R` (*recursive*) also shows all subdirectories. `> /dev/null` throws the long list away; the error messages remain, for example for `/etc/ssl/private`."
+        debrief:
+          de: "Hier war Kanal 2 das Ergebnis, und Kanal 1 hat nur gestört – `/dev/null` nimmt beide Kanäle auf. `/etc/ssl/private` ist für geheime Schlüssel gedacht; darum darf nur root hinein."
+          en: "Here channel 2 was the result, and channel 1 only got in the way – `/dev/null` takes either channel. `/etc/ssl/private` is meant for secret keys; that is why only root may go in."
+        tests:
+          pass:
+            - { run: "ls -R /etc > /dev/null", answer: "/etc/ssl/private" }
+            - { run: "cd /etc && ls -R 1>/dev/null", answer: "./credstore" }
+            - { run: "ls -R /etc/ 2>&1 >/dev/null", answer: "'/etc/credstore.encrypted/'" }
+            - { run: "ls -lR /etc >>/dev/null", answer: '"/etc/ssl/private":' }
+            - { cwd: "/", run: "ls --recursive etc > /dev/null", answer: "etc/ssl/private" }
+            - { run: "ls /etc -R > /dev/null", answer: "/etc/polkit-1/rules.d" }
+            - { run: "find /etc > /dev/null", answer: "/etc/ssl/private" }
+            - run: "ls -R /etc > /dev/null"
+              answer_cmd: as_user ls -R /etc 2>&1 >/dev/null | tail -n 1 | cut -d"'" -f2
+          fail:
+            - { run: "ls -R /etc > /dev/null", answer: "ls: cannot open directory '/etc/ssl/private': Permission denied", feedback: 0 }
+            - { run: "ls -R /etc > /dev/null", answer: "/etc/apt", feedback: 1 }
+            - { run: "ls -R /etc > /dev/null", answer: "/root", feedback: none }
+            - { run: "ls -R /etc 2> /dev/null", answer: "/etc/ssl/private" }
+            - { run: "ls /etc > /dev/null", answer: "/etc/ssl/private" }
+            - { run: "ls -R /etc &> /dev/null", answer: "/etc/ssl/private" }
+            - { run: "ls -R /etc > /dev/null 2>&1", answer: "/etc/ssl/private" }
+            - { run: "ls -R /etc > /dev/null", answer: "ssl/private", feedback: none }
+
+      - id: both
+        goal:
+          de: |
+            In `~/streams/notes-log.txt` soll alles stehen, was `cat` für die Notizen in `~/streams/notes` ausgibt: der Inhalt der lesbaren Notizen **und** die Fehlermeldungen zu den anderen. Auf dem Bildschirm soll nichts erscheinen.
+          en: |
+            `~/streams/notes-log.txt` should contain everything `cat` prints for the notes in `~/streams/notes`: the content of the readable notes **and** the error messages about the others. Nothing should appear on the screen.
+        setup: |
+          m07_notes
+          remove "$LL_HOME/streams/notes-log.txt"
+        objectives:
+          - text: { de: "`notes-log.txt` enthält den Inhalt der lesbaren Notizen", en: "`notes-log.txt` contains the content of the readable notes" }
+            check: m07_has_lines "$LL_HOME/streams/notes-log.txt" "$(state_get m07-notes)"
+          - text: { de: "`notes-log.txt` enthält beide Fehlermeldungen", en: "`notes-log.txt` contains both error messages" }
+            check: |
+              f="$LL_HOME/streams/notes-log.txt"
+              [ -f "$f" ] && [ "$(grep -c 'Permission denied' "$f")" -ge 2 ]
+        feedback:
+          - when: |
+              f="$LL_HOME/streams/notes-log.txt"
+              m07_has_lines "$f" "$(state_get m07-notes)" && ! grep -q 'Permission denied' "$f"
+            de: "In `notes-log.txt` fehlen die Fehlermeldungen – Kanal 2 ist nicht in der Datei gelandet."
+            en: "The error messages are missing from `notes-log.txt` – channel 2 did not end up in the file."
+          - when: |
+              f="$LL_HOME/streams/notes-log.txt"
+              [ -f "$f" ] && grep -q 'Permission denied' "$f" && ! grep -qv 'Permission denied' "$f"
+            de: "In `notes-log.txt` stehen nur die Fehlermeldungen; der Inhalt der Notizen fehlt."
+            en: "`notes-log.txt` contains only the error messages; the content of the notes is missing."
+          - when: file_contains "$LL_HOME/streams/notes-log.txt" "No such file or directory"
+            de: "In `notes-log.txt` steht `No such file or directory`: `cat` hat die Notizen nicht gefunden."
+            en: "`notes-log.txt` says `No such file or directory`: `cat` did not find the notes."
+        hints:
+          - de: "Beide Kanäle sollen in dieselbe Datei. Die Erklärung nennt dafür zwei Schreibweisen."
+            en: "Both channels should go into the same file. The explanation names two ways to write that."
+          - de: "Zuerst Kanal 1 in die Datei, dann Kanal 2 hinterher: `> DATEI 2>&1`. Oder kurz: `&> DATEI`."
+            en: "First channel 1 into the file, then channel 2 after it: `> FILE 2>&1`. Or shorter: `&> FILE`."
+          - de: "In `~/streams`: `cat notes/* > notes-log.txt 2>&1`."
+            en: "In `~/streams`: `cat notes/* > notes-log.txt 2>&1`."
+        solution:
+          commands: |
+            cd ~/streams
+            cat notes/* > notes-log.txt 2>&1
+            cat notes-log.txt
+          note:
+            de: "`2>&1` schickt Kanal 2 dorthin, wohin Kanal 1 schon zeigt – in die Datei. `cat notes/* &> notes-log.txt` macht dasselbe."
+            en: "`2>&1` sends channel 2 where channel 1 already points – into the file. `cat notes/* &> notes-log.txt` does the same."
+        debrief:
+          de: "So ein Protokoll mit allen Meldungen hilft, wenn später jemand nachvollziehen will, was passiert ist. Die Reihenfolge `> DATEI 2>&1` ist wichtig – warum, siehst du in Lektion 6."
+          en: "A log like this with all messages helps when someone wants to understand later what happened. The order `> FILE 2>&1` matters – you will see why in lesson 6."
+        tests:
+          pass:
+            - { cwd: "{home}/streams", run: "cat notes/* > notes-log.txt 2>&1" }
+            - { cwd: "{home}/streams", run: "cat notes/* &> notes-log.txt" }
+            - run: "cat ~/streams/notes/* >~/streams/notes-log.txt 2>&1"
+            - { cwd: "{home}/streams/notes", run: "cat * >& ../notes-log.txt" }
+          fail:
+            - { cwd: "{home}/streams", run: "cat notes/* > notes-log.txt", feedback: 0 }
+            - { cwd: "{home}/streams", run: "cat notes/* 2>&1 > notes-log.txt", feedback: 0 }
+            - { cwd: "{home}/streams", run: "cat notes/* 2> notes-log.txt", feedback: 1 }
+            - { run: "cat notes/* > ~/streams/notes-log.txt 2>&1", feedback: 2 }
+
+      - id: run-log
+        goal:
+          de: |
+            Das Protokoll `~/streams/run.log` sammelt die Einträge früherer Foto-Prüfungen. Führe in `~/streams` noch einmal `ls photos videos` aus und hänge die vollständige Ausgabe an das Protokoll an: die Liste der Fotos **und** die Fehlermeldung. Die alten Einträge müssen bleiben, und auf dem Bildschirm soll nichts erscheinen.
+          en: |
+            The log `~/streams/run.log` collects the entries of earlier photo checks. In `~/streams`, run `ls photos videos` once more and append its complete output to the log: the list of photos **and** the error message. The old entries must stay, and nothing should appear on the screen.
+        setup: |
+          s="$LL_HOME/streams"
+          m07_photos 4 7
+          remove "$s/videos"
+          for ((i = $(rand_num 3 6); i >= 1; i--)); do
+            printf '%s 07:%02d photo check started\n' "$(date -d "-$i days" +%F)" "$((RANDOM % 60))"
+          done | put_file "$s/run.log"
+          state_set m07-runlog "$(cat "$s/run.log")"
+        objectives:
+          - text: { de: "Die alten Einträge stehen noch am Anfang von `run.log`", en: "The old entries are still at the beginning of `run.log`" }
+            check: m07_kept "$LL_HOME/streams/run.log" m07-runlog
+          - text: { de: "Darunter stehen die Liste der Fotos und die Fehlermeldung über `videos`", en: "Below them are the list of photos and the error message about `videos`" }
+            check: |
+              f="$LL_HOME/streams/run.log"
+              new=$(m07_added "$f" m07-runlog)
+              m07_kept "$f" m07-runlog && grep -q 'videos.*No such file or directory' <<< "$new" && m07_text_has "$new" "$(state_get m07-photos)"
+        feedback:
+          - when: m07_lost "$LL_HOME/streams/run.log" m07-runlog
+            de: "Die alten Einträge sind weg: `>` hat das Protokoll geleert, bevor `ls` hineinschrieb."
+            en: "The old entries are gone: `>` emptied the log before `ls` wrote into it."
+          - when: |
+              f="$LL_HOME/streams/run.log"
+              new=$(m07_added "$f" m07-runlog)
+              m07_kept "$f" m07-runlog && m07_text_has "$new" "$(state_get m07-photos | head -n 1)" && ! grep -q 'No such file' <<< "$new"
+            de: "Die Fehlermeldung fehlt in `run.log` – Kanal 2 ist auf dem Bildschirm gelandet."
+            en: "The error message is missing from `run.log` – channel 2 ended up on the screen."
+          - when: |
+              f="$LL_HOME/streams/run.log"
+              new=$(m07_added "$f" m07-runlog)
+              m07_kept "$f" m07-runlog && grep -q 'No such file' <<< "$new" && ! m07_text_has "$new" "$(state_get m07-photos | head -n 1)"
+            de: "In `run.log` ist nur die Fehlermeldung angekommen; die Liste der Fotos fehlt."
+            en: "Only the error message arrived in `run.log`; the list of photos is missing."
+          - when: m07_elsewhere run.log
+            de: "Die Ausgabe ging an eine `run.log` im aktuellen Verzeichnis, nicht an `~/streams/run.log`."
+            en: "The output went to a `run.log` in the current directory, not to `~/streams/run.log`."
+        hints:
+          - de: "Hier kommen zwei Dinge zusammen: anhängen statt überschreiben (Lektion 1) und beide Kanäle in dieselbe Datei (Erklärung oben)."
+            en: "Two things come together here: appending instead of overwriting (lesson 1) and both channels into the same file (explanation above)."
+          - de: "Nimm die Form `> DATEI 2>&1` und ersetze `>` durch `>>`. Kanal 2 folgt Kanal 1 dann ans Ende der Datei."
+            en: "Take the form `> FILE 2>&1` and replace `>` with `>>`. Channel 2 then follows channel 1 to the end of the file."
+          - de: "In `~/streams`: `ls photos videos >> run.log 2>&1`. Ist das Protokoll schon kaputt? *Aufgabe → Aufgabe neu vorbereiten* stellt es wieder her."
+            en: "In `~/streams`: `ls photos videos >> run.log 2>&1`. Is the log already broken? *Task → Re-prepare task* restores it."
+        solution:
+          commands: |
+            cd ~/streams
+            ls photos videos >> run.log 2>&1
+            cat run.log
+          note:
+            de: "`>>` hängt Kanal 1 an `run.log` an, `2>&1` schickt Kanal 2 dorthin, wohin Kanal 1 jetzt zeigt. In bash geht es kürzer mit `&>> run.log`."
+            en: "`>>` appends channel 1 to `run.log`, `2>&1` sends channel 2 where channel 1 points now. In bash, `&>> run.log` is shorter."
+        debrief:
+          de: "So führen zeitgesteuerte Aufgaben ihre Protokolle (Modul 22): `>> DATEI 2>&1` hängt jeden Lauf samt Fehlermeldungen an. In der Datei steht die Fehlermeldung vor der Liste – `ls` meldet Fehler sofort und schreibt die Liste erst danach."
+          en: "This is how scheduled jobs keep their logs (module 22): `>> FILE 2>&1` appends every run including its error messages. In the file, the error message comes before the list – `ls` reports errors at once and writes the list only afterwards."
+        tests:
+          pass:
+            - { cwd: "{home}/streams", run: "ls photos videos >> run.log 2>&1" }
+            - run: "ls ~/streams/photos ~/streams/videos &>> ~/streams/run.log"
+            - { cwd: "{home}/streams", run: "ls photos videos 1>>run.log 2>>run.log" }
+            - { cwd: "{home}/streams", run: "ls videos photos 2>&1 | tee -a run.log > /dev/null" }
+          fail:
+            - { cwd: "{home}/streams", run: "ls photos videos > run.log 2>&1", feedback: 0 }
+            - { cwd: "{home}/streams", run: "ls photos videos 2>&1 >> run.log", feedback: 1 }
+            - { cwd: "{home}/streams", run: "ls photos videos >> run.log", feedback: 1 }
+            - { cwd: "{home}/streams", run: "ls photos videos 2>> run.log", feedback: 2 }
+            - { run: "ls photos videos >> run.log 2>&1", feedback: 3 }
+
+  # ---------------------------------------------------------------- 7.3 --
+  - id: input
+    title:
+      de: Eingaben aus einer Datei lesen
+      en: Reading input from a file
+    explain:
+      de: |
+        Der dritte Kanal ist die **Standardeingabe** (englisch *standard input*, kurz *stdin*, Nummer 0). Normalerweise ist das die Tastatur: `cat` ohne Argument liest, was du tippst. Mit `<` liest ein Befehl stattdessen aus einer Datei.
+
+        Neu ist `sort`: Es gibt Zeilen alphabetisch sortiert aus. Die Datei bekommt es als Argument oder über `<`:
+
+        ```
+        {user}@rootcamp:~/streams$ cat fruit.txt
+        cherry
+        apple
+        banana
+        {user}@rootcamp:~/streams$ sort < fruit.txt
+        apple
+        banana
+        cherry
+        {user}@rootcamp:~/streams$ wc -l fruit.txt
+        3 fruit.txt
+        {user}@rootcamp:~/streams$ wc -l < fruit.txt
+        3
+        ```
+
+        Mit `<` öffnet die Shell die Datei und gibt `wc` nur den Inhalt. `wc` kennt den Dateinamen nicht – darum fehlt er in der Ausgabe.
+
+        `<` und `>` gehen auch zusammen: `sort < fruit.txt > sorted.txt`.
+      en: |
+        The third channel is **standard input** (*stdin*, number 0). Usually that is the keyboard: `cat` without an argument reads what you type. With `<`, a command reads from a file instead.
+
+        New here is `sort`: it prints lines in alphabetical order. It gets the file as an argument or through `<`:
+
+        ```
+        {user}@rootcamp:~/streams$ cat fruit.txt
+        cherry
+        apple
+        banana
+        {user}@rootcamp:~/streams$ sort < fruit.txt
+        apple
+        banana
+        cherry
+        {user}@rootcamp:~/streams$ wc -l fruit.txt
+        3 fruit.txt
+        {user}@rootcamp:~/streams$ wc -l < fruit.txt
+        3
+        ```
+
+        With `<`, the shell opens the file and gives `wc` only the content. `wc` does not know the file name – that is why it is missing from the output.
+
+        `<` and `>` also work together: `sort < fruit.txt > sorted.txt`.
+    more:
+      de: |
+        **Ohne Datei liest `sort` die Tastatur:** Tippe `sort`, dann ein paar Wörter, jedes in einer eigenen Zeile, und zum Schluss [[Ctrl+D]] – `sort` gibt sie sortiert aus. Viele Befehle arbeiten so: Bekommen sie einen Dateinamen, lesen sie die Datei, sonst die Standardeingabe.
+
+        **Groß und klein:** `sort` sortiert nach den Regeln der eingestellten Sprache (hier `en_US.UTF-8`). Groß- und Kleinschreibung zählt dabei erst, wenn die Wörter sonst gleich sind. Mehr über `sort` lernst du in Modul 8.
+
+        **Here-Document:** Mit `<<` liest ein Befehl mehrere Zeilen direkt von der Befehlszeile, bis zu einem Endwort. Die Shell zeigt dabei `>` am Zeilenanfang:
+
+        ```
+        {user}@rootcamp:~/streams$ sort <<EOF
+        > cherry
+        > apple
+        > EOF
+        apple
+        cherry
+        ```
+
+        **Here-String:** Mit `<<<` bekommt ein Befehl einen einzelnen Text als Eingabe: `wc -w <<< "one two three"` gibt `3` aus.
+      en: |
+        **Without a file, `sort` reads the keyboard:** type `sort`, then a few words, each on its own line, and finally [[Ctrl+D]] – `sort` prints them in order. Many commands work like this: with a file name they read the file, without one they read standard input.
+
+        **Upper and lower case:** `sort` sorts by the rules of the language that is set (here `en_US.UTF-8`). Upper and lower case only count when the words are otherwise equal. You will learn more about `sort` in module 8.
+
+        **Here document:** with `<<`, a command reads several lines straight from the command line, up to an end word. Meanwhile the shell shows `>` at the start of each line:
+
+        ```
+        {user}@rootcamp:~/streams$ sort <<EOF
+        > cherry
+        > apple
+        > EOF
+        apple
+        cherry
+        ```
+
+        **Here string:** with `<<<`, a command gets a single text as its input: `wc -w <<< "one two three"` prints `3`.
+    glossary:
+      - term: standard input (stdin)
+        de: "Standardeingabe (Kanal 0) – woher ein Befehl liest. Normalerweise die Tastatur; mit `<` eine Datei."
+        en: "Channel 0 – where a command reads from. Usually the keyboard; with `<` a file."
+    reference:
+      - { cmd: "COMMAND < FILE", de: "liest die Standardeingabe aus FILE", en: "reads standard input from FILE" }
+      - { cmd: "sort FILE", de: "gibt die Zeilen von FILE alphabetisch sortiert aus", en: "prints the lines of FILE in alphabetical order" }
+      - { cmd: "wc -l < FILE", de: "zählt die Zeilen und gibt nur die Zahl aus", en: "counts the lines and prints only the number" }
+    # Every task creates the files it needs itself (see lesson 7.2).
+    setup: |
+      empty_dir "$LL_HOME/streams"
+    tasks:
+      - id: last-guest
+        goal:
+          de: |
+            Sortiere die Gästeliste mit `sort < ~/streams/guests.txt`. Wer steht nach dem Sortieren ganz unten?
+          en: |
+            Sort the guest list with `sort < ~/streams/guests.txt`. Who is at the very bottom after sorting?
+        setup: |
+          mapfile -t g < <(m07_names 8 12)
+          first=$(printf '%s\n' "${g[@]}" | sort | head -n 1)
+          last=$(printf '%s\n' "${g[@]}" | sort | tail -n 1)
+          # neither the first nor the last line of the file may give the answer away
+          while [ "${g[0]}" = "$first" ] || [ "${g[0]}" = "$last" ] || [ "${g[-1]}" = "$last" ] || [ "${g[-1]}" = "$first" ]; do
+            mapfile -t g < <(printf '%s\n' "${g[@]}" | shuf)
+          done
+          printf '%s\n' "${g[@]}" | put_file "$LL_HOME/streams/guests.txt"
+          state_set m07-guests-first "$first"
+          state_set m07-guests-last "$last"
+          state_set m07-guests-bottom "${g[-1]}"
+        objectives:
+          - text: { de: "Letzter Name nach dem Sortieren", en: "Last name after sorting" }
+            answer: true
+            check: answer_is_i "$(state_get m07-guests-last)"
+        feedback:
+          - when: answer_is_i "$(state_get m07-guests-bottom)"
+            de: "Das ist der letzte Name in der Datei – aber nicht nach dem Sortieren."
+            en: "That is the last name in the file – but not after sorting."
+          - when: answer_is_i "$(state_get m07-guests-first)"
+            de: "Das ist der erste Name nach dem Sortieren. Gesucht ist der letzte."
+            en: "That is the first name after sorting. The last one is wanted."
+        hints:
+          - de: "Tippe genau `sort < ~/streams/guests.txt`. Die letzte Zeile der Ausgabe steht direkt über der neuen Eingabeaufforderung."
+            en: "Type exactly `sort < ~/streams/guests.txt`. The last line of the output is right above the new prompt."
+          - de: "Zum Vergleich zeigt `cat ~/streams/guests.txt` die Liste unsortiert."
+            en: "For comparison, `cat ~/streams/guests.txt` shows the list unsorted."
+        solution:
+          commands: |
+            sort < ~/streams/guests.txt
+          note:
+            de: "`<` schickt den Inhalt von `guests.txt` in die Standardeingabe von `sort`. `sort ~/streams/guests.txt` liefert dasselbe."
+            en: "`<` sends the content of `guests.txt` to the standard input of `sort`. `sort ~/streams/guests.txt` gives the same result."
+        debrief:
+          de: "`sort` hat die Datei nicht verändert – es hat sie nur sortiert ausgegeben. Willst du das Ergebnis behalten, leitest du es mit `>` in eine **neue** Datei um."
+          en: "`sort` did not change the file – it only printed it in order. If you want to keep the result, redirect it into a **new** file with `>`."
+        tests:
+          pass:
+            - { run: "sort < ~/streams/guests.txt", answer_cmd: "state_get m07-guests-last" }
+            - { answer_cmd: "sort {home}/streams/guests.txt | tail -n 1" }
+            - { answer_cmd: "state_get m07-guests-last | tr '[:upper:]' '[:lower:]'" }
+          fail:
+            - { answer_cmd: "tail -n 1 {home}/streams/guests.txt", feedback: 0 }
+            - { answer_cmd: "sort {home}/streams/guests.txt | head -n 1", feedback: 1 }
+            - { answer_cmd: "head -n 1 {home}/streams/guests.txt", feedback: none }
+
+      - id: count-only
+        goal:
+          de: |
+            In `~/streams/count.txt` soll stehen, wie viele Zeilen `~/streams/orders.txt` hat – nur die Zahl, ohne Dateinamen. Werkzeuge: `wc -l`, `<`, `>`, `cat`.
+          en: |
+            `~/streams/count.txt` should say how many lines `~/streams/orders.txt` has – only the number, without the file name. Tools: `wc -l`, `<`, `>`, `cat`.
+        setup: |
+          s="$LL_HOME/streams"
+          remove "$s/count.txt"
+          n=$(rand_num 40 90)
+          items=(pencil notebook stapler eraser ruler folder marker envelope)
+          for ((i = 1; i <= n; i++)); do
+            printf 'order %d: %d x %s\n' $((1000 + i)) $((RANDOM % 9 + 1)) "${items[RANDOM % 8]}"
+          done | put_file "$s/orders.txt"
+          state_set m07-orders "$n"
+        objectives:
+          - text: { de: "`count.txt` enthält nur die Anzahl der Zeilen von `orders.txt`", en: "`count.txt` contains only the number of lines of `orders.txt`" }
+            check: |
+              f="$LL_HOME/streams/count.txt"
+              [ -f "$f" ] && [ "$(tr -d '[:space:]' < "$f")" = "$(state_get m07-orders)" ]
+        feedback:
+          - when: grep -q "^[[:space:]]*$(state_get m07-orders)[[:space:]].*orders" "$LL_HOME/streams/count.txt" 2>/dev/null
+            de: "In `count.txt` steht auch der Dateiname. Gesucht ist nur die Zahl."
+            en: "`count.txt` also contains the file name. Only the number is wanted."
+          - when: grep -qE "^[[:space:]]*$(state_get m07-orders)[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]*$" "$LL_HOME/streams/count.txt" 2>/dev/null
+            de: "In `count.txt` stehen drei Zahlen: Zeilen, Wörter und Bytes. Gesucht ist nur die Zahl der Zeilen."
+            en: "`count.txt` contains three numbers: lines, words and bytes. Only the number of lines is wanted."
+        hints:
+          - de: "`wc -l` zählt Zeilen. Bekommt es einen Dateinamen als Argument, schreibt es ihn mit aus."
+            en: "`wc -l` counts lines. If it gets a file name as an argument, it prints the name, too."
+          - de: "Gib `wc` den Inhalt über `<` statt den Namen als Argument – und leite das Ergebnis mit `>` in die Datei um."
+            en: "Give `wc` the content through `<` instead of the name as an argument – and redirect the result into the file with `>`."
+          - de: "In `~/streams`: `wc -l < orders.txt > count.txt`."
+            en: "In `~/streams`: `wc -l < orders.txt > count.txt`."
+        solution:
+          commands: |
+            cd ~/streams
+            wc -l < orders.txt > count.txt
+            cat count.txt
+          note:
+            de: "`<` liefert den Inhalt von `orders.txt`, `>` schreibt die Zahl nach `count.txt`. Die Reihenfolge der beiden Umleitungen ist egal."
+            en: "`<` supplies the content of `orders.txt`, `>` writes the number to `count.txt`. The order of the two redirections does not matter."
+        debrief:
+          de: "Eine Datei mit nur einer Zahl lässt sich später leicht weiterverwenden, zum Beispiel in einem Skript (Modul 20). Es gibt noch einen Weg ohne Dateinamen: die Pipe – sie kommt in der nächsten Lektion."
+          en: "A file with just a number is easy to use later, for example in a script (module 20). There is one more way without the file name: the pipe – it comes in the next lesson."
+        tests:
+          pass:
+            - { cwd: "{home}/streams", run: "wc -l < orders.txt > count.txt" }
+            - { cwd: "{home}/streams", run: "cat orders.txt | wc -l > count.txt" }
+            - run: "wc -l < ~/streams/orders.txt > ~/streams/count.txt"
+            - { cwd: "{home}/streams", run: "> count.txt wc --lines < orders.txt" }
+          fail:
+            - { cwd: "{home}/streams", run: "wc -l orders.txt > count.txt", feedback: 0 }
+            - { cwd: "{home}/streams", run: "wc < orders.txt > count.txt", feedback: 1 }
+            - { cwd: "{home}/streams", run: "wc -l < orders.txt", feedback: none }
+
+      - id: who-complains
+        goal:
+          de: |
+            Eine Datei `~/streams/visitors.txt` gibt es nicht. Führe in `~/streams` nacheinander `sort visitors.txt` und `sort < visitors.txt` aus und vergleiche die beiden Fehlermeldungen. Wer meldet den Fehler beim zweiten Befehl? Trage den Namen ein, der dort am Anfang der Meldung steht.
+          en: |
+            There is no file `~/streams/visitors.txt`. In `~/streams`, run `sort visitors.txt` and then `sort < visitors.txt` and compare the two error messages. Who reports the error in the second case? Enter the name at the start of that message.
+        setup: |
+          ensure_dir "$LL_HOME/streams"
+          remove "$LL_HOME/streams/visitors.txt"
+        objectives:
+          - text: { de: "Wer meldet den Fehler bei `sort < visitors.txt`?", en: "Who reports the error for `sort < visitors.txt`?" }
+            answer: true
+            check: answer_matches_i '(^|[^[:alpha:]])(bash|shell)([^[:alpha:]]|$)' && ! answer_matches_i 'sort|visitors|no such'
+        feedback:
+          - when: answer_is_i sort "sort:"
+            de: "`sort` meldet sich nur beim ersten Befehl. Beim zweiten steht ein anderer Name am Anfang der Meldung."
+            en: "`sort` only reports the error for the first command. In the second case another name is at the start of the message."
+          - when: answer_matches_i 'visitors|no such file'
+            de: "Gesucht ist nur der Name am Anfang der Meldung, vor dem ersten Doppelpunkt."
+            en: "Only the name at the start of the message is wanted, before the first colon."
+        hints:
+          - de: "Beide Meldungen haben die Form *Programm: Objekt: Grund*. Vergleiche jeweils den Teil vor dem ersten Doppelpunkt."
+            en: "Both messages have the form *program: object: reason*. Compare the part before the first colon."
+          - de: "Beim zweiten Befehl beginnt die Meldung mit `-bash:`. Aus Modul 1 weißt du, wer sich mit diesem Namen meldet."
+            en: "In the second case the message starts with `-bash:`. You know from module 1 who reports with this name."
+        solution:
+          commands: |
+            cd ~/streams
+            sort visitors.txt
+            sort < visitors.txt
+          note:
+            de: "`sort: cannot read: visitors.txt: No such file or directory` kommt von `sort`. `-bash: visitors.txt: No such file or directory` kommt von der Shell: Sie konnte die Datei für `<` nicht öffnen und hat `sort` gar nicht erst gestartet."
+            en: "`sort: cannot read: visitors.txt: No such file or directory` comes from `sort`. `-bash: visitors.txt: No such file or directory` comes from the shell: it could not open the file for `<` and did not even start `sort`."
+        debrief:
+          de: "Die Shell richtet alle Umleitungen ein, **bevor** sie den Befehl startet. Das erklärt in Lektion 6 eine gefährliche Falle. Auch der Exit-Status ist verschieden: `2` von `sort`, `1` von der Shell."
+          en: "The shell sets up all redirections **before** it starts the command. In lesson 6 this explains a dangerous trap. The exit status differs, too: `2` from `sort`, `1` from the shell."
+        tests:
+          pass:
+            - { cwd: "{home}/streams", run: "sort visitors.txt; sort < visitors.txt", answer: "-bash" }
+            - { answer: "Bash" }
+            - { answer: "die Shell" }
+            - { answer: "Shell (bash):" }
+            - { answer: "the shell itself" }
+          fail:
+            - { answer: "sort", feedback: 0 }
+            - { answer: "sort:", feedback: 0 }
+            - { answer: "-bash: visitors.txt: No such file or directory", feedback: 1 }
+            - { answer: "visitors.txt", feedback: 1 }
+            - { answer: "bash sort", feedback: none }
+
+  # ---------------------------------------------------------------- 7.4 --
+  - id: pipes
+    title:
+      de: Befehle mit Pipes verbinden
+      en: Connecting commands with pipes
+    explain:
+      de: |
+        Mit `|` (der **Pipe**, englisch für *Rohr*) schickst du die Standardausgabe eines Befehls direkt in die Standardeingabe des nächsten – ganz ohne Zwischendatei:
+
+        ```
+        {user}@rootcamp:~/streams$ ls /etc | wc -l
+        146
+        {user}@rootcamp:~/streams$ sort fruit.txt | head -n 2
+        apple
+        banana
+        ```
+
+        Befehle, die mit `|` verbunden sind, heißen **Pipeline**. Lies sie von links nach rechts: `ls` schreibt die Namen, `wc -l` zählt die Zeilen. Weil die Ausgabe von `ls` nicht ins Terminal geht, schreibt `ls` einen Namen pro Zeile – wie in eine Datei. So zählt `wc -l` genau die Namen.
+
+        Fehlermeldungen gehen nicht durch die Pipe; sie landen weiter auf dem Bildschirm.
+
+        Lange Ausgaben schickst du in `less` und blätterst darin: `ls --help | less`, beenden mit [[q]].
+
+        `|` tippst du auf der deutschen Tastatur mit [[AltGr+<]].
+      en: |
+        With `|` (the **pipe**) you send the standard output of one command straight into the standard input of the next one – without any file in between:
+
+        ```
+        {user}@rootcamp:~/streams$ ls /etc | wc -l
+        146
+        {user}@rootcamp:~/streams$ sort fruit.txt | head -n 2
+        apple
+        banana
+        ```
+
+        Commands connected with `|` form a **pipeline**. Read it from left to right: `ls` writes the names, `wc -l` counts the lines. Because the output of `ls` does not go to the terminal, `ls` writes one name per line – as into a file. So `wc -l` counts exactly the names.
+
+        Error messages do not go through the pipe; they still appear on the screen.
+
+        Send long output into `less` to page through it: `ls --help | less`, quit with [[q]].
+
+        On a German keyboard you type `|` with [[AltGr+<]].
+    more:
+      de: |
+        **Lange Ketten:** Eine Pipeline kann beliebig viele Befehle haben: `sort cities.txt | head -n 5 | tail -n 1` zeigt die fünfte Stadt im Alphabet. Jeder Befehl erledigt einen kleinen Schritt – das ist die Grundidee von Unix.
+
+        **Pipe oder Umleitung?** Nach `|` folgt immer ein Befehl, nach `>` immer ein Dateiname. In Modul 10 kommt `grep` dazu, das wichtigste Werkzeug in Pipelines: Es filtert Zeilen.
+      en: |
+        **Long chains:** a pipeline can have any number of commands: `sort cities.txt | head -n 5 | tail -n 1` shows the fifth city in the alphabet. Each command does one small step – that is the basic idea of Unix.
+
+        **Pipe or redirection?** After `|` there is always a command, after `>` always a file name. In module 10 you will add `grep`, the most important tool in pipelines: it filters lines.
+    glossary:
+      - term: pipe
+        de: "Verbindung `|` zwischen zwei Befehlen: Die Standardausgabe des linken wird zur Standardeingabe des rechten."
+        en: "The connection `|` between two commands: the standard output of the left one becomes the standard input of the right one."
+      - term: pipeline
+        de: "Kette aus Befehlen, die mit `|` verbunden sind, zum Beispiel `ls | sort | head`."
+        en: "A chain of commands connected with `|`, for example `ls | sort | head`."
+    reference:
+      - { cmd: "COMMAND1 | COMMAND2", de: "schickt die Ausgabe von COMMAND1 als Eingabe an COMMAND2", en: "sends the output of COMMAND1 as input to COMMAND2" }
+      - { cmd: "COMMAND | wc -l", de: "zählt die Zeilen der Ausgabe", en: "counts the lines of the output" }
+      - { cmd: "COMMAND | head -n N", de: "zeigt nur die ersten N Zeilen der Ausgabe", en: "shows only the first N lines of the output" }
+      - { cmd: "COMMAND | less", de: "zeigt eine lange Ausgabe seitenweise", en: "shows long output page by page" }
+    # Every task creates the files it needs itself (see lesson 7.2).
+    setup: |
+      empty_dir "$LL_HOME/streams"
+    tasks:
+      - id: count
+        goal:
+          de: |
+            Wie viele Dateien liegen in `~/streams/inbox`? Es sind zu viele zum Abzählen. Lass sie mit `ls ~/streams/inbox | wc -l` zählen.
+          en: |
+            How many files are in `~/streams/inbox`? There are too many to count by hand. Let `ls ~/streams/inbox | wc -l` count them.
+        setup: |
+          m07_inbox
+        objectives:
+          - text: { de: "Anzahl der Dateien in `inbox`", en: "Number of files in `inbox`" }
+            answer: true
+            check: |
+              d="$LL_HOME/streams/inbox"
+              [ -d "$d" ] && answer_is_number "$(ls -A "$d" | wc -l)"
+        feedback:
+          - when: |
+              d="$LL_HOME/streams/inbox"
+              [ -d "$d" ] && answer_is_number "$(( $(ls -A "$d" | wc -l) + 1 ))"
+            de: "Eine zu viel. Hast du `ls -l` benutzt? Es schreibt zusätzlich die Zeile `total …`, und `wc -l` zählt sie mit."
+            en: "One too many. Did you use `ls -l`? It writes the extra line `total …`, and `wc -l` counts it."
+          - when: |
+              d="$LL_HOME/streams/inbox"
+              [ -d "$d" ] && answer_is_number "$(( $(ls -A "$d" | wc -l) + 2 ))"
+            de: "Zwei zu viel. Hast du `ls -a` benutzt? Dann zählen auch `.` und `..` mit."
+            en: "Two too many. Did you use `ls -a`? Then `.` and `..` are counted as well."
+        hints:
+          - de: "Tippe `ls ~/streams/inbox | wc -l`. Das `|` tippst du mit [[AltGr+<]]."
+            en: "Type `ls ~/streams/inbox | wc -l`. On a German keyboard, `|` is [[AltGr+<]]."
+          - de: "Die Zahl, die `wc -l` ausgibt, ist die Antwort."
+            en: "The number that `wc -l` prints is the answer."
+        solution:
+          commands: |
+            ls ~/streams/inbox | wc -l
+          note:
+            de: "`ls` schreibt die Namen in die Pipe, einen pro Zeile; `wc -l` zählt die Zeilen."
+            en: "`ls` writes the names into the pipe, one per line; `wc -l` counts the lines."
+        debrief:
+          de: "Ohne Pipe bräuchtest du zwei Schritte und eine Zwischendatei: `ls inbox > list.txt` und `wc -l < list.txt`. Die Pipe erledigt das in einem Befehl und hinterlässt keine Datei."
+          en: "Without a pipe you would need two steps and a file in between: `ls inbox > list.txt` and `wc -l < list.txt`. The pipe does it in one command and leaves no file behind."
+        tests:
+          pass:
+            - { run: "ls ~/streams/inbox | wc -l", answer_cmd: "state_get m07-inbox" }
+            - { answer_cmd: "ls -A {home}/streams/inbox | wc -l" }
+            - { cwd: "{home}/streams/inbox", run: "ls -1 | wc -l", answer_cmd: "ls {home}/streams/inbox | wc -l" }
+          fail:
+            - { answer_cmd: "ls -l {home}/streams/inbox | wc -l", feedback: 0 }
+            - { answer_cmd: "ls -a {home}/streams/inbox | wc -l", feedback: 1 }
+            - { answer: "0", feedback: none }
+
+      - id: top3
+        goal:
+          de: |
+            Schreib die drei Städte aus `~/streams/cities.txt`, die im Alphabet zuerst kommen, sortiert in die Datei `~/streams/top3.txt`. Verbinde dafür `sort` und `head` mit einer Pipe und leite das Ergebnis in die Datei um.
+          en: |
+            Write the three cities from `~/streams/cities.txt` that come first in the alphabet into the file `~/streams/top3.txt`, sorted. Connect `sort` and `head` with a pipe for this, and redirect the result into the file.
+        setup: |
+          s="$LL_HOME/streams"
+          remove "$s/top3.txt"
+          # the first three lines of the file must not already be the answer
+          while :; do
+            mapfile -t c < <(shuf -n "$(rand_num 8 12)" -e Aachen Augsburg Berlin Bonn Bremen Cologne Dresden Erfurt \
+              Frankfurt Freiburg Hamburg Hanover Heidelberg Kiel Leipzig Mainz Munich Nuremberg Potsdam Rostock Stuttgart Trier Ulm)
+            [ "$(printf '%s\n' "${c[@]:0:3}" | sort)" != "$(printf '%s\n' "${c[@]}" | sort | head -n 3)" ] && break
+          done
+          printf '%s\n' "${c[@]}" | put_file "$s/cities.txt"
+          state_set m07-cities "$(printf '%s\n' "${c[@]}")"
+        objectives:
+          - text: { de: "`top3.txt` enthält die ersten drei Städte im Alphabet, sortiert", en: "`top3.txt` contains the first three cities in the alphabet, sorted" }
+            check: file_lines_are "$LL_HOME/streams/top3.txt" "$(state_get m07-cities | sort | head -n 3)"
+        feedback:
+          - when: file_lines_are "$LL_HOME/streams/top3.txt" "$(state_get m07-cities | sort)"
+            de: "In `top3.txt` stehen alle Städte, nicht nur drei."
+            en: "`top3.txt` contains all cities, not only three."
+          - when: file_lines_any_order "$LL_HOME/streams/top3.txt" "$(state_get m07-cities | head -n 3)"
+            de: "Das sind die ersten drei Zeilen der Datei – nicht die ersten drei im Alphabet."
+            en: "These are the first three lines of the file – not the first three in the alphabet."
+        hints:
+          - de: "Erst sortieren, dann die ersten drei Zeilen nehmen, dann in die Datei schreiben – in dieser Reihenfolge von links nach rechts."
+            en: "First sort, then take the first three lines, then write them into the file – in this order from left to right."
+          - de: "`head -n 3` zeigt die ersten drei Zeilen seiner Eingabe (Modul 3). Das `>` kommt ganz ans Ende."
+            en: "`head -n 3` shows the first three lines of its input (module 3). The `>` goes at the very end."
+          - de: "In `~/streams`: `sort cities.txt | head -n 3 > top3.txt`."
+            en: "In `~/streams`: `sort cities.txt | head -n 3 > top3.txt`."
+        solution:
+          commands: |
+            cd ~/streams
+            sort cities.txt | head -n 3 > top3.txt
+            cat top3.txt
+          note:
+            de: "`sort` sortiert, `head -n 3` behält die ersten drei Zeilen, `>` schreibt sie in die Datei. `sort < cities.txt | head -n 3 > top3.txt` geht genauso."
+            en: "`sort` sorts, `head -n 3` keeps the first three lines, `>` writes them into the file. `sort < cities.txt | head -n 3 > top3.txt` works just as well."
+        debrief:
+          de: "Das `>` am Ende gehört zum letzten Befehl der Pipeline: Nur die Ausgabe von `head` landet in der Datei. Ein `>` mitten in der Pipeline würde die Kette unterbrechen."
+          en: "The `>` at the end belongs to the last command of the pipeline: only the output of `head` ends up in the file. A `>` in the middle of the pipeline would break the chain."
+        tests:
+          pass:
+            - { cwd: "{home}/streams", run: "sort cities.txt | head -n 3 > top3.txt" }
+            - { cwd: "{home}/streams", run: "sort < cities.txt | head -3 > top3.txt" }
+            - run: "sort ~/streams/cities.txt | head -n 3 | tee ~/streams/top3.txt"
+            - { cwd: "{home}/streams", run: "sort cities.txt > sorted.txt; head --lines=3 sorted.txt > top3.txt" }
+          fail:
+            - { cwd: "{home}/streams", run: "sort cities.txt > top3.txt", feedback: 0 }
+            - { cwd: "{home}/streams", run: "sort cities.txt > top3.txt | head -n 3", feedback: 0 }
+            - { cwd: "{home}/streams", run: "head -n 3 cities.txt > top3.txt", feedback: 1 }
+            - { cwd: "{home}/streams", run: "head -n 3 cities.txt | sort > top3.txt", feedback: 1 }
+            - { cwd: "{home}/streams", run: "sort -r cities.txt | head -n 3 > top3.txt" }
+
+      - id: pipe-status
+        goal:
+          de: |
+            Welchen Exit-Status hat eine Pipeline? Führe `ls ~/streams/nothing-here | wc -l` aus und gleich danach `echo $?`. Führe dann `ls ~/streams/nothing-here` allein aus, wieder gefolgt von `echo $?`. Trage beide Zahlen ein, getrennt durch ein Leerzeichen: zuerst die der Pipeline.
+          en: |
+            Which exit status does a pipeline have? Run `ls ~/streams/nothing-here | wc -l` and right after it `echo $?`. Then run `ls ~/streams/nothing-here` on its own, again followed by `echo $?`. Enter both numbers, separated by a space: the pipeline's first.
+        setup: |
+          ensure_dir "$LL_HOME/streams"
+          remove "$LL_HOME/streams/nothing-here"
+        objectives:
+          - text: { de: "Exit-Status der Pipeline, dann von `ls` allein", en: "Exit status of the pipeline, then of `ls` alone" }
+            answer: true
+            check: answer_matches '^0[^0-9]+2$'
+        feedback:
+          - when: answer_matches '^2[^0-9]+2$'
+            de: "Die erste Zahl stimmt nicht: Die Pipeline meldet einen anderen Status als `ls` allein. Frag `$?` direkt nach der Pipeline ab."
+            en: "The first number is wrong: the pipeline reports a different status than `ls` alone. Ask for `$?` right after the pipeline."
+          - when: answer_matches '^2[^0-9]+0$'
+            de: "Die Reihenfolge ist vertauscht: zuerst die Zahl der Pipeline, dann die von `ls` allein."
+            en: "The order is swapped: first the pipeline's number, then the one of `ls` alone."
+        hints:
+          - de: "`$?` gilt immer für den letzten Befehl – nach einer Pipeline für die ganze Pipeline. Frag ihn jeweils sofort danach ab."
+            en: "`$?` always belongs to the last command – after a pipeline to the whole pipeline. Ask for it right after each one."
+          - de: "Vier Befehle nacheinander: `ls ~/streams/nothing-here | wc -l`, `echo $?`, `ls ~/streams/nothing-here`, `echo $?`."
+            en: "Four commands one after the other: `ls ~/streams/nothing-here | wc -l`, `echo $?`, `ls ~/streams/nothing-here`, `echo $?`."
+        solution:
+          commands: |
+            ls ~/streams/nothing-here | wc -l
+            echo $?
+            ls ~/streams/nothing-here
+            echo $?
+          note:
+            de: "Die Pipeline meldet `0`, `ls` allein `2`. Der Exit-Status einer Pipeline ist der ihres **letzten** Befehls – hier `wc`, und `wc` hat erfolgreich 0 Zeilen gezählt."
+            en: "The pipeline reports `0`, `ls` alone `2`. The exit status of a pipeline is that of its **last** command – here `wc`, and `wc` successfully counted 0 lines."
+        debrief:
+          de: "Die Fehlermeldung von `ls` erschien trotz Pipe auf dem Bildschirm, denn Kanal 2 geht nicht durch die Pipe. Wer in Skripten jeden Fehler bemerken will, schaltet mit `set -o pipefail` um: Dann meldet die Pipeline einen Fehler-Status, wenn irgendein Befehl darin scheitert."
+          en: "The error message of `ls` appeared on the screen despite the pipe, because channel 2 does not go through the pipe. If you want to notice every error in scripts, switch with `set -o pipefail`: then the pipeline reports an error status if any of its commands fails."
+        tests:
+          pass:
+            - { run: "ls ~/streams/nothing-here | wc -l; echo $?; ls ~/streams/nothing-here; echo $?", answer: "0 2" }
+            - { answer: "0, 2" }
+            - { answer: "0 und 2" }
+          fail:
+            - { answer: "2 2", feedback: 0 }
+            - { answer: "2 0", feedback: 1 }
+            - { answer: "0", feedback: none }
+            - { answer: "0 1", feedback: none }
+
+      - id: newest
+        goal:
+          de: |
+            Welche Datei in `~/streams/inbox` wurde zuletzt geändert? In `~/streams/newest.txt` soll nur ihr Name stehen.
+          en: |
+            Which file in `~/streams/inbox` was changed last? `~/streams/newest.txt` should contain only its name.
+        setup: |
+          m07_inbox
+          remove "$LL_HOME/streams/newest.txt"
+        objectives:
+          - text: { de: "`~/streams/newest.txt` enthält nur den Namen der neuesten Datei", en: "`~/streams/newest.txt` contains only the name of the newest file" }
+            check: test "$(m07_names_of "$LL_HOME/streams/newest.txt")" = "$(state_get m07-newest)"
+        feedback:
+          - when: test -e "$LL_HOME/streams/inbox/newest.txt"
+            de: "In `~/streams/inbox` liegt eine `newest.txt` – sie gehört nach `~/streams`. Die Shell legt sie gleich zu Beginn an, darum ist sie selbst die neueste Datei in `inbox`."
+            en: "There is a `newest.txt` in `~/streams/inbox` – it belongs in `~/streams`. The shell creates it right at the start, so it is the newest file in `inbox` itself."
+          - when: test "$(m07_names_of "$LL_HOME/streams/newest.txt")" = "$(state_get m07-oldest)"
+            de: "In `newest.txt` steht die **älteste** Datei."
+            en: "`newest.txt` contains the **oldest** file."
+          - when: test "$(m07_names_of "$LL_HOME/streams/newest.txt" | wc -l)" -gt 1
+            de: "In `newest.txt` stehen mehrere Namen. Gesucht ist nur einer."
+            en: "`newest.txt` contains several names. Only one is wanted."
+        hints:
+          - de: "Zwei Schritte: nach Änderungszeit sortieren, dann nur die erste Zeile behalten. Das Ergebnis leitest du in die Datei um."
+            en: "Two steps: sort by modification time, then keep only the first line. Redirect the result into the file."
+          - de: "Die `ls`-Option zum Sortieren nach Zeit kennst du aus Modul 2. Sonst hilft `ls --help | less` – suche darin mit `/sort by time`. `head -n 1` behält die erste Zeile."
+            en: "You know the `ls` option for sorting by time from module 2. Otherwise `ls --help | less` helps – search it with `/sort by time`. `head -n 1` keeps the first line."
+          - de: "`ls -t ~/streams/inbox | head -n 1 > ~/streams/newest.txt`. Liegt schon eine `newest.txt` in `inbox`, lösch sie vorher mit `rm`."
+            en: "`ls -t ~/streams/inbox | head -n 1 > ~/streams/newest.txt`. If there already is a `newest.txt` in `inbox`, delete it with `rm` first."
+        solution:
+          commands: |
+            ls -t ~/streams/inbox | head -n 1 > ~/streams/newest.txt
+            cat ~/streams/newest.txt
+          note:
+            de: "`ls -t` sortiert nach Änderungszeit, die neueste zuerst. `head -n 1` lässt nur die erste Zeile durch. `ls -tr … | tail -n 1` kommt zum selben Ergebnis."
+            en: "`ls -t` sorts by modification time, newest first. `head -n 1` only lets the first line through. `ls -tr … | tail -n 1` gives the same result."
+        debrief:
+          de: "So findest du zum Beispiel die neueste Logdatei. Achte auf das Ziel: Läge `newest.txt` selbst in `inbox`, stünde sie meist ganz oben – die Shell legt sie gleich zu Beginn an, in der Regel noch bevor `ls` das Verzeichnis liest."
+          en: "This is how you find the newest log file, for example. Watch the target: if `newest.txt` itself were in `inbox`, it would usually be at the top – the shell creates it right at the start, normally before `ls` reads the directory."
+        tests:
+          pass:
+            - run: "ls -t ~/streams/inbox | head -n 1 > ~/streams/newest.txt"
+            - { cwd: "{home}/streams", run: "ls -tr inbox | tail -n 1 > newest.txt" }
+            - { cwd: "{home}/streams/inbox", run: "ls -t | head -1 > ../newest.txt" }
+            - { cwd: "{home}/streams", run: "ls -t inbox/* | head -n 1 | tee newest.txt" }
+            - before: "rm -rf {home}/streams && mkdir -p {home}/streams/.cache/deep {home}/streams/newest.txt && chmod 000 {home}/streams/.cache"
+              run: "ls -t ~/streams/inbox | head -n 1 > ~/streams/newest.txt"
+          fail:
+            - { cwd: "{home}/streams/inbox", run: "ls -t | head -n 1 > newest.txt", feedback: 0 }
+            - { cwd: "{home}/streams", run: "ls -tr inbox | head -n 1 > newest.txt", feedback: 1 }
+            - { cwd: "{home}/streams", run: "ls -t inbox > newest.txt", feedback: 2 }
+
+  # ---------------------------------------------------------------- 7.5 --
+  - id: tee
+    title:
+      de: Ausgaben sehen und gleichzeitig speichern
+      en: Seeing and saving output at the same time
+    explain:
+      de: |
+        Mit `>` landet die Ausgabe in einer Datei – aber du siehst sie nicht mehr. `tee` macht beides: Es liest seine Standardeingabe, schreibt sie in eine Datei **und** gibt sie auf dem Bildschirm aus. Der Name kommt vom T-Stück in einer Wasserleitung.
+
+        ```
+        {user}@rootcamp:~/streams$ sort shopping.txt | tee shopping-sorted.txt
+        apples
+        bread
+        milk
+        ```
+
+        Die sortierte Liste steht jetzt auf dem Bildschirm und in `shopping-sorted.txt`. Weil `tee` die Daten auch weitergibt, kann es sogar mitten in einer Pipeline stehen.
+
+        Wie `>` überschreibt `tee` die Datei. Welche Option stattdessen anhängt, findest du mit `tee --help` heraus.
+      en: |
+        With `>` the output ends up in a file – but you do not see it any more. `tee` does both: it reads its standard input, writes it into a file **and** prints it on the screen. The name comes from the T-shaped pipe fitting in plumbing.
+
+        ```
+        {user}@rootcamp:~/streams$ sort shopping.txt | tee shopping-sorted.txt
+        apples
+        bread
+        milk
+        ```
+
+        The sorted list is now on the screen and in `shopping-sorted.txt`. Because `tee` also passes the data on, it can even stand in the middle of a pipeline.
+
+        Like `>`, `tee` overwrites the file. You find out with `tee --help` which option appends instead.
+    more:
+      de: |
+        **Mehrere Dateien:** `tee a.txt b.txt` schreibt in beide Dateien gleichzeitig.
+
+        **Fehlermeldungen in der Pipe:** Durch die Pipe geht nur Kanal 1. Sollen Fehlermeldungen mit hindurch, leitest du Kanal 2 vorher um: `ls photos videos 2>&1 | tee check.txt`. bash kennt dafür die Abkürzung `|&`.
+
+        **`tee` und `sudo`:** In Modul 13 brauchst du `tee`, um als Administrator in geschützte Dateien zu schreiben – dort hilft `>` nicht.
+      en: |
+        **Several files:** `tee a.txt b.txt` writes into both files at once.
+
+        **Error messages in the pipe:** only channel 1 goes through the pipe. If error messages should go through as well, redirect channel 2 first: `ls photos videos 2>&1 | tee check.txt`. bash has the short form `|&` for this.
+
+        **`tee` and `sudo`:** in module 13 you will need `tee` to write into protected files as the administrator – `>` does not help there.
+    glossary:
+      - term: tee
+        de: "Befehl, der seine Eingabe in eine Datei schreibt und gleichzeitig weitergibt oder anzeigt – wie ein T-Stück in einer Leitung."
+        en: "A command that writes its input into a file and at the same time passes it on or shows it – like a T-shaped pipe fitting."
+    reference:
+      - { cmd: "COMMAND | tee FILE", de: "zeigt die Ausgabe und schreibt sie in FILE", en: "shows the output and writes it into FILE" }
+      - { cmd: "COMMAND | tee -a FILE", de: "zeigt die Ausgabe und hängt sie an FILE an", en: "shows the output and appends it to FILE" }
+      - { cmd: "COMMAND 2>&1 | tee FILE", de: "zeigt und speichert auch die Fehlermeldungen", en: "shows and saves the error messages, too" }
+    setup: |
+      empty_dir "$LL_HOME/streams"
+    tasks:
+      - id: see-and-save
+        goal:
+          de: |
+            Zeige deine Einkaufsliste sortiert an und speichere sie im selben Befehl: `sort ~/streams/shopping.txt | tee ~/streams/shopping-sorted.txt`. Sieh danach mit `cat` nach, was in der neuen Datei steht.
+          en: |
+            Show your shopping list sorted and save it in the same command: `sort ~/streams/shopping.txt | tee ~/streams/shopping-sorted.txt`. Then use `cat` to look at what is in the new file.
+        setup: |
+          s="$LL_HOME/streams"
+          remove "$s/shopping-sorted.txt"
+          while :; do
+            list=$(shuf -n "$(rand_num 5 7)" -e milk bread eggs butter apples rice pasta cheese tomatoes onions yogurt honey tea oranges carrots flour)
+            [ "$list" != "$(sort <<< "$list")" ] && break
+          done
+          printf '%s\n' "$list" | put_file "$s/shopping.txt"
+          state_set m07-shopping "$list"
+        objectives:
+          - text: { de: "`shopping-sorted.txt` enthält die Einkaufsliste, sortiert", en: "`shopping-sorted.txt` contains the shopping list, sorted" }
+            check: file_lines_are "$LL_HOME/streams/shopping-sorted.txt" "$(state_get m07-shopping | sort)"
+        feedback:
+          - when: file_lines_are "$LL_HOME/streams/shopping-sorted.txt" "$(state_get m07-shopping)"
+            de: "In `shopping-sorted.txt` steht die Liste unsortiert."
+            en: "`shopping-sorted.txt` contains the list unsorted."
+        hints:
+          - de: "`sort` liefert die sortierte Liste; `tee` bekommt sie über die Pipe und den Namen der neuen Datei als Argument."
+            en: "`sort` delivers the sorted list; `tee` gets it through the pipe and the name of the new file as its argument."
+          - de: "Tippe `sort ~/streams/shopping.txt | tee ~/streams/shopping-sorted.txt`."
+            en: "Type `sort ~/streams/shopping.txt | tee ~/streams/shopping-sorted.txt`."
+        solution:
+          commands: |
+            sort ~/streams/shopping.txt | tee ~/streams/shopping-sorted.txt
+            cat ~/streams/shopping-sorted.txt
+          note:
+            de: "`tee` schreibt die sortierte Liste in `shopping-sorted.txt` und gibt sie gleichzeitig auf dem Bildschirm aus."
+            en: "`tee` writes the sorted list into `shopping-sorted.txt` and prints it on the screen at the same time."
+        debrief:
+          de: "Mit `sort … > DATEI` stünde dieselbe Liste in der Datei, aber der Bildschirm bliebe leer. `tee` lohnt sich, wenn du ein Ergebnis prüfen **und** behalten willst."
+          en: "With `sort … > FILE` the same list would be in the file, but the screen would stay empty. `tee` pays off when you want to check a result **and** keep it."
+        tests:
+          pass:
+            - run: "sort ~/streams/shopping.txt | tee ~/streams/shopping-sorted.txt"
+            - { cwd: "{home}/streams", run: "sort < shopping.txt | tee shopping-sorted.txt > /dev/null" }
+            - { cwd: "{home}/streams", run: "sort shopping.txt | tee shopping-sorted.txt; cat shopping-sorted.txt" }
+          fail:
+            - { cwd: "{home}/streams", run: "cat shopping.txt | tee shopping-sorted.txt", feedback: 0 }
+            - { cwd: "{home}/streams", run: "sort shopping.txt | tee", feedback: none }
+            - { cwd: "{home}/streams", run: "sort shopping.txt | tee shopping-sorted", feedback: none }
+
+      - id: append-log
+        goal:
+          de: |
+            Hänge an das Besucherprotokoll `~/streams/visits.log` eine Zeile mit dem aktuellen Datum (`date`) an. Du willst die Zeile dabei auch auf dem Bildschirm sehen, und die alten Einträge müssen bleiben. Finde mit `tee --help` die Option, mit der `tee` anhängt statt zu überschreiben.
+          en: |
+            Append a line with the current date (`date`) to the visitor log `~/streams/visits.log`. You also want to see the line on the screen, and the old entries must stay. Use `tee --help` to find the option that makes `tee` append instead of overwrite.
+        setup: |
+          s="$LL_HOME/streams"
+          now=$(date +%s)
+          for ((i = $(rand_num 4 7); i >= 1; i--)); do
+            date -d "@$((now - i * 86400 - RANDOM % 20000))"
+          done | put_file "$s/visits.log"
+          state_set m07-visits "$(cat "$s/visits.log")"
+        objectives:
+          - text: { de: "Die alten Einträge stehen noch im Protokoll", en: "The old entries are still in the log" }
+            check: m07_kept "$LL_HOME/streams/visits.log" m07-visits
+          - text: { de: "Darunter steht genau eine neue Zeile mit dem Datum", en: "Below them there is exactly one new line with the date" }
+            check: |
+              f="$LL_HOME/streams/visits.log"
+              new=$(m07_added "$f" m07-visits)
+              m07_kept "$f" m07-visits && [ -n "$new" ] && [ "$(wc -l <<< "$new")" -eq 1 ] && m07_now <<< "$new"
+        feedback:
+          - when: test "$(m07_lines "$LL_HOME/streams/visits.log" | wc -l)" -eq 1
+            de: "Die alten Einträge sind weg: `tee` ohne Option hat das Protokoll überschrieben."
+            en: "The old entries are gone: `tee` without an option overwrote the log."
+          - when: |
+              f="$LL_HOME/streams/visits.log"
+              m07_kept "$f" m07-visits && [ "$(m07_added "$f" m07-visits | wc -l)" -gt 1 ]
+            de: "Unter den alten Einträgen steht mehr als eine neue Zeile."
+            en: "There is more than one new line below the old entries."
+        hints:
+          - de: "`date` liefert die Zeile, `tee` bekommt sie über die Pipe. Es fehlt nur noch die richtige Option für `tee`."
+            en: "`date` delivers the line, `tee` gets it through the pipe. Only the right option for `tee` is missing."
+          - de: "In der Ausgabe von `tee --help` steht die Option in der Zeile mit *append*."
+            en: "In the output of `tee --help`, the option is on the line with *append*."
+          - de: "`date | tee -a ~/streams/visits.log`. Ist das Protokoll schon kaputt? *Aufgabe → Aufgabe neu vorbereiten* stellt es wieder her."
+            en: "`date | tee -a ~/streams/visits.log`. Is the log already broken? *Task → Re-prepare task* restores it."
+        solution:
+          commands: |
+            date | tee -a ~/streams/visits.log
+          note:
+            de: "`-a` (*append*) lässt `tee` anhängen, wie `>>`. Ohne `-a` wäre das Protokoll jetzt nur noch eine Zeile lang."
+            en: "`-a` (*append*) makes `tee` append, like `>>`. Without `-a` the log would now be just one line long."
+        debrief:
+          de: "`tee -a` ist das Gegenstück zu `>>`, `tee` ohne Option das zu `>`. Mit `tee -a` führst du Protokolle und siehst trotzdem jeden neuen Eintrag."
+          en: "`tee -a` is the counterpart of `>>`, `tee` without an option that of `>`. With `tee -a` you keep logs and still see every new entry."
+        tests:
+          pass:
+            - run: "date | tee -a ~/streams/visits.log"
+            - { cwd: "{home}/streams", run: "date | tee --append visits.log > /dev/null" }
+            - { cwd: "{home}/streams", run: "date >> visits.log" }
+            - { cwd: "{home}/streams", run: "date +%F | tee -a ./visits.log" }
+          fail:
+            - { cwd: "{home}/streams", run: "date | tee visits.log", feedback: 0 }
+            - { cwd: "{home}/streams", run: "date | tee -a visits.log; date | tee -a visits.log", feedback: 1 }
+            - { cwd: "{home}/streams", run: "date", feedback: none }
+            - { cwd: "{home}/streams", run: "uname -r | tee -a visits.log", feedback: none }
+
+      - id: middle
+        goal:
+          de: |
+            Speichere die Liste der Dateien in `~/streams/downloads` in `~/streams/downloads.txt` und lass dir **im selben Befehl** anzeigen, wie viele es sind. Trage die Anzahl ein. Werkzeuge: `ls`, `tee`, `wc -l`, `|`.
+          en: |
+            Save the list of files in `~/streams/downloads` in `~/streams/downloads.txt` and, **in the same command**, show how many there are. Enter the number. Tools: `ls`, `tee`, `wc -l`, `|`.
+        setup: |
+          s="$LL_HOME/streams"
+          d="$s/downloads"
+          empty_dir "$d"
+          remove "$s/downloads.txt"
+          kinds=(invoice-NUM.pdf photo-NUM.jpg song-NUM.mp3 notes-NUM.txt setup-NUM.zip)
+          for num in $(shuf -i 1000-9999 -n "$(rand_num 15 40)"); do
+            k=${kinds[RANDOM % 5]}
+            printf 'download %s\n' "$num" | put_file "$d/${k/NUM/$num}"
+          done
+          state_set m07-downloads "$(ls "$d" | wc -l)"
+        objectives:
+          - text: { de: "`downloads.txt` enthält die Namen aller Dateien in `downloads`", en: "`downloads.txt` contains the names of all files in `downloads`" }
+            check: m07_names_in "$LL_HOME/streams/downloads.txt" "$LL_HOME/streams/downloads"
+          - text: { de: "Anzahl der Dateien in `downloads`", en: "Number of files in `downloads`" }
+            answer: true
+            check: answer_is_number "$(ls -A "$LL_HOME/streams/downloads" | wc -l)"
+        feedback:
+          - when: |
+              f="$LL_HOME/streams/downloads.txt"
+              [ -f "$f" ] && [ "$(tr -d '[:space:]' < "$f")" = "$(ls -A "$LL_HOME/streams/downloads" | wc -l)" ]
+            de: "In `downloads.txt` steht nur die Anzahl. Gesucht ist die Liste der Namen."
+            en: "`downloads.txt` contains only the number. The list of names is wanted."
+        hints:
+          - de: "`tee` gibt seine Eingabe weiter. Es kann also in der Mitte einer Pipeline stehen."
+            en: "`tee` passes its input on. So it can stand in the middle of a pipeline."
+          - de: "Die Reihenfolge von links nach rechts: `ls` (liefert die Namen) → `tee` (schreibt die Datei) → `wc -l` (zählt)."
+            en: "The order from left to right: `ls` (delivers the names) → `tee` (writes the file) → `wc -l` (counts)."
+          - de: "`ls ~/streams/downloads | tee ~/streams/downloads.txt | wc -l`."
+            en: "`ls ~/streams/downloads | tee ~/streams/downloads.txt | wc -l`."
+        solution:
+          commands: |
+            ls ~/streams/downloads | tee ~/streams/downloads.txt | wc -l
+          note:
+            de: "`tee` schreibt die Namen in `downloads.txt` und reicht sie an `wc -l` weiter. Auf dem Bildschirm erscheint nur die Zahl, denn die Ausgabe von `tee` geht in die Pipe."
+            en: "`tee` writes the names into `downloads.txt` and passes them on to `wc -l`. Only the number appears on the screen, because the output of `tee` goes into the pipe."
+        debrief:
+          de: "Ein `tee` in der Mitte ist wie ein Kontrollpunkt: Du hältst fest, was an dieser Stelle durch die Pipeline fließt. Das hilft auch bei der Fehlersuche in langen Pipelines."
+          en: "A `tee` in the middle is like a checkpoint: you record what flows through the pipeline at that point. That also helps when you look for mistakes in long pipelines."
+        tests:
+          pass:
+            - { run: "ls ~/streams/downloads | tee ~/streams/downloads.txt | wc -l", answer_cmd: "state_get m07-downloads" }
+            - { cwd: "{home}/streams", run: "ls downloads > downloads.txt; wc -l < downloads.txt", answer_cmd: "ls {home}/streams/downloads | wc -l" }
+            - { cwd: "{home}/streams/downloads", run: "ls | tee ../downloads.txt | wc -l", answer_cmd: "wc -l < {home}/streams/downloads.txt" }
+          fail:
+            - { cwd: "{home}/streams", run: "ls downloads | wc -l > downloads.txt", answer_cmd: "state_get m07-downloads", feedback: 0 }
+            - { cwd: "{home}/streams", run: "ls downloads | tee downloads.txt | wc -l", answer: "1", feedback: none }
+            - { cwd: "{home}/streams", run: "ls -l downloads | tee downloads.txt | wc -l", answer_cmd: "wc -l < {home}/streams/downloads.txt", feedback: none }
+
+      - id: errors-too
+        goal:
+          de: |
+            Speichere die vollständige Ausgabe von `ls ~/streams/photos ~/streams/videos` – die Liste der Fotos **und** die Fehlermeldung über `videos` – in der Datei `~/streams/check.txt`. Dabei soll alles auch auf dem Bildschirm erscheinen.
+          en: |
+            Save the complete output of `ls ~/streams/photos ~/streams/videos` – the list of photos **and** the error message about `videos` – in the file `~/streams/check.txt`. Everything should appear on the screen as well.
+        setup: |
+          s="$LL_HOME/streams"
+          m07_photos 4 7
+          remove "$s/videos" "$s/check.txt"
+        objectives:
+          - text: { de: "`check.txt` enthält die Liste der Fotos", en: "`check.txt` contains the list of photos" }
+            check: m07_has_lines "$LL_HOME/streams/check.txt" "$(state_get m07-photos)"
+          - text: { de: "`check.txt` enthält die Fehlermeldung über `videos`", en: "`check.txt` contains the error message about `videos`" }
+            check: file_matches "$LL_HOME/streams/check.txt" "videos.*No such file or directory"
+        feedback:
+          - when: |
+              f="$LL_HOME/streams/check.txt"
+              m07_has_lines "$f" "$(state_get m07-photos | head -n 1)" && ! grep -q 'No such file' "$f"
+            de: "Die Fehlermeldung fehlt in `check.txt`: Sie ging nicht durch die Pipe, sondern direkt auf den Bildschirm."
+            en: "The error message is missing from `check.txt`: it did not go through the pipe, but straight to the screen."
+          - when: |
+              f="$LL_HOME/streams/check.txt"
+              file_contains "$f" "No such file" && ! m07_has_lines "$f" "$(state_get m07-photos | head -n 1)"
+            de: "In `check.txt` steht nur die Fehlermeldung; die Liste der Fotos fehlt."
+            en: "`check.txt` contains only the error message; the list of photos is missing."
+        hints:
+          - de: "`tee` zeigt und speichert, was durch die Pipe kommt. Durch die Pipe geht aber nur Kanal 1."
+            en: "`tee` shows and saves what comes through the pipe. But only channel 1 goes through the pipe."
+          - de: "Leite Kanal 2 **vor** der Pipe auf Kanal 1 um – mit derselben Schreibweise wie in Lektion 2."
+            en: "Redirect channel 2 to channel 1 **before** the pipe – with the same notation as in lesson 2."
+          - de: "`ls ~/streams/photos ~/streams/videos 2>&1 | tee ~/streams/check.txt`."
+            en: "`ls ~/streams/photos ~/streams/videos 2>&1 | tee ~/streams/check.txt`."
+        solution:
+          commands: |
+            ls ~/streams/photos ~/streams/videos 2>&1 | tee ~/streams/check.txt
+          note:
+            de: "`2>&1` steht vor dem `|`: So fließen beide Kanäle durch die Pipe zu `tee`. bash kennt dafür auch die Kurzform `|&`."
+            en: "`2>&1` comes before the `|`: that way both channels flow through the pipe to `tee`. bash also knows the short form `|&` for this."
+        debrief:
+          de: "So entstehen vollständige Protokolle, während du zuschaust – etwa bei langen Installationen. Ohne `2>&1` fehlen darin genau die Zeilen, die du später am dringendsten brauchst: die Fehler."
+          en: "This is how you get complete logs while you watch – for long installations, for example. Without `2>&1` they lack exactly the lines you will need most later: the errors."
+        tests:
+          pass:
+            - { cwd: "{home}/streams", run: "ls photos videos 2>&1 | tee check.txt" }
+            - { cwd: "{home}/streams", run: "ls photos videos |& tee check.txt" }
+            - { cwd: "{home}/streams", run: "ls photos videos &> check.txt; cat check.txt" }
+            - run: "ls ~/streams/photos ~/streams/videos 2>&1 | tee -a ~/streams/check.txt"
+          fail:
+            - { cwd: "{home}/streams", run: "ls photos videos | tee check.txt", feedback: 0 }
+            - { cwd: "{home}/streams", run: "ls photos videos | tee check.txt 2>&1", feedback: 0 }
+            - { cwd: "{home}/streams", run: "ls photos videos 2> check.txt", feedback: 1 }
+
+  # ---------------------------------------------------------------- 7.6 --
+  - id: traps
+    title:
+      de: Typische Fallen erkennen
+      en: Spotting common traps
+    explain:
+      de: |
+        Die Shell richtet alle Umleitungen ein, **bevor** sie den Befehl startet. Bei `>` heißt das: Die Datei wird zuerst geleert. Darum geht das hier schief:
+
+        ```
+        {user}@rootcamp:~/streams$ sort names.txt > names.txt
+        {user}@rootcamp:~/streams$ cat names.txt
+        {user}@rootcamp:~/streams$
+        ```
+
+        Die Shell hat `names.txt` geleert, danach hat `sort` eine leere Datei sortiert – ohne jede Fehlermeldung. Lies und schreib deshalb nie dieselbe Datei in einem Befehl.
+
+        Zwei weitere Fallen:
+
+        - Nach `|` kommt ein Befehl, nach `>` ein Dateiname. `ls | list.txt` meldet `-bash: list.txt: command not found`, und `ls > wc` legt eine Datei namens `wc` an.
+        - Die Reihenfolge zählt: `> all.txt 2>&1` schreibt beide Kanäle in die Datei. Bei `2>&1 > all.txt` geht Kanal 2 dorthin, wohin Kanal 1 *vorher* zeigte – auf den Bildschirm.
+      en: |
+        The shell sets up all redirections **before** it starts the command. For `>` this means: the file is emptied first. That is why this goes wrong:
+
+        ```
+        {user}@rootcamp:~/streams$ sort names.txt > names.txt
+        {user}@rootcamp:~/streams$ cat names.txt
+        {user}@rootcamp:~/streams$
+        ```
+
+        The shell emptied `names.txt`, then `sort` sorted an empty file – without any error message. So never read and write the same file in one command.
+
+        Two more traps:
+
+        - After `|` comes a command, after `>` a file name. `ls | list.txt` reports `-bash: list.txt: command not found`, and `ls > wc` creates a file called `wc`.
+        - The order matters: `> all.txt 2>&1` writes both channels into the file. With `2>&1 > all.txt`, channel 2 goes where channel 1 pointed *before* – to the screen.
+    more:
+      de: |
+        **`noclobber`:** Nach `set -o noclobber` weigert sich die Shell, mit `>` eine vorhandene Datei zu überschreiben: `-bash: names.txt: cannot overwrite existing file`. Willst du es dann doch, schreibst du `>|`. Mit `set +o noclobber` schaltest du es wieder aus. Die Einstellung gilt nur für die aktuelle Shell.
+
+        **Auch `cat names.txt | sort > names.txt` geht schief:** Beide Befehle starten gleichzeitig, und die Shell leert `names.txt` meist, bevor `cat` sie lesen kann.
+
+        **`sudo` und Umleitungen:** `sudo echo text > /etc/datei` scheitert mit `Permission denied`, weil die Umleitung von deiner eigenen Shell kommt und nicht von `sudo`. Den Ausweg lernst du in Modul 13.
+      en: |
+        **`noclobber`:** after `set -o noclobber`, the shell refuses to overwrite an existing file with `>`: `-bash: names.txt: cannot overwrite existing file`. If you really want to, you write `>|`. `set +o noclobber` switches it off again. The setting only applies to the current shell.
+
+        **`cat names.txt | sort > names.txt` goes wrong, too:** both commands start at the same time, and the shell usually empties `names.txt` before `cat` can read it.
+
+        **`sudo` and redirections:** `sudo echo text > /etc/file` fails with `Permission denied`, because the redirection comes from your own shell and not from `sudo`. You will learn the way out in module 13.
+    glossary:
+      - term: truncate
+        de: "Eine Datei auf null Byte kürzen, also leeren. Das macht `>` mit einer vorhandenen Datei, bevor der Befehl startet."
+        en: "To cut a file down to zero bytes, that is, to empty it. `>` does this to an existing file before the command starts."
+      - term: noclobber
+        de: "Shell-Einstellung (`set -o noclobber`): `>` überschreibt dann keine vorhandenen Dateien mehr."
+        en: "A shell setting (`set -o noclobber`): `>` then no longer overwrites existing files."
+    reference:
+      - { cmd: "sort -o FILE FILE", de: "sortiert FILE und schreibt das Ergebnis sicher in dieselbe Datei", en: "sorts FILE and safely writes the result into the same file" }
+      - { cmd: "set -o noclobber", de: "`>` überschreibt keine vorhandenen Dateien mehr (`set +o noclobber` schaltet es aus)", en: "`>` no longer overwrites existing files (`set +o noclobber` switches it off)" }
+    setup: |
+      s="$LL_HOME/streams"
+      empty_dir "$s"
+      state_set m07-names "$(m07_names 8 12)"
+      m07_name_list | put_file "$s/names.txt"
+      m07_name_list | put_file "$s/copy.txt"
+    tasks:
+      - id: empty-copy
+        goal:
+          de: |
+            Probiere die Falle gefahrlos an einer Kopie aus: Führe `sort ~/streams/copy.txt > ~/streams/copy.txt` aus und frag gleich danach mit `echo $?` den Exit-Status ab. Welche Zahl ist es? Sieh dir danach die Datei an.
+          en: |
+            Try the trap safely on a copy: run `sort ~/streams/copy.txt > ~/streams/copy.txt` and right after that ask for the exit status with `echo $?`. Which number is it? Then look at the file.
+        setup: |
+          m07_name_list | put_file "$LL_HOME/streams/copy.txt"
+        objectives:
+          - text: { de: "`copy.txt` ist leer", en: "`copy.txt` is empty" }
+            sticky: true
+            check: |
+              f="$LL_HOME/streams/copy.txt"
+              [ -f "$f" ] && [ ! -s "$f" ]
+          - text: { de: "Exit-Status von `sort`", en: "Exit status of `sort`" }
+            answer: true
+            check: answer_is_number 0
+        feedback:
+          - when: answer_matches '^[0-9]+$' && ! answer_is_number 0
+            de: "Das ist nicht der Status von `sort`. Frag `$?` direkt nach dem `sort`-Befehl ab."
+            en: "That is not the status of `sort`. Ask for `$?` right after the `sort` command."
+        hints:
+          - de: "Tippe genau `sort ~/streams/copy.txt > ~/streams/copy.txt`, dann sofort `echo $?`."
+            en: "Type exactly `sort ~/streams/copy.txt > ~/streams/copy.txt`, then immediately `echo $?`."
+          - de: "`cat ~/streams/copy.txt` zeigt den Inhalt – oder eben nichts. `ls -l ~/streams` zeigt die Größe."
+            en: "`cat ~/streams/copy.txt` shows the content – or nothing at all. `ls -l ~/streams` shows the size."
+        solution:
+          commands: |
+            sort ~/streams/copy.txt > ~/streams/copy.txt
+            echo $?
+            cat ~/streams/copy.txt
+          note:
+            de: "Exit-Status `0`: Für `sort` ist alles gut gegangen – es hat eine leere Datei sortiert. Die Shell hatte `copy.txt` schon vorher geleert."
+            en: "Exit status `0`: for `sort` everything went fine – it sorted an empty file. The shell had already emptied `copy.txt` before."
+        debrief:
+          de: "Das ist die gefährlichste Art von Fehler: keine Meldung, Exit-Status 0, und die Daten sind weg. Die Falle steckt in jedem Befehl, der aus einer Datei liest und mit `>` in dieselbe Datei schreibt."
+          en: "This is the most dangerous kind of mistake: no message, exit status 0, and the data is gone. The trap is in every command that reads from a file and writes into the same file with `>`."
+        tests:
+          pass:
+            - { run: "sort ~/streams/copy.txt > ~/streams/copy.txt; echo $?", answer: "0" }
+            - { cwd: "{home}/streams", run: "sort < copy.txt > copy.txt", answer: "0" }
+          fail:
+            - { answer: "0", feedback: none }
+            - { run: "sort ~/streams/names.txt > ~/streams/names.txt", answer: "0", feedback: none }
+            - { run: "sort ~/streams/copy.txt > ~/streams/copy.txt", answer: "2", feedback: 0 }
+
+      - id: sort-in-place
+        goal:
+          de: |
+            Jetzt richtig: Sortiere `~/streams/names.txt` so, dass danach dieselben Namen sortiert **in `names.txt`** stehen. Es gibt zwei Wege: über eine Zwischendatei und `mv` (Modul 5) – oder mit einer Option von `sort`, die du in `man sort` findest.
+          en: |
+            Now the right way: sort `~/streams/names.txt` so that afterwards the same names are **in `names.txt`**, sorted. There are two ways: through a temporary file and `mv` (module 5) – or with an option of `sort` that you find in `man sort`.
+        setup: |
+          m07_name_list | put_file "$LL_HOME/streams/names.txt"
+        objectives:
+          - text: { de: "`names.txt` enthält dieselben Namen, sortiert", en: "`names.txt` contains the same names, sorted" }
+            check: file_lines_are "$LL_HOME/streams/names.txt" "$(state_get m07-names | sort)"
+        feedback:
+          - when: |
+              f="$LL_HOME/streams/names.txt"
+              [ -f "$f" ] && [ ! -s "$f" ]
+            de: "`names.txt` ist leer: Die Shell hat die Datei geleert, bevor `sort` sie lesen konnte."
+            en: "`names.txt` is empty: the shell emptied the file before `sort` could read it."
+          - when: |
+              # names.txt is unchanged, but another file written in this task holds the sorted names
+              s="$LL_HOME/streams"
+              file_lines_are "$s/names.txt" "$(state_get m07-names)" || exit 1
+              want=$(state_get m07-names | sort)
+              for f in "$s"/*; do
+                [ "$f" != "$s/names.txt" ] && file_lines_are "$f" "$want" && changed_since_task "$f" && exit 0
+              done
+              exit 1
+            de: "Die sortierte Liste steht in einer anderen Datei. `names.txt` selbst ist noch unsortiert."
+            en: "The sorted list is in another file. `names.txt` itself is still unsorted."
+        hints:
+          - de: "Das Ergebnis darf nicht direkt mit `>` in die Datei, aus der `sort` liest."
+            en: "The result must not go with `>` straight into the file that `sort` reads from."
+          - de: "Weg 1: `sort` in eine neue Datei schreiben lassen, dann die neue Datei mit `mv` über die alte schieben. Weg 2: In `man sort` steht eine Option, die das Ergebnis in eine Datei schreibt – suche mit `/--output`."
+            en: "Way 1: let `sort` write into a new file, then move the new file over the old one with `mv`. Way 2: `man sort` lists an option that writes the result into a file – search with `/--output`."
+          - de: "Weg 1: `sort names.txt > sorted.txt` und `mv sorted.txt names.txt`. Weg 2: `sort -o names.txt names.txt`. Ist `names.txt` schon leer? *Aufgabe → Aufgabe neu vorbereiten* stellt sie wieder her."
+            en: "Way 1: `sort names.txt > sorted.txt` and `mv sorted.txt names.txt`. Way 2: `sort -o names.txt names.txt`. Is `names.txt` already empty? *Task → Re-prepare task* restores it."
+        solution:
+          commands: |
+            cd ~/streams
+            sort names.txt > sorted.txt
+            mv sorted.txt names.txt
+            cat names.txt
+          note:
+            de: "`sort` schreibt in eine neue Datei, `mv` ersetzt danach die alte. Kürzer: `sort -o names.txt names.txt` – `sort` liest erst alles und schreibt dann selbst in die Datei."
+            en: "`sort` writes into a new file, then `mv` replaces the old one. Shorter: `sort -o names.txt names.txt` – `sort` reads everything first and then writes into the file itself."
+        debrief:
+          de: "`-o` (*output*) ist sicher, weil `sort` die Datei erst öffnet, wenn es fertig gelesen hat. Die meisten Programme haben so eine Option nicht – dann ist der Weg über eine Zwischendatei die Regel."
+          en: "`-o` (*output*) is safe because `sort` only opens the file once it has finished reading. Most programs have no such option – then the way through a temporary file is the rule."
+        tests:
+          pass:
+            - { cwd: "{home}/streams", run: "sort names.txt > sorted.txt && mv sorted.txt names.txt" }
+            - { cwd: "{home}/streams", run: "sort -o names.txt names.txt" }
+            - run: "sort --output=streams/names.txt < streams/names.txt"
+            - { cwd: "{home}/streams", run: "cp names.txt /tmp/names.tmp; sort /tmp/names.tmp > names.txt" }
+            - before: "echo keep > /tmp/m07-keep.txt && rm -rf {home}/streams && mkdir -p {home}/streams && ln -s /tmp/m07-keep.txt {home}/streams/names.txt"
+              cwd: "{home}/streams"
+              run: "grep -qx keep /tmp/m07-keep.txt && sort -o names.txt names.txt"
+          fail:
+            - { cwd: "{home}/streams", run: "sort names.txt > names.txt", feedback: 0 }
+            - { cwd: "{home}/streams", run: "sort names.txt > sorted.txt", feedback: 1 }
+            - { cwd: "{home}/streams", run: "sort -r names.txt > sorted.txt && mv sorted.txt names.txt", feedback: none }
+
+      - id: colleague
+        goal:
+          de: |
+            Ein Kollege wollte in `~/streams` die Dateien in `reports` zählen und hat `ls reports > wc -l` getippt. Eine Zahl kam nicht heraus – stattdessen gibt es jetzt eine neue Datei. Räume auf und schreib die richtige Anzahl in `~/streams/count.txt`.
+          en: |
+            In `~/streams`, a colleague wanted to count the files in `reports` and typed `ls reports > wc -l`. No number came out – instead there is now a new file. Clean up and write the right number into `~/streams/count.txt`.
+        setup: |
+          s="$LL_HOME/streams"
+          d="$s/reports"
+          empty_dir "$d"
+          remove "$s/wc" "$s/count.txt"
+          for num in $(shuf -i 100-999 -n "$(rand_num 12 30)"); do
+            printf 'Report %s\n' "$num" | put_file "$d/report-$num.txt"
+          done
+          (cd "$s" && ls -l reports) | put_file "$s/wc"
+        objectives:
+          - text: { de: "Die versehentlich angelegte Datei `~/streams/wc` ist weg", en: "The file `~/streams/wc` that was created by mistake is gone" }
+            check: test ! -e "$LL_HOME/streams/wc"
+          - text: { de: "`count.txt` enthält die Anzahl der Dateien in `reports`", en: "`count.txt` contains the number of files in `reports`" }
+            check: |
+              f="$LL_HOME/streams/count.txt"
+              [ -f "$f" ] && [ "$(tr -d '[:space:]' < "$f")" = "$(ls -A "$LL_HOME/streams/reports" | wc -l)" ]
+        feedback:
+          - when: grep -q '^total ' "$LL_HOME/streams/count.txt" 2>/dev/null
+            de: "In `count.txt` steht eine lange Dateiliste statt einer Zahl."
+            en: "`count.txt` contains a long file listing instead of a number."
+          - when: |
+              f="$LL_HOME/streams/count.txt"
+              [ -f "$f" ] && [ "$(tr -d '[:space:]' < "$f")" = "$(( $(ls -A "$LL_HOME/streams/reports" | wc -l) + 1 ))" ]
+            de: "Eine zu viel. Hast du `ls -l` benutzt? Es schreibt zusätzlich die Zeile `total …`."
+            en: "One too many. Did you use `ls -l`? It writes the extra line `total …`."
+        hints:
+          - de: "Sieh dir mit `ls` und `cat wc` an, was in `~/streams` passiert ist: Was hat die Shell aus `> wc` gemacht, und bei welchem Befehl ist das `-l` gelandet?"
+            en: "Use `ls` and `cat wc` to see what happened in `~/streams`: what did the shell make of `> wc`, and which command did the `-l` end up with?"
+          - de: "Nach `>` steht ein Dateiname. Um eine Ausgabe an einen Befehl weiterzugeben, brauchst du `|`. Die Datei `wc` löschst du mit `rm` (Modul 5)."
+            en: "After `>` comes a file name. To pass output on to a command, you need `|`. You delete the file `wc` with `rm` (module 5)."
+          - de: "In `~/streams`: `rm wc`, dann `ls reports | wc -l > count.txt`."
+            en: "In `~/streams`: `rm wc`, then `ls reports | wc -l > count.txt`."
+        solution:
+          commands: |
+            cd ~/streams
+            cat wc
+            rm wc
+            ls reports | wc -l > count.txt
+            cat count.txt
+          note:
+            de: "`> wc` hat eine Datei `wc` angelegt, und `-l` wurde ein Argument für `ls` – darum steht in `wc` die lange Liste. Richtig ist die Pipe: `ls reports | wc -l`."
+            en: "`> wc` created a file `wc`, and `-l` became an argument for `ls` – that is why `wc` contains the long listing. The pipe is right: `ls reports | wc -l`."
+        debrief:
+          de: "Merkregel: Rechts von `|` steht ein Programm, rechts von `>` eine Datei. Der umgekehrte Fehler, `ls reports | count.txt`, endet mit `-bash: count.txt: command not found`."
+          en: "Rule of thumb: to the right of `|` is a program, to the right of `>` a file. The opposite mistake, `ls reports | count.txt`, ends with `-bash: count.txt: command not found`."
+        tests:
+          pass:
+            - { cwd: "{home}/streams", run: "rm wc; ls reports | wc -l > count.txt" }
+            - { cwd: "{home}/streams", run: "rm -f wc && ls -A reports | wc -l > count.txt" }
+            - run: "ls ~/streams/reports | wc -l > ~/streams/count.txt; mv ~/streams/wc /tmp/"
+          fail:
+            - { cwd: "{home}/streams", run: "ls reports | wc -l > count.txt", feedback: none }
+            - { cwd: "{home}/streams", run: "rm wc; ls reports > wc -l > count.txt", feedback: 0 }
+            - { cwd: "{home}/streams", run: "rm wc; ls -l reports | wc -l > count.txt", feedback: 1 }
+
+      - id: order
+        goal:
+          de: |
+            Speichere die vollständige Ausgabe von `ls -R /etc` – die Liste **und** alle Fehlermeldungen – in `~/streams/etc-report.txt`. Auf dem Bildschirm soll nichts erscheinen. Probiere zuerst `ls -R /etc 2>&1 > ~/streams/etc-report.txt` und sieh genau hin.
+          en: |
+            Save the complete output of `ls -R /etc` – the list **and** all error messages – in `~/streams/etc-report.txt`. Nothing should appear on the screen. First try `ls -R /etc 2>&1 > ~/streams/etc-report.txt` and watch closely.
+        setup: |
+          ensure_dir "$LL_HOME/streams"
+          remove "$LL_HOME/streams/etc-report.txt"
+        objectives:
+          - text: { de: "`etc-report.txt` enthält die Liste von `/etc`", en: "`etc-report.txt` contains the listing of `/etc`" }
+            # the heading ls -R writes above the content of /etc/apt: /etc/apt:, etc/apt: or ./apt:
+            check: grep -qE '^(.*/)?(etc|\.)/apt:$' "$LL_HOME/streams/etc-report.txt" 2>/dev/null
+          - text: { de: "`etc-report.txt` enthält alle Fehlermeldungen", en: "`etc-report.txt` contains all error messages" }
+            check: |
+              f="$LL_HOME/streams/etc-report.txt"
+              [ -f "$f" ] || exit 1
+              n=$(as_user ls -R /etc 2>&1 >/dev/null | grep -c 'Permission denied')
+              [ "$(grep -c 'Permission denied' "$f")" -ge "$n" ]
+        feedback:
+          - when: |
+              f="$LL_HOME/streams/etc-report.txt"
+              grep -qE '^(.*/)?(etc|\.)/apt:$' "$f" 2>/dev/null && ! grep -q 'Permission denied' "$f"
+            de: "Die Fehlermeldungen fehlen in `etc-report.txt` – sie sind auf dem Bildschirm gelandet."
+            en: "The error messages are missing from `etc-report.txt` – they ended up on the screen."
+          - when: |
+              f="$LL_HOME/streams/etc-report.txt"
+              grep -q 'Permission denied' "$f" 2>/dev/null && ! grep -qE '^(.*/)?(etc|\.)/apt:$' "$f"
+            de: "In `etc-report.txt` stehen nur die Fehlermeldungen – die Liste fehlt."
+            en: "`etc-report.txt` contains only the error messages – the listing is missing."
+        hints:
+          - de: "Bei `2>&1 > DATEI` zeigt Kanal 1 im Moment von `2>&1` noch auf den Bildschirm. Kanal 2 folgt ihm dorthin – und bleibt dort."
+            en: "With `2>&1 > FILE`, channel 1 still points to the screen at the moment of `2>&1`. Channel 2 follows it there – and stays there."
+          - de: "Die Shell liest Umleitungen von links nach rechts. Kanal 1 muss zuerst auf die Datei zeigen; erst dann darf Kanal 2 ihm folgen."
+            en: "The shell reads redirections from left to right. Channel 1 must point to the file first; only then may channel 2 follow it."
+          - de: "`ls -R /etc > ~/streams/etc-report.txt 2>&1` – oder kurz `ls -R /etc &> ~/streams/etc-report.txt`."
+            en: "`ls -R /etc > ~/streams/etc-report.txt 2>&1` – or shorter `ls -R /etc &> ~/streams/etc-report.txt`."
+        solution:
+          commands: |
+            ls -R /etc > ~/streams/etc-report.txt 2>&1
+          note:
+            de: "Erst `>` (Kanal 1 → Datei), dann `2>&1` (Kanal 2 → wohin Kanal 1 jetzt zeigt, also auch in die Datei)."
+            en: "First `>` (channel 1 → file), then `2>&1` (channel 2 → where channel 1 points now, so into the file as well)."
+        debrief:
+          de: "`2>&1` übernimmt nur, wohin Kanal 1 **in diesem Moment** zeigt – es ist keine dauerhafte Verbindung. Darum gilt immer: erst die Datei, dann `2>&1`."
+          en: "`2>&1` only copies where channel 1 points **at that moment** – it is not a lasting connection. So the rule is always: first the file, then `2>&1`."
+        tests:
+          pass:
+            - run: "ls -R /etc > ~/streams/etc-report.txt 2>&1"
+            - run: "ls -R /etc &> ~/streams/etc-report.txt"
+            - { cwd: "/etc", run: "ls -R >~/streams/etc-report.txt 2>&1" }
+            - { cwd: "/", run: "ls -R etc/ 1> /home/{user}/streams/etc-report.txt 2>&1" }
+            - run: "ls -lR /etc/ > ~/streams/etc-report.txt 2>&1"
+          fail:
+            - { run: "ls -R /etc 2>&1 > ~/streams/etc-report.txt", feedback: 0 }
+            - { run: "ls -R /etc 2> ~/streams/etc-report.txt", feedback: 1 }
+            - { run: "ls /etc > ~/streams/etc-report.txt 2>&1", feedback: none }
+
+  # ---------------------------------------------------------------- 7.7 --
+  - id: review
+    title:
+      de: "Wiederholung: Umleitungen und Pipes"
+      en: "Review: redirection and pipes"
+    explain:
+      de: |
+        Hier wiederholst du dieses Modul zusammen mit früheren – mit weniger Anleitung. Du brauchst nur, was du schon kennst:
+
+        | Zeichen | Wirkung |
+        |---|---|
+        | `>` / `>>` | Ausgabe in eine Datei schreiben / anhängen |
+        | `2>` / `2>&1` / `&>` | Fehlermeldungen umleiten / zur Ausgabe dazu / beides in eine Datei |
+        | `<` | Eingabe aus einer Datei lesen |
+        | `\|` | Ausgabe an den nächsten Befehl weitergeben |
+        | `tee` / `tee -a` | anzeigen und speichern / anhängen |
+        | `/dev/null` | wirft weg, was hineingeht |
+
+        Dazu kommen `sort`, `wc -l`, `head`, `tail`, `ls -t`, `cp`, `mv`, `rm` und Wildcards wie `*.log`. Lies Fehlermeldungen genau, bevor du einen Tipp öffnest.
+      en: |
+        Here you repeat this module together with earlier ones – with less guidance. You only need what you already know:
+
+        | Symbol | Effect |
+        |---|---|
+        | `>` / `>>` | write output into a file / append |
+        | `2>` / `2>&1` / `&>` | redirect error messages / add them to the output / both into one file |
+        | `<` | read input from a file |
+        | `\|` | pass output on to the next command |
+        | `tee` / `tee -a` | show and save / append |
+        | `/dev/null` | throws away whatever goes in |
+
+        On top of that you have `sort`, `wc -l`, `head`, `tail`, `ls -t`, `cp`, `mv`, `rm` and wildcards like `*.log`. Read error messages carefully before you open a hint.
+    setup: |
+      empty_dir "$LL_HOME/streams"
+    tasks:
+      - id: collect
+        goal:
+          de: |
+            Sammle den Inhalt aller Dateien in `~/streams/logs`, deren Name auf `.log` endet, in der Datei `~/streams/all.log`. In `all.log` darf nichts anderes stehen – auch keine Fehlermeldung.
+          en: |
+            Collect the content of all files in `~/streams/logs` whose name ends in `.log` in the file `~/streams/all.log`. `all.log` must contain nothing else – no error message either.
+        setup: |
+          remove "$LL_HOME/streams/all.log"
+          m07_logs
+        objectives:
+          - text: { de: "`all.log` enthält alle Zeilen der `.log`-Dateien", en: "`all.log` contains all lines of the `.log` files" }
+            check: m07_has_lines "$LL_HOME/streams/all.log" "$(state_get m07-logs)"
+          - text: { de: "`all.log` enthält nichts anderes", en: "`all.log` contains nothing else" }
+            check: m07_only_lines "$LL_HOME/streams/all.log" "$(state_get m07-logs)"
+        feedback:
+          - when: file_contains "$LL_HOME/streams/all.log" "Is a directory"
+            de: "In `all.log` steht die Meldung `Is a directory`: Kanal 2 ging mit in die Datei."
+            en: "`all.log` contains the message `Is a directory`: channel 2 went into the file as well."
+          - when: file_contains "$LL_HOME/streams/all.log" "rotate the logs" || file_contains "$LL_HOME/streams/all.log" "# Logs"
+            de: "`all.log` enthält auch Zeilen aus Dateien, deren Name nicht auf `.log` endet."
+            en: "`all.log` also contains lines from files whose name does not end in `.log`."
+          - when: test -f "$LL_HOME/streams/logs/all.log"
+            de: "`all.log` liegt in `~/streams/logs` statt in `~/streams`."
+            en: "`all.log` is in `~/streams/logs` instead of in `~/streams`."
+        hints:
+          - de: "Eine Wildcard (Modul 5) wählt alle Namen, die auf `.log` enden. Probiere sie vorher mit `ls -ld` aus – du erlebst eine Überraschung."
+            en: "A wildcard (module 5) selects all names ending in `.log`. Try it with `ls -ld` first – you will get a surprise."
+          - de: "Einer der Treffer ist ein Verzeichnis. `cat` meldet dafür einen Fehler auf Kanal 2 – den kannst du wegwerfen."
+            en: "One of the matches is a directory. `cat` reports an error for it on channel 2 – you can throw that away."
+          - de: "In `~/streams`: `cat logs/*.log > all.log 2> /dev/null`."
+            en: "In `~/streams`: `cat logs/*.log > all.log 2> /dev/null`."
+        solution:
+          commands: |
+            cd ~/streams
+            ls -ld logs/*.log
+            cat logs/*.log > all.log 2> /dev/null
+          note:
+            de: "`logs/*.log` passt auf alle Namen mit `.log` am Ende, auch auf das Verzeichnis `old.log`. `2> /dev/null` wirft die Meldung `cat: logs/old.log: Is a directory` weg."
+            en: "`logs/*.log` matches all names ending in `.log`, including the directory `old.log`. `2> /dev/null` throws away the message `cat: logs/old.log: Is a directory`."
+        debrief:
+          de: "Prüfe Wildcards vorher mit `ls -ld` – dann siehst du Überraschungen wie das Verzeichnis `old.log`. Ob du die Meldung mit `2> /dev/null` wegwirfst oder mit `2> errors.txt` aufhebst: In `all.log` gehört sie nicht."
+          en: "Check wildcards with `ls -ld` first – then you see surprises like the directory `old.log`. Whether you throw the message away with `2> /dev/null` or keep it with `2> errors.txt`: it does not belong in `all.log`."
+        tests:
+          pass:
+            - { cwd: "{home}/streams", run: "cat logs/*.log > all.log 2> /dev/null" }
+            - { cwd: "{home}/streams", run: "cat logs/*.log 2> errors.txt > all.log" }
+            - { cwd: "{home}/streams/logs", run: "cat *.log 2>/dev/null | tee ../all.log" }
+            - { cwd: "{home}/streams", run: "cat logs/*.log > all.log" }
+          fail:
+            - { cwd: "{home}/streams", run: "cat logs/*.log > all.log 2>&1", feedback: 0 }
+            - { cwd: "{home}/streams", run: "cat logs/* > all.log 2> /dev/null", feedback: 1 }
+            - { cwd: "{home}/streams/logs", run: "cat *.log > all.log 2> /dev/null", feedback: 2 }
+
+      - id: recent
+        goal:
+          de: |
+            Zeige die Namen der drei Einträge in `~/streams/logs`, die zuletzt geändert wurden – den neuesten zuerst – und speichere sie im selben Befehl in `~/streams/recent.txt`.
+          en: |
+            Show the names of the three entries in `~/streams/logs` that were changed last – the newest first – and save them in `~/streams/recent.txt` in the same command.
+        setup: |
+          remove "$LL_HOME/streams/recent.txt"
+          m07_logs
+        objectives:
+          - text: { de: "`recent.txt` enthält die drei neuesten Namen, den neuesten zuerst", en: "`recent.txt` contains the three newest names, the newest first" }
+            check: test -s "$LL_HOME/streams/recent.txt" && test "$(m07_names_of "$LL_HOME/streams/recent.txt")" = "$(ls -t "$LL_HOME/streams/logs" | head -n 3)"
+        feedback:
+          - when: test -e "$LL_HOME/streams/logs/recent.txt"
+            de: "`recent.txt` liegt in `~/streams/logs` statt in `~/streams`."
+            en: "`recent.txt` is in `~/streams/logs` instead of in `~/streams`."
+          - when: grep -q '^total ' "$LL_HOME/streams/recent.txt" 2>/dev/null
+            de: "In `recent.txt` steht eine lange Liste mit der Zeile `total …` statt nur der Namen."
+            en: "`recent.txt` contains a long listing with the line `total …` instead of just the names."
+          - when: test -s "$LL_HOME/streams/recent.txt" && test "$(m07_names_of "$LL_HOME/streams/recent.txt")" = "$(ls -tr "$LL_HOME/streams/logs" | head -n 3)"
+            de: "In `recent.txt` stehen die drei **ältesten** Einträge."
+            en: "`recent.txt` contains the three **oldest** entries."
+          - when: test "$(m07_names_of "$LL_HOME/streams/recent.txt" | wc -l)" -gt 3
+            de: "In `recent.txt` stehen mehr als drei Namen."
+            en: "`recent.txt` contains more than three names."
+          - when: test -s "$LL_HOME/streams/recent.txt" && test "$(m07_names_of "$LL_HOME/streams/recent.txt" | LC_ALL=C sort)" = "$(ls -t "$LL_HOME/streams/logs" | head -n 3 | LC_ALL=C sort)"
+            de: "Die drei Namen stimmen, aber der neueste muss zuerst stehen."
+            en: "The three names are right, but the newest must come first."
+        hints:
+          - de: "Drei Schritte: nach Zeit sortieren, die ersten drei behalten, anzeigen und speichern."
+            en: "Three steps: sort by time, keep the first three, show and save."
+          - de: "`ls -t`, `head -n 3` und `tee` – verbunden mit `|`."
+            en: "`ls -t`, `head -n 3` and `tee` – connected with `|`."
+          - de: "`ls -t ~/streams/logs | head -n 3 | tee ~/streams/recent.txt`."
+            en: "`ls -t ~/streams/logs | head -n 3 | tee ~/streams/recent.txt`."
+        solution:
+          commands: |
+            ls -t ~/streams/logs | head -n 3 | tee ~/streams/recent.txt
+          note:
+            de: "`ls -t` sortiert nach Zeit, `head -n 3` behält die ersten drei, `tee` zeigt sie und schreibt sie in die Datei."
+            en: "`ls -t` sorts by time, `head -n 3` keeps the first three, `tee` shows them and writes them into the file."
+        debrief:
+          de: "Eine Pipeline aus drei kleinen Werkzeugen – jedes macht nur einen Schritt. Mit `>` statt `tee` stünde dasselbe in der Datei, aber du würdest nichts sehen."
+          en: "A pipeline of three small tools – each does just one step. With `>` instead of `tee` the same would be in the file, but you would see nothing."
+        tests:
+          pass:
+            - run: "ls -t ~/streams/logs | head -n 3 | tee ~/streams/recent.txt"
+            - { cwd: "{home}/streams", run: "ls -t logs | head -n 3 > recent.txt; cat recent.txt" }
+            - { cwd: "{home}/streams/logs", run: "ls -t | head -3 | tee ../recent.txt" }
+            - { cwd: "{home}/streams", run: "ls -tr logs | tail -n 3 | tac | tee recent.txt" }
+          fail:
+            - { cwd: "{home}/streams/logs", run: "ls -t | head -n 3 | tee recent.txt", feedback: 0 }
+            - { cwd: "{home}/streams", run: "ls -lt logs | head -n 3 | tee recent.txt", feedback: 1 }
+            - { cwd: "{home}/streams", run: "ls -tr logs | head -n 3 | tee recent.txt", feedback: 2 }
+            - { cwd: "{home}/streams", run: "ls -t logs | tee recent.txt", feedback: 3 }
+            - { cwd: "{home}/streams", run: "ls -tr logs | tail -n 3 | tee recent.txt", feedback: 4 }
+
+      - id: journal
+        goal:
+          de: |
+            Ergänze das Tagebuch `~/streams/journal.txt` um zwei neue Zeilen am Ende: zuerst das aktuelle Datum, dann deinen Benutzernamen. Die bisherigen Einträge müssen erhalten bleiben.
+          en: |
+            Add two new lines to the end of the diary `~/streams/journal.txt`: first the current date, then your user name. The earlier entries must stay.
+        setup: |
+          f="$LL_HOME/streams/journal.txt"
+          entries=("Started the Linux course." "Learned how to use ls and cd." "Copied my first files with cp." \
+            "Edited a file with nano." "Wrote output into a file." "Found out what a pipe does.")
+          n=$(rand_num 3 5)
+          for ((i = 0; i < n; i++)); do
+            printf '2026-12-%02d: %s\n' $((i * 2 + 1)) "${entries[i]}"
+          done | put_file "$f"
+          state_set m07-journal "$(cat "$f")"
+        objectives:
+          - text: { de: "Die bisherigen Einträge stehen noch im Tagebuch", en: "The earlier entries are still in the diary" }
+            check: m07_kept "$LL_HOME/streams/journal.txt" m07-journal
+          - text: { de: "Darunter stehen das Datum und dein Benutzername", en: "Below them are the date and your user name" }
+            check: |
+              f="$LL_HOME/streams/journal.txt"
+              new=$(m07_added "$f" m07-journal)
+              m07_kept "$f" m07-journal && [ "$(wc -l <<< "$new")" -eq 2 ] &&
+                head -n 1 <<< "$new" | m07_now && [ "$(tail -n 1 <<< "$new" | sed 's/[[:space:]]*$//')" = "$LL_USER" ]
+        feedback:
+          - when: m07_lost "$LL_HOME/streams/journal.txt" m07-journal
+            de: "Die bisherigen Einträge sind weg – ein `>` hat das Tagebuch geleert."
+            en: "The earlier entries are gone – a `>` emptied the diary."
+          - when: |
+              f="$LL_HOME/streams/journal.txt"
+              new=$(m07_added "$f" m07-journal)
+              m07_kept "$f" m07-journal && [ "$(head -n 1 <<< "$new" | sed 's/[[:space:]]*$//')" = "$LL_USER" ] &&
+                sed -n 2p <<< "$new" | m07_now
+            de: "Datum und Benutzername stehen in der falschen Reihenfolge."
+            en: "The date and the user name are in the wrong order."
+          - when: |
+              f="$LL_HOME/streams/journal.txt"
+              m07_kept "$f" m07-journal && [ "$(m07_added "$f" m07-journal | wc -l)" -gt 2 ]
+            de: "Unter den bisherigen Einträgen stehen mehr als zwei neue Zeilen."
+            en: "There are more than two new lines below the earlier entries."
+        hints:
+          - de: "Welches Zeichen hängt an, welches überschreibt? Hier darf nur angehängt werden."
+            en: "Which symbol appends, which one overwrites? Here you may only append."
+          - de: "`date` und `whoami` liefern die beiden Zeilen. Jeder der beiden Befehle bekommt `>> ~/streams/journal.txt`."
+            en: "`date` and `whoami` deliver the two lines. Each of the two commands gets `>> ~/streams/journal.txt`."
+          - de: "`date >> ~/streams/journal.txt`, dann `whoami >> ~/streams/journal.txt`. Kaputt? *Aufgabe → Aufgabe neu vorbereiten*."
+            en: "`date >> ~/streams/journal.txt`, then `whoami >> ~/streams/journal.txt`. Broken? *Task → Re-prepare task*."
+        solution:
+          commands: |
+            date >> ~/streams/journal.txt
+            whoami >> ~/streams/journal.txt
+            cat ~/streams/journal.txt
+          note:
+            de: "Beide Befehle hängen mit `>>` an. `date | tee -a …` und `whoami | tee -a …` gehen auch – dann siehst du die Zeilen zusätzlich."
+            en: "Both commands append with `>>`. `date | tee -a …` and `whoami | tee -a …` work, too – then you also see the lines."
+        debrief:
+          de: "`>` oder `>>`? Frag dich vor jeder Umleitung: Soll der alte Inhalt bleiben? Wenn ja, ist es immer `>>` oder `tee -a`."
+          en: "`>` or `>>`? Before every redirection, ask yourself: should the old content stay? If so, it is always `>>` or `tee -a`."
+        tests:
+          pass:
+            - run: "date >> ~/streams/journal.txt; whoami >> ~/streams/journal.txt"
+            - { cwd: "{home}/streams", run: "{ date; whoami; } | tee -a journal.txt" }
+            - { cwd: "{home}/streams", run: "date | tee -a journal.txt; echo $USER >> journal.txt" }
+            - { cwd: "{home}/streams", run: "date +%F >> journal.txt && id -un >> journal.txt" }
+          fail:
+            - { cwd: "{home}/streams", run: "date > journal.txt; whoami >> journal.txt", feedback: 0 }
+            - { cwd: "{home}/streams", run: "whoami >> journal.txt; date >> journal.txt", feedback: 1 }
+            - { cwd: "{home}/streams", run: "date >> journal.txt; date >> journal.txt; whoami >> journal.txt", feedback: 2 }
+            - { cwd: "{home}/streams", run: "date >> journal.txt", feedback: none }
+
+      - id: restore
+        goal:
+          de: |
+            Jemand hat `sort names.txt > names.txt` getippt – jetzt ist `~/streams/names.txt` leer. Zum Glück gibt es die Sicherung `~/streams/names.txt.bak`. Sorge dafür, dass in `names.txt` wieder alle Namen stehen, diesmal sortiert. Die Sicherung soll unverändert bleiben.
+          en: |
+            Someone typed `sort names.txt > names.txt` – now `~/streams/names.txt` is empty. Luckily there is the backup `~/streams/names.txt.bak`. Make sure that `names.txt` contains all names again, sorted this time. The backup should stay unchanged.
+        setup: |
+          s="$LL_HOME/streams"
+          list=$(m07_names 8 12)
+          printf '%s\n' "$list" | put_file "$s/names.txt.bak"
+          : | put_file "$s/names.txt"
+          state_set m07-backup "$list"
+        objectives:
+          - text: { de: "`names.txt` enthält alle Namen aus der Sicherung, sortiert", en: "`names.txt` contains all names from the backup, sorted" }
+            check: file_lines_are "$LL_HOME/streams/names.txt" "$(state_get m07-backup | sort)"
+          - text: { de: "`names.txt.bak` ist unverändert", en: "`names.txt.bak` is unchanged" }
+            check: file_is "$LL_HOME/streams/names.txt.bak" "$(state_get m07-backup)"
+        feedback:
+          - when: file_lines_are "$LL_HOME/streams/names.txt" "$(state_get m07-backup)"
+            de: "In `names.txt` stehen die Namen wieder, aber unsortiert."
+            en: "`names.txt` contains the names again, but unsorted."
+          - when: "! file_is \"$LL_HOME/streams/names.txt.bak\" \"$(state_get m07-backup)\""
+            de: "Die Sicherung `names.txt.bak` fehlt oder hat sich verändert."
+            en: "The backup `names.txt.bak` is missing or has changed."
+        hints:
+          - de: "`sort` kann aus der Sicherung lesen und in eine **andere** Datei schreiben."
+            en: "`sort` can read from the backup and write into a **different** file."
+          - de: "Leite die sortierte Ausgabe der Sicherung mit `>` nach `names.txt` um. `names.txt.bak` bleibt dabei, wie sie ist."
+            en: "Redirect the sorted output of the backup to `names.txt` with `>`. `names.txt.bak` stays as it is."
+          - de: "`sort ~/streams/names.txt.bak > ~/streams/names.txt`. Kaputt? *Aufgabe → Aufgabe neu vorbereiten*."
+            en: "`sort ~/streams/names.txt.bak > ~/streams/names.txt`. Broken? *Task → Re-prepare task*."
+        solution:
+          commands: |
+            sort ~/streams/names.txt.bak > ~/streams/names.txt
+            cat ~/streams/names.txt
+          note:
+            de: "Lese- und Zieldatei sind verschieden – darum geht nichts verloren. Es geht auch mit `cp names.txt.bak names.txt` und danach `sort -o names.txt names.txt`."
+            en: "The file read and the file written are different – so nothing gets lost. `cp names.txt.bak names.txt` followed by `sort -o names.txt names.txt` works, too."
+        debrief:
+          de: "Die Sicherung vor dem Bearbeiten (Modul 6) hat hier die Daten gerettet. Gewöhn dir an, Ergebnisse zuerst in eine neue Datei zu schreiben und mit `cat` zu prüfen, bevor du das Original ersetzt."
+          en: "The backup before editing (module 6) saved the data here. Get used to writing results into a new file first and checking them with `cat` before you replace the original."
+        tests:
+          pass:
+            - run: "sort ~/streams/names.txt.bak > ~/streams/names.txt"
+            - { cwd: "{home}/streams", run: "cp names.txt.bak names.txt && sort -o names.txt names.txt" }
+            - { cwd: "{home}/streams", run: "sort < names.txt.bak > names.txt" }
+            - { cwd: "{home}/streams", run: "sort -o names.txt names.txt.bak" }
+            - { before: "rm -rf {home}/streams && mkdir -p {home}/streams/names.txt.bak/old", run: "sort ~/streams/names.txt.bak | tee ~/streams/names.txt" }
+          fail:
+            - { cwd: "{home}/streams", run: "cp names.txt.bak names.txt", feedback: 0 }
+            - { cwd: "{home}/streams", run: "sort -o names.txt.bak names.txt.bak; cp names.txt.bak names.txt", feedback: 1 }
+            - { cwd: "{home}/streams", run: "sort names.txt.bak > names.txt.bak", feedback: 1 }
+            - { cwd: "{home}/streams", run: "mv names.txt.bak names.txt && sort -o names.txt names.txt", feedback: 1 }
+            - { cwd: "{home}/streams", run: "sort names.txt > names.txt", feedback: none }

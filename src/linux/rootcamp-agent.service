@@ -1,0 +1,15 @@
+# Rootcamp - connects this system with the Rootcamp window.
+# Read /usr/local/lib/rootcamp/agent.py to see what it does.
+[Unit]
+Description=Rootcamp agent (connection to the Rootcamp window)
+Documentation=file:/usr/local/lib/rootcamp/agent.py
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/local/lib/rootcamp/agent.py
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

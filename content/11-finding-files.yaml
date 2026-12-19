@@ -1,0 +1,2858 @@
+id: finding-files
+title:
+  de: Dateien finden
+  en: Finding files
+description:
+  de: Mit find Dateien nach Name, Art, Größe, Alter und Besitzer aufspüren, mit den Treffern weiterarbeiten und Programme schnell finden.
+  en: Track down files by name, type, size, age and owner with find, work with the matches and find programs quickly.
+
+functions: |
+  # ---- practice trees -----------------------------------------------------
+  # hay_home: ~/haystack is a directory of the learner (also after a sudo mkdir)
+  hay_home() { put_dir "$LL_HOME/haystack"; }
+  # hay_reset DIR SUB...: make DIR (inside ~/haystack) a practice tree whose
+  # directories are exactly the SUBs (paths relative to DIR; their parents
+  # count, too). Directories that stay are kept in place, so a shell standing
+  # in one stays valid. All files, links and other directories go to the
+  # trash (remove).
+  hay_reset() {
+    local root=$1 s p
+    shift
+    local -A hay_keep=()
+    for s in "$@"; do
+      p=$s
+      while :; do hay_keep[$p]=1; [[ "$p" == */* ]] || break; p=${p%/*}; done
+    done
+    hay_home && put_dir "$root" || return 1
+    hay_prune "$root" "" || return 1
+    for s in "${!hay_keep[@]}"; do put_dir "$root/$s" || return 1; done
+  }
+  # hay_prune DIR REL (used by hay_reset): keep the directories listed in
+  # hay_keep, move everything else to the trash
+  hay_prune() {
+    local f rel
+    for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      rel=${2:+$2/}${f##*/}
+      if [ -d "$f" ] && [ ! -L "$f" ] && [ -n "${hay_keep[$rel]:-}" ]; then
+        hay_prune "$f" "$rel" || return 1
+      else
+        remove "$f" || return 1
+      fi
+    done
+  }
+  # hay_file PATH [BYTES] [OWNER]: a file of the learner (or of OWNER, as
+  # root:root); without BYTES it holds one line of text, with BYTES it has
+  # exactly that size (sparse: it takes no room on the disk)
+  hay_file() {
+    local o=${3:-$LL_USER:$LL_USER}
+    if [ -n "${2:-}" ]; then put_file "$1" 644 "$o" </dev/null && truncate -s "$2" -- "$1"
+    else printf 'This is %s.\n' "${1##*/}" | put_file "$1" 644 "$o"; fi
+  }
+  # hay_age PATH SECONDS: set the time of the last change SECONDS into the past
+  hay_age() { touch -h -d "@$(( $(date +%s) - $2 ))" -- "$1"; }
+
+  # ---- answers --------------------------------------------------------------
+  # answer_is_found FILE ROOT: the answer is a path to FILE: absolute, with ~,
+  # relative to the current directory, or relative to ROOT, the directory the
+  # search started in (as find prints it: ./docs/a.txt)
+  answer_is_found() {
+    local a; a=$(answer)
+    [ -n "$a" ] || return 1
+    answer_leads_to "$1" && return 0
+    case "$a" in /*|'~'*) return 1 ;; esac
+    [ -n "${2:-}" ] && [ "$(realpath -m -- "$2/$a")" = "$(realpath -m -- "$1")" ]
+  }
+  # answer_names FILE ROOT: the file's name alone, or a path to it (see above)
+  answer_names() { [ "$(answer)" = "${1##*/}" ] || answer_is_found "$@"; }
+  # answer_other_file DIR FILE: the answer names a file in DIR (by its name or
+  # a path ending in it) that is not FILE
+  answer_other_file() {
+    local a; a=$(answer); a=${a##*/}
+    [ -n "$a" ] && [ "$a" != "${2##*/}" ] || return 1
+    a=$(printf '%s' "$a" | sed 's/[][*?\\]/\\&/g')
+    [ -n "$(find "$1" -name "$a" ! -type d -print -quit 2>/dev/null)" ]
+  }
+
+  # ---- lists of paths -------------------------------------------------------
+  # hay_line_is LINE PATH: LINE names PATH: the absolute path, the path with ~/
+  # in front, or the end of the path after any / (./docs/a.txt, docs/a.txt,
+  # ../drive/docs/a.txt). A bare name without any / is no path and does not
+  # count.
+  hay_line_is() {
+    local l=$1
+    [[ "$l" == */* ]] || return 1
+    case "$l" in '~/'*) l=$LL_HOME/${l#'~/'} ;; esac
+    if [[ "$l" == /* ]]; then
+      [ "$(realpath -m -s -- "$l")" = "$2" ]
+      return
+    fi
+    while [[ "$l" == ./* || "$l" == ../* ]]; do l=${l#./}; l=${l#../}; done
+    [ -n "$l" ] && [[ "$2" == */"$l" ]]
+  }
+  # hay_lines FILE: the lines of FILE without spaces at both ends, no empty lines
+  hay_lines() { sed 's/\r$//; s/^[[:space:]]*//; s/[[:space:]]*$//' -- "$1" 2>/dev/null | grep -v '^$'; }
+  # hay_list_is FILE PATH...: FILE names exactly these paths, one per line, in
+  # any order, each once (see hay_line_is)
+  hay_list_is() {
+    local f=$1 l t hit n=0
+    shift
+    [ -f "$f" ] && [ $# -gt 0 ] || return 1
+    local -A seen=()
+    while IFS= read -r l; do
+      n=$((n + 1)); hit=
+      for t in "$@"; do
+        hay_line_is "$l" "$t" || continue
+        [ -z "$hit" ] || return 1
+        hit=$t
+      done
+      [ -n "$hit" ] && [ -z "${seen[$hit]:-}" ] || return 1
+      seen[$hit]=1
+    done < <(hay_lines "$f")
+    [ "$n" -eq $# ]
+  }
+  # hay_list_has FILE PATH...: a line of FILE names one of the paths
+  hay_list_has() {
+    local f=$1 l t
+    shift
+    while IFS= read -r l; do
+      for t in "$@"; do hay_line_is "$l" "$t" && return 0; done
+    done < <(hay_lines "$f")
+    return 1
+  }
+  # hay_list_part FILE PATH...: every line of FILE names one of the paths, but
+  # some of the paths are missing
+  hay_list_part() {
+    local f=$1 l t hit n=0
+    shift
+    [ -f "$f" ] && [ $# -gt 0 ] || return 1
+    local -A seen=()
+    while IFS= read -r l; do
+      n=$((n + 1)); hit=
+      for t in "$@"; do
+        if hay_line_is "$l" "$t"; then hit=$t; seen[$t]=1; fi
+      done
+      [ -n "$hit" ] || return 1
+    done < <(hay_lines "$f")
+    [ "$n" -gt 0 ] && [ "${#seen[@]}" -lt $# ]
+  }
+  # hay_list_bare FILE PATH...: FILE holds only bare names without any /, and
+  # at least one of them is the name of one of the paths
+  hay_list_bare() {
+    local f=$1 l t hit=
+    shift
+    [ -f "$f" ] || return 1
+    while IFS= read -r l; do
+      [[ "$l" == */* ]] && return 1
+      for t in "$@"; do [ "$l" = "${t##*/}" ] && hit=1; done
+    done < <(hay_lines "$f")
+    [ -n "$hit" ]
+  }
+  # copies_are DIR FILE...: DIR holds exactly copies of these files - the same
+  # names and contents, no links - and nothing else
+  copies_are() {
+    local d=$1 f n names=()
+    shift
+    [ $# -gt 0 ] && [ -d "$d" ] && [ ! -L "$d" ] || return 1
+    for f in "$@"; do
+      n=${f##*/}; names+=("$n")
+      [ ! -L "$d/$n" ] && same_content "$d/$n" "$f" || return 1
+    done
+    dir_entries_are "$d" "${names[@]}"
+  }
+  # all_there PATH...: each path exists (a file, a directory or a link)
+  all_there() { local p; for p in "$@"; do [ -e "$p" ] || [ -L "$p" ] || return 1; done; }
+  # none_there PATH...: none of the paths exists any more
+  none_there() { local p; for p in "$@"; do [ ! -e "$p" ] && [ ! -L "$p" ] || return 1; done; }
+
+  # ---- lesson 1: the storage drive of a team -------------------------------
+  m11_drive() {
+    local d=$LL_HOME/haystack/drive f e i n a b c
+    local logs=(install.log update.log web/access.log web/error.log app/app.log old/2024-12.log) exts=() inv=()
+    hay_reset "$d" documents/letters documents/reports/2024 documents/reports/2025 documents/bills \
+      photos/2024-summer photos/2025-winter photos/party projects/website/css projects/website/img \
+      projects/shop/src logs/web logs/app logs/old music tmp || return 1
+    for f in documents/letters/{application,landlord,thank-you}.txt documents/reports/2024/report-q{1..4}.txt \
+        documents/reports/2025/report-q{1,2}.txt documents/bills/{phone,power}-2025-0{3,4}.pdf \
+        projects/website/{index,about}.html projects/website/css/style.css projects/website/img/logo.png \
+        projects/shop/src/{cart,checkout}.py projects/shop/README.md \
+        music/{morning-run,rainy-day,old-friends,needle-and-thread}.mp3 tmp/{notes.tmp,upload.part} \
+        documents/needles.txt projects/Needle.txt; do
+      hay_file "$d/$f" || return 1
+    done
+    # the needle
+    f=$(rand_pick documents/reports/2024 documents/letters photos/party projects/website/img projects/shop/src logs/old music tmp)
+    printf 'You found me!\n' | put_file "$d/$f/needle.txt" || return 1
+    state_set m11-needle "$d/$f/needle.txt"
+    # .log files: at least two directly in logs (so that an unquoted *.log
+    # becomes several names), more in the subdirectories; rotated logs such as
+    # app.log.1 do not end in .log
+    [ "$(rand_num 0 1)" = 1 ] && logs+=(backup.log)
+    [ "$(rand_num 0 1)" = 1 ] && logs+=(web/ssl.log)
+    [ "$(rand_num 0 1)" = 1 ] && logs+=(app/worker.log)
+    [ "$(rand_num 0 1)" = 1 ] && logs+=(old/2024-11.log)
+    for f in "${logs[@]}" old/app.log.1 old/app.log.2.gz web/access.log.1; do hay_file "$d/logs/$f" || return 1; done
+    state_set m11-logs "${#logs[@]}"
+    state_set m11-toplogs "$(find "$d/logs" -maxdepth 1 -name '*.log' | wc -l)"
+    state_set m11-logsplus "$(find "$d/logs" -name '*.log*' | wc -l)"
+    # photos from several cameras: .jpg, .JPG and .Jpg
+    a=$(rand_num 3 6); b=$(rand_num 2 4); c=$(rand_num 1 2)
+    for i in $(seq "$a"); do exts+=(jpg); done
+    for i in $(seq "$b"); do exts+=(JPG); done
+    for i in $(seq "$c"); do exts+=(Jpg); done
+    n=$(rand_num 1000 1800)
+    for e in $(printf '%s\n' "${exts[@]}" | shuf); do
+      n=$((n + $(rand_num 1 40)))
+      hay_file "$d/photos/$(rand_pick 2024-summer 2025-winter party)/IMG_$n.$e" 3000 || return 1
+    done
+    for f in 2024-summer/map.png party/screenshot.png 2025-winter/notes.txt; do hay_file "$d/photos/$f" || return 1; done
+    state_set m11-photos "$((a + b + c))"
+    state_set m11-photos-one "$a $b $c"
+    # invoices in several places and spellings (no directory has "invoice" in its name)
+    inv=("documents/bills/Invoice-2025-0$(rand_num 1 4).pdf" "documents/bills/invoice-2025-0$(rand_num 5 9).pdf" projects/shop/src/invoice.py)
+    [ "$(rand_num 0 1)" = 1 ] && inv+=(documents/letters/INVOICE-reminder.txt)
+    [ "$(rand_num 0 1)" = 1 ] && inv+=(tmp/invoice-draft.odt)
+    [ "$(rand_num 0 1)" = 1 ] && inv+=(photos/party/Invoice-catering.pdf)
+    for f in "${inv[@]}"; do hay_file "$d/$f" || return 1; done
+    state_set m11-invoices "$(printf '%s\n' "${inv[@]}" | sed "s|^|$d/|")"
+    state_set m11-invoices-lower "$(printf '%s\n' "${inv[@]}" | grep invoice | sed "s|^|$d/|")"
+  }
+
+  # ---- lesson 2: a media collection -----------------------------------------
+  # hay_link TARGET LINK: a symbolic link that belongs to the learner
+  hay_link() { ln -s -- "$1" "$2" && chown -h "$LL_USER:$LL_USER" -- "$2"; }
+  m11_media() {
+    local d=$LL_HOME/haystack/media f i k n s big mp3 clip kinds=() opt=()
+    hay_reset "$d" photos/2024 photos/2025 videos/raw music/live downloads/old downloads/tools inbox/later || return 1
+    # photos: most under 1 MiB, some bigger, 1 to 3 broken (empty) uploads;
+    # no size is close to 1 MiB
+    for i in $(seq "$(rand_num 5 9)"); do kinds+=(small); done
+    for i in $(seq "$(rand_num 2 4)"); do kinds+=(big); done
+    for i in $(seq "$(rand_num 1 3)"); do kinds+=(empty); done
+    n=$(rand_num 2000 2600)
+    i=0
+    for k in $(printf '%s\n' "${kinds[@]}" | shuf); do
+      n=$((n + $(rand_num 1 30)))
+      case $k in
+        small) s=$(( $(rand_num 120 980) * 1024 + $(rand_num 0 1023) )) ;;
+        big) s=$(( $(rand_num 1100 3000) * 1024 + $(rand_num 0 1023) )) ;;
+        *) s=0 ;;
+      esac
+      # the first photo goes to 2024, the second to 2025, the others anywhere
+      case $i in 0) f=2024 ;; 1) f=2025 ;; *) f=$(rand_pick 2024 2025) ;; esac
+      i=$((i + 1))
+      hay_file "$d/photos/$f/IMG_$n.jpg" "$s" || return 1
+    done
+    # videos and music: all clearly below 50 MiB
+    for f in $(shuf -n "$(rand_num 3 5)" -e beach city forest birthday concert); do
+      hay_file "$d/videos/$f.mp4" $(( $(rand_num 12 45) * 1048576 + $(rand_num 0 999999) )) || return 1
+    done
+    for f in $(shuf -n "$(rand_num 4 6)" -e intro sunrise night-drive coffee rain summer-song); do
+      hay_file "$d/music/$f.mp3" $(( $(rand_num 3 9) * 1048576 + $(rand_num 0 999999) )) || return 1
+    done
+    for f in $(shuf -n "$(rand_num 3 6)" -e setup-2.4.zip manual.pdf readme.txt wallpaper.png driver.tar.gz font.ttf); do
+      hay_file "$d/downloads/$f" $(( $(rand_num 2 40000) * 1024 )) || return 1
+    done
+    # always all five tools: then counting the files in the subdirectories
+    # never gives the same number as counting the entries of downloads
+    for f in cleaner.sh disk-check.zip backup-tool.tar.gz editor.deb photo-viewer.zip; do
+      hay_file "$d/downloads/tools/$f" $(( $(rand_num 20 9000) * 1024 )) || return 1
+    done
+    for f in $(shuf -n "$(rand_num 2 3)" -e scan-0001.pdf scan-0002.pdf letter.pdf receipt.png); do
+      hay_file "$d/inbox/$f" $(( $(rand_num 50 900) * 1024 )) || return 1
+    done
+    # at least two of these directories stay empty
+    mapfile -t opt < <(printf '%s\n' videos/raw music/live downloads/old inbox/later | shuf)
+    for f in "${opt[@]:2}"; do
+      if [ "$(rand_num 0 1)" = 1 ]; then hay_file "$d/$f/$(rand_pick keep.txt old-notes.txt draft.txt)" 2048 || return 1; fi
+    done
+    # the one huge file
+    big=$(rand_pick downloads downloads/tools videos inbox music)/$(rand_pick holiday-raw.mov backup-2024.tar vm-disk.img podcast-master.wav debian-13.iso)
+    hay_file "$d/$big" $(( $(rand_num 300 900) * 1048576 + $(rand_num 0 999999) )) || return 1
+    state_set m11-big "$d/$big"
+    # 2 to 5 symbolic links; system-logs is always there
+    mp3=$(cd "$d/music" && ls -- *.mp3 | head -n 1)
+    clip=$(cd "$d/videos" && ls -- *.mp4 | head -n 1)
+    hay_link /var/log "$d/system-logs" || return 1
+    for k in $(shuf -n "$(rand_num 1 4)" -e 1 2 3 4); do
+      case $k in
+        1) hay_link "$mp3" "$d/music/favourite.mp3" ;;
+        2) hay_link "$clip" "$d/videos/newest.mp4" ;;
+        3) hay_link tools "$d/downloads/apps" ;;
+        4) hay_link ../photos/2025 "$d/inbox/photos" ;;
+      esac || return 1
+    done
+    state_set m11-links "$(find "$d" -type l | wc -l)"
+    state_set m11-small "$(find "$d/photos" -type f -size -1024k | wc -l)"
+    state_set m11-small-empty "$(find "$d/photos" -type f -empty | wc -l)"
+    state_set m11-small-all "$(find "$d/photos" -size -1024k | wc -l)"
+    state_set m11-dl "$(find "$d/downloads" -maxdepth 1 -type f | wc -l)"
+    state_set m11-dl-all "$(find "$d/downloads" -type f | wc -l)"
+    state_set m11-dl-entries "$(find "$d/downloads" -mindepth 1 -maxdepth 1 | wc -l)"
+    state_set m11-keep "$(find "$d" -mindepth 1 ! -type d)"
+    state_set m11-empty-files "$(find "$d" -type f -empty)"
+    state_set m11-empty-dirs "$(find "$d" -type d -empty)"
+  }
+
+  # ---- answers with several names -------------------------------------------
+  # answer_words: the words of the answer, one per line (split at spaces,
+  # commas and semicolons; "and", "und" and "&" are left out)
+  answer_words() { answer | tr ',;' '  ' | tr -s ' ' '\n' | grep -v -i -x -e and -e und -e '&'; }
+  # m11_word_path WORD: the path that a word of the answer stands for
+  # (absolute, with ~ or relative to the current directory)
+  m11_word_path() {
+    local p
+    case "$1" in
+      '~/'*) p=$LL_HOME/${1#'~/'} ;;
+      /*) p=$1 ;;
+      *) p=${LL_CWD:-/nonexistent}/$1 ;;
+    esac
+    realpath -m -- "$p"
+  }
+  # answer_name_count FILE...: prints how many of the files the answer names,
+  # each by its name or by a path to it (absolute, with ~ or relative to the
+  # current directory); fails if a word names none of the files (or one that
+  # was named before)
+  answer_name_count() {
+    local w f p hit n=0
+    local -A seen=()
+    while IFS= read -r w; do
+      [ -n "$w" ] || continue
+      p=$(m11_word_path "$w")
+      hit=
+      for f in "$@"; do
+        [ -z "${seen[$f]:-}" ] || continue
+        if [ "$w" = "${f##*/}" ] || [ "$p" = "$f" ]; then hit=$f; break; fi
+      done
+      [ -n "$hit" ] || return 1
+      seen[$hit]=1
+      n=$((n + 1))
+    done < <(answer_words)
+    echo "$n"
+  }
+  # answer_names_all FILE...: the answer names exactly these files
+  answer_names_all() { [ $# -gt 0 ] && [ "$(answer_name_count "$@")" = "$#" ]; }
+  # answer_names_some FILE...: the answer names some of these files, not all
+  answer_names_some() { local n; n=$(answer_name_count "$@") && [ "$n" -gt 0 ] && [ "$n" -lt $# ]; }
+  # answer_names_any FILE...: at least one word of the answer names one of the
+  # files, by its name or by a path to it
+  answer_names_any() {
+    local w f p
+    while IFS= read -r w; do
+      [ -n "$w" ] || continue
+      p=$(m11_word_path "$w")
+      for f in "$@"; do
+        if [ "$w" = "${f##*/}" ] || [ "$p" = "$f" ]; then return 0; fi
+      done
+    done < <(answer_words)
+    return 1
+  }
+  # answer_names_dir DIR: a word of the answer names DIR or a directory inside
+  # it, by its name or by a path
+  answer_names_dir() {
+    local w p d
+    while IFS= read -r w; do
+      [ -n "$w" ] || continue
+      p=$(m11_word_path "$w")
+      if [ -d "$p" ] && [[ "$p" == "$1" || "$p" == "$1"/* ]]; then return 0; fi
+      [[ "$w" == */* ]] && continue
+      while IFS= read -r d; do
+        [ "${d##*/}" = "$w" ] && return 0
+      done < <(find "$1" -type d 2>/dev/null)
+    done < <(answer_words)
+    return 1
+  }
+
+  # ---- lesson 3: the office of a small firm ---------------------------------
+  # m11_office: ~/haystack/office with files of many ages, and the stamp file
+  # ~/haystack/last-backup.log, 30 to 40 hours old. 2 or 3 files were changed
+  # after it (the first one more than a day ago), 1 or 2 before it, but less
+  # than three days ago (the first one less than two days ago): no -mtime
+  # value finds the same files as -newer. The directories are 10 days old,
+  # so they never count.
+  m11_office() {
+    local d=$LL_HOME/haystack/office h=3600 day=86400 s n m i a f pool=() mid=() old=() before=()
+    hay_reset "$d" letters reports invoices scans archive/2024 archive/2025 || return 1
+    s=$(rand_num 30 40)
+    printf 'Backup finished: %s files saved.\n' "$(rand_num 900 1400)" | put_file "$LL_HOME/haystack/last-backup.log" || return 1
+    hay_age "$LL_HOME/haystack/last-backup.log" $(( s * h + $(rand_num 0 600) )) || return 1
+    mapfile -t pool < <(shuf -e letters/{application,insurance,complaint}.txt reports/{sales,budget}-2026.txt \
+      invoices/invoice-05{02,18,33}.pdf scans/scan-00{47,50}.pdf)
+    n=$(rand_num 2 3)
+    m=$(rand_num 1 2)
+    for i in $(seq 0 $((n + m - 1))); do
+      if [ "$i" -eq 0 ]; then a=$(rand_num 25 $((s - 2)))
+      elif [ "$i" -lt "$n" ]; then a=$(rand_num 2 $((s - 2)))
+      elif [ "$i" -eq "$n" ]; then a=$(rand_num $((s + 2)) 46)
+      else a=$(rand_num $((s + 2)) 70); fi
+      f=$d/${pool[$i]}
+      [ "$i" -lt "$n" ] || before+=("$f")
+      hay_file "$f" && hay_age "$f" $(( a * h + $(rand_num 0 3000) )) || return 1
+    done
+    # 9 to 25 days old
+    mapfile -t mid < <(shuf -n "$(rand_num 2 4)" -e letters/{landlord,thank-you}.txt reports/staff-2026.txt \
+      invoices/invoice-04{12,13,57}.pdf scans/scan-00{31,32}.pdf)
+    for f in "${mid[@]}"; do
+      hay_file "$d/$f" && hay_age "$d/$f" $(( $(rand_num 9 25) * day + $(rand_num 0 80000) )) || return 1
+    done
+    # 35 to 300 days old
+    mapfile -t old < <(shuf -n "$(rand_num 5 8)" -e reports/{sales,staff,budget}-2025.txt letters/{old-lease,reference}.txt \
+      archive/2025/{tax-return,contract,price-list,inventory}-2025.pdf)
+    for f in "${old[@]}"; do
+      hay_file "$d/$f" && hay_age "$d/$f" $(( $(rand_num 35 300) * day + $(rand_num 0 80000) )) || return 1
+    done
+    # the oldest file: 420 to 900 days (all names in office occur only once)
+    f=$d/archive/2024/$(rand_pick tax-return-2024.pdf contract-2024.pdf inventory-2024.pdf minutes-2024.pdf)
+    hay_file "$f" && hay_age "$f" $(( $(rand_num 420 900) * day )) || return 1
+    state_set m11-oldest "$f"
+    state_set m11-mid "$(printf '%s\n' "${mid[@]/#/$d/}")"
+    state_set m11-before "$(printf '%s\n' "${before[@]}")"
+    a=$(( $(date +%s) - 10 * day - $(rand_num 0 80000) ))
+    find "$d" -type d -exec touch -d "@$a" {} + || return 1
+  }
+
+  # ---- lesson 4: other owners, the whole system -----------------------------
+  # m11_shared: ~/haystack/shared, restored from a backup by an admin: 3 to 6
+  # of its 15 files belong to root (at least one directly in shared and one
+  # deeper down); all other files and all directories belong to the learner
+  m11_shared() {
+    local d=$LL_HOME/haystack/shared f r o top=() deep=() root=()
+    hay_reset "$d" photos reports/2025 reports/2026 scripts || return 1
+    mapfile -t top < <(shuf -e todo.txt contacts.csv notes.txt budget.ods)
+    mapfile -t deep < <(shuf -e photos/{team,office,party}.jpg reports/2025/{q3,q4}.txt reports/2026/{q1,q2,q3}.txt \
+      scripts/{backup,cleanup,report}.sh)
+    root=("${top[0]}" "${deep[0]}")
+    mapfile -t -O 2 root < <(shuf -n "$(rand_num 1 4)" -e "${top[@]:1}" "${deep[@]:1}")
+    for f in "${top[@]}" "${deep[@]}"; do
+      o=$LL_USER:$LL_USER
+      for r in "${root[@]}"; do [ "$r" != "$f" ] || o=root:root; done
+      hay_file "$d/$f" "" "$o" || return 1
+    done
+  }
+  # m11_ticket: a message in ~/haystack/ticket.txt that says that an admin
+  # program from /usr/sbin is missing (state m11-prog: its name)
+  m11_ticket() {
+    local p why
+    p=$(for x in $(shuf -e useradd usermod groupadd visudo fdisk nft sshd mkfs blkid sysctl); do
+          [ -f "/usr/sbin/$x" ] && [ ! -e "/usr/bin/$x" ] && { echo "$x"; break; }
+        done)
+    [ -n "$p" ] || return 1
+    case $p in
+      useradd) why="create an account for a new colleague" ;;
+      usermod) why="add a colleague to a group" ;;
+      groupadd) why="create a group for our team" ;;
+      visudo) why="change who may use sudo" ;;
+      fdisk) why="look at the partitions of the disk" ;;
+      nft) why="look at the firewall rules" ;;
+      sshd) why="test the settings of the SSH server" ;;
+      mkfs) why="format a USB stick" ;;
+      blkid) why="find out the ID of a disk" ;;
+      sysctl) why="check a setting of the kernel" ;;
+    esac
+    state_set m11-prog "$p"
+    hay_home || return 1
+    printf 'From: Sam\nSubject: %s is missing\n\nHi,\nI wanted to %s, but %s is not installed:\n\n  -bash: %s: command not found\n\n"which %s" prints nothing, too. Can you install it?\n\nThanks, Sam\n' \
+      "$p" "$why" "$p" "$p" "$p" | put_file "$LL_HOME/haystack/ticket.txt"
+  }
+
+  # ---- lesson 5: a website --------------------------------------------------
+  # m11_website: ~/haystack/website. 1 to 3 files belong to root, 1 to 3 to
+  # www-data (the web server), the rest to the learner. Pictures: 2 to 4
+  # small and 1 to 3 big .jpg, 2 to 4 small and 0 to 2 big .png, small .svg;
+  # small means 5 to 90 KiB, big 260 KiB or more. One big file is no picture
+  # (menu.pdf). 2 to 4 strays in img are no pictures (state m11-strays).
+  m11_website() {
+    local d=$LL_HOME/haystack/website f i n m names=() strays=()
+    local -A size=() owner=()
+    hay_reset "$d" html/blog css js img/gallery img/icons downloads || return 1
+    for f in html/{index,about,contact}.html html/blog/{first-post,new-menu,summer-party}.html \
+        css/{style,print}.css js/{app,menu}.js; do
+      size[$f]=
+    done
+    mapfile -t names < <(shuf -e team office garden terrace kitchen dessert opening-day)
+    n=$(rand_num 2 4)
+    m=$(rand_num 1 3)
+    for i in $(seq 0 $((n + m - 1))); do
+      if [ "$i" -lt "$n" ]; then size[img/gallery/${names[$i]}.jpg]=$(( $(rand_num 5 90) * 1024 + $(rand_num 0 1000) ))
+      else size[img/gallery/${names[$i]}.jpg]=$(( $(rand_num 260 2000) * 1024 + $(rand_num 0 1000) )); fi
+    done
+    for f in $(shuf -n "$(rand_num 2 4)" -e phone mail map clock star); do
+      size[img/icons/$f.png]=$(( $(rand_num 5 60) * 1024 + $(rand_num 0 1000) ))
+    done
+    for f in $(shuf -n "$(rand_num 0 2)" -e banner map-large); do
+      size[img/$f.png]=$(( $(rand_num 300 1500) * 1024 + $(rand_num 0 1000) ))
+    done
+    size[img/logo.svg]=$(( $(rand_num 3 12) * 1024 ))
+    size[img/icons/arrow.svg]=$(( $(rand_num 1 4) * 1024 ))
+    size[img/icons/menu.svg]=$(( $(rand_num 1 4) * 1024 ))
+    size[downloads/menu.pdf]=$(( $(rand_num 300 900) * 1024 ))
+    size[downloads/price-list.pdf]=$(( $(rand_num 20 80) * 1024 ))
+    mapfile -t strays < <(shuf -n "$(rand_num 2 4)" -e img/gallery/Thumbs.db img/.DS_Store img/banner.psd \
+      img/gallery/team-old.jpg.bak img/icons/notes.txt img/logo.svg~)
+    for f in "${strays[@]}"; do size[$f]=$(( $(rand_num 1 90) * 1024 )); done
+    for f in $(shuf -n "$(rand_num 1 3)" -e html/index.html html/about.html html/contact.html css/style.css css/print.css); do
+      owner[$f]=root:root
+    done
+    for f in $(shuf -n "$(rand_num 1 3)" -e downloads/menu.pdf downloads/price-list.pdf html/blog/new-menu.html html/blog/summer-party.html); do
+      owner[$f]=www-data:www-data
+    done
+    for f in "${!size[@]}"; do
+      hay_file "$d/$f" "${size[$f]}" "${owner[$f]:-}" || return 1
+    done
+    state_set m11-strays "$(printf '%s\n' "${strays[@]/#/$d/}")"
+  }
+
+  # ---- lesson 6: a software project -----------------------------------------
+  # m11_project: ~/haystack/project with 4 to 6 components. Each has a
+  # README.md whose first line gives its status (one is deprecated) and a
+  # Python file in src; 2 or 3 Python files contain TODO, and so do two
+  # files that are no Python files. PDFs with unique names at several depths;
+  # 3 to 5 .tmp files (one deeper down) and look-alikes that must stay;
+  # notes, some with spaces in their names.
+  m11_project() {
+    local d=$LL_HOME/haystack/project c f i st old dirs=(docs notes tools) comps=() py=() todo=() pdfs=() tmps=()
+    local like=(notes/tmp-ideas.txt docs/report.tmpl)
+    mapfile -t comps < <(shuf -n "$(rand_num 4 6)" -e cart checkout search login payment reports mailer admin)
+    for c in "${comps[@]}"; do dirs+=("$c/src"); done
+    hay_reset "$d" "${dirs[@]}" || return 1
+    old=$(rand_pick "${comps[@]}")
+    for c in "${comps[@]}"; do
+      if [ "$c" = "$old" ]; then st=deprecated; else st=$(rand_pick stable stable beta); fi
+      printf 'Status: %s\n\n# %s\n\nThe %s component of the shop.\n' "$st" "$c" "$c" | put_file "$d/$c/README.md" || return 1
+      py+=("$d/$c/src/$c.py")
+    done
+    py+=("$d/tools/build.py" "$d/${comps[0]}/src/tmp_utils.py")
+    like+=("${comps[0]}/src/tmp_utils.py")
+    mapfile -t todo < <(shuf -n "$(rand_num 2 3)" -e "${py[@]}")
+    for f in "${py[@]}"; do
+      { printf 'def main():\n    pass\n'
+        if printf '%s\n' "${todo[@]}" | grep -qxF -- "$f"; then printf '\n# TODO: handle errors\n'; fi
+      } | put_file "$f" || return 1
+    done
+    printf '# Roadmap\n\n- new search page\n- TODO: plan the release\n' | put_file "$d/docs/roadmap.md" || return 1
+    # PDFs with names that occur only once
+    pdfs=("$d/docs/architecture.pdf" "$d/docs/meeting-2026-$(rand_num 10 12).pdf")
+    for c in $(shuf -n 2 -e "${comps[@]}"); do pdfs+=("$d/$c/$c-manual.pdf"); done
+    [ "$(rand_num 0 1)" = 1 ] && pdfs+=("$d/${comps[1]}/src/diagram.pdf")
+    for f in "${pdfs[@]}"; do hay_file "$f" $(( $(rand_num 40 900) * 1024 )) || return 1; done
+    # notes: three names with spaces
+    for f in "meeting notes.txt" "phone list.txt" "release plan.txt" ideas.txt questions.txt; do
+      for i in $(seq "$(rand_num 3 12)"); do echo "- point $i"; done | put_file "$d/notes/$f" || return 1
+    done
+    printf -- '- TODO: ask the designer\n' >> "$d/notes/ideas.txt"
+    # temporary files and look-alikes that stay
+    tmps=("$d/${comps[2]}/src/${comps[2]}.py.tmp")
+    for f in $(shuf -n "$(rand_num 2 4)" -e docs/export.tmp notes/autosave.tmp "${comps[0]}/cache.tmp" "${comps[3]}/cache.tmp" tools/build.tmp); do
+      tmps+=("$d/$f")
+    done
+    for f in "${tmps[@]}"; do printf 'temporary data\n' | put_file "$f" || return 1; done
+    for f in notes/tmp-ideas.txt docs/report.tmpl; do hay_file "$d/$f" || return 1; done
+    state_set m11-comps "${comps[*]}"
+    state_set m11-old "$old"
+    state_set m11-todo "$(printf '%s\n' "${todo[@]}")"
+    state_set m11-pdfs "$(printf '%s\n' "${pdfs[@]}")"
+    state_set m11-like "$(printf '%s\n' "${like[@]/#/$d/}")"
+    state_set m11-keep6 "$(find "$d" -mindepth 1 ! -name '*.tmp' ! -name 'tmp-ideas.txt' ! -name 'report.tmpl' ! -name 'tmp_utils.py')"
+  }
+  # answer_component DIR C: the answer is the component C in DIR: its name,
+  # a path to its directory or to a file directly in it, also as head shows
+  # it (==> PATH <==)
+  answer_component() {
+    local a; a=$(answer | sed 's/^==> //; s/ <==$//')
+    [ -n "$a" ] && [ -n "$2" ] || return 1
+    [ "$a" = "$2" ] && return 0
+    LL_ANSWER=$a answer_is_found "$1/$2" "$1" && return 0
+    [[ "$a" == */* ]] && LL_ANSWER=${a%/*} answer_is_found "$1/$2" "$1"
+  }
+
+  # ---- lesson 7: a copy of a small server -----------------------------------
+  # m11_server: ~/haystack/server.
+  # etc: configurations with unique names; one sets db_password=, another
+  # has it commented out; backup/last-sync is 72 to 96 hours old; 2 or 3
+  # configurations were changed after it (the first one more than a day
+  # ago), 1 or 2 shortly before it (within the last week), the rest long ago.
+  # docs/password-policy.txt has a fitting name but no password.
+  # logs: two weekly rotated logs (.gz from the second week on), nothing
+  # between 29 and 31 days old, an old install.log that is no .gz.
+  # scripts/deploy.sh needs programs, 2 or 3 of them are not installed.
+  # All directories are 10 days old.
+  m11_server() {
+    local d=$LL_HOME/haystack/server h=3600 day=86400 s n m i k a f p have=() miss=() need=() conf=()
+    hay_reset "$d" etc/app etc/db etc/mail etc/web logs backup scripts docs || return 1
+    # configurations
+    mapfile -t conf < <(shuf -e etc/app/{app,cache,queue}.conf etc/db/{connection,replica}.conf \
+      etc/mail/{mail,relay}.conf etc/web/{site,ssl}.conf)
+    for f in "${conf[@]}"; do
+      printf '# %s\nname=%s\nlog_level=info\nport=%s\n' "${f##*/}" "${f##*/}" "$(rand_num 2000 9000)" | put_file "$d/$f" || return 1
+    done
+    p=$(rand_code 12)
+    printf 'db_user=shop\ndb_password=%s\n' "$p" >> "$d/${conf[0]}"
+    printf '#db_password=%s\n' "$(rand_code 12)" >> "$d/${conf[1]}"
+    state_set m11-pwfile "$d/${conf[0]}"
+    state_set m11-pwold "$d/${conf[1]}"
+    printf 'Passwords need at least 12 characters.\nNever write them into a ticket.\n' | put_file "$d/docs/password-policy.txt" || return 1
+    printf 'Server notes\n\nThe configurations are in etc.\n' | put_file "$d/docs/README.txt" || return 1
+    # ages of the configurations, compared with backup/last-sync
+    s=$(rand_num 72 96)
+    printf 'last sync: ok\n' | put_file "$d/backup/last-sync" || return 1
+    hay_age "$d/backup/last-sync" $(( s * h + $(rand_num 0 600) )) || return 1
+    mapfile -t conf < <(shuf -e "${conf[@]}")
+    n=$(rand_num 2 3)
+    m=$(rand_num 1 2)
+    for i in "${!conf[@]}"; do
+      if [ "$i" -eq 0 ]; then a=$(( $(rand_num 25 $((s - 5))) * h ))
+      elif [ "$i" -lt "$n" ]; then a=$(( $(rand_num 1 $((s - 5))) * h ))
+      elif [ "$i" -lt $((n + m)) ]; then a=$(( $(rand_num $((s + 10)) 156) * h ))
+      else a=$(( $(rand_num 10 200) * day )); fi
+      hay_age "$d/${conf[$i]}" $(( a + $(rand_num 0 3000) )) || return 1
+    done
+    # logs, rotated weekly: app.log.1 is 7 days old, app.log.2.gz 14 ...;
+    # access.log.1 is 4 days old, access.log.2.gz 11 ...
+    for f in app access; do
+      printf 'started\n' | put_file "$d/logs/$f.log" || return 1
+      hay_age "$d/logs/$f.log" $(( $(rand_num 1 50) * 60 )) || return 1
+      if [ "$f" = app ]; then k=0; n=$(rand_num 8 11); else k=3; n=$(rand_num 7 10); fi
+      for i in $(seq 1 "$n"); do
+        p=$d/logs/$f.log.$i
+        if [ "$i" -eq 1 ]; then seq -f 'event %g' "$(rand_num 20 90)" | put_file "$p"
+        else p=$p.gz; seq -f 'event %g' "$(rand_num 20 90)" | gzip -c | put_file "$p"; fi || return 1
+        hay_age "$p" $(( (7 * i - k) * day + $(rand_num 0 36000) )) || return 1
+      done
+    done
+    hay_file "$d/logs/install.log" || return 1
+    hay_age "$d/logs/install.log" $(( $(rand_num 200 400) * day )) || return 1
+    state_set m11-keep7 "$(find "$d/logs" -type f ! \( -name '*.gz' -mtime +30 \))"
+    state_set m11-newgz "$(find "$d/logs" -name '*.gz' ! -mtime +30)"
+    state_set m11-oldgz "$(find "$d/logs" -name '*.gz' -mtime +30)"
+    # the script and the programs it needs
+    mapfile -t miss < <(cd / && as_user bash -lc 'for p; do command -v "$p" >/dev/null || echo "$p"; done' _ git tmux pv sqlite3 make gcc svn | shuf -n "$(rand_num 2 3)")
+    mapfile -t have < <(shuf -n "$(rand_num 3 4)" -e rsync curl tar gzip zip wget python3 perl ssh)
+    mapfile -t need < <(printf '%s\n' "${have[@]}" "${miss[@]}" | shuf)
+    { printf '#!/bin/bash\n# deploy.sh - put the new version of the website online\n# needs: %s\nset -e\n' "${need[*]}"
+      for p in "${need[@]}"; do
+        case $p in
+          rsync) echo 'rsync -a site/ deploy@web01:/srv/www/' ;;
+          curl) echo 'curl -fsS https://www.example.com/health' ;;
+          tar) echo 'tar -czf /tmp/site.tar.gz site/' ;;
+          gzip) echo 'gzip -k notes/release.txt' ;;
+          zip) echo 'zip -qr /tmp/site.zip site/' ;;
+          wget) echo 'wget -q https://www.example.com/robots.txt' ;;
+          python3) echo 'python3 tools/check_links.py site/' ;;
+          perl) echo "perl -pi -e 's/DEBUG/INFO/' site/config.ini" ;;
+          ssh) echo 'ssh deploy@web01 systemctl reload nginx' ;;
+          git) echo 'git pull --ff-only' ;;
+          tmux) echo 'tmux new-session -d -s deploy' ;;
+          pv) echo 'pv /tmp/site.tar.gz > /mnt/backup/site.tar.gz' ;;
+          sqlite3) echo "sqlite3 data/shop.db '.backup /tmp/shop.db'" ;;
+          make) echo 'make build' ;;
+          gcc) echo 'gcc -o tools/resize tools/resize.c' ;;
+          svn) echo 'svn update' ;;
+        esac
+      done
+    } | put_file "$d/scripts/deploy.sh" 755 || return 1
+    state_set m11-needs "$(printf '%s\n' "${need[@]}")"
+    state_set m11-missing "$(printf '%s\n' "${miss[@]}")"
+    state_set m11-have "$(printf '%s\n' "${have[@]}")"
+    a=$(( $(date +%s) - 10 * day - $(rand_num 0 80000) ))
+    find "$d" -type d -exec touch -d "@$a" {} + || return 1
+  }
+
+lessons:
+  # --------------------------------------------------------------- 11.1 --
+  - id: by-name
+    title:
+      de: Dateien nach Namen finden
+      en: Finding files by name
+    explain:
+      de: |
+        `find` durchsucht ein Verzeichnis und alle Verzeichnisse darin. Zuerst sagst du, **wo** es suchen soll – das **Startverzeichnis** (englisch *starting point*) –, dann, **was** es suchen soll:
+
+        ```
+        {user}@rootcamp:~$ find /usr/share -name ls.1.gz
+        /usr/share/man/man1/ls.1.gz
+        ```
+
+        `-name` vergleicht nur den Namen der Datei, nicht den Pfad davor. Für jeden Treffer gibt find den ganzen Pfad aus, beginnend mit dem Startverzeichnis. Findet es nichts, bleibt die Ausgabe leer.
+
+        - Platzhalter wie `*` und `?` (Modul 5) gehen auch. Setz das Muster dann **in Anführungszeichen**: `find . -name '*.txt'`. Sonst ersetzt die Shell `*.txt` schon vorher durch passende Namen aus dem aktuellen Verzeichnis.
+        - `.` als Startverzeichnis heißt: ab hier suchen.
+        - `-iname` ist wie `-name`, aber Groß- und Kleinschreibung sind egal: `-iname '*.jpg'` findet auch `IMG_7.JPG`.
+      en: |
+        `find` searches a directory and all directories inside it. First you say **where** it should search – the **starting point** – then **what** it should search for:
+
+        ```
+        {user}@rootcamp:~$ find /usr/share -name ls.1.gz
+        /usr/share/man/man1/ls.1.gz
+        ```
+
+        `-name` compares only the name of the file, not the path in front of it. For every match find prints the whole path, beginning with the starting point. If it finds nothing, the output stays empty.
+
+        - Wildcards such as `*` and `?` (module 5) work, too. Then put the pattern **in quotes**: `find . -name '*.txt'`. Otherwise the shell replaces `*.txt` beforehand with matching names from the current directory.
+        - `.` as the starting point means: search from here.
+        - `-iname` is like `-name`, but upper and lower case do not matter: `-iname '*.jpg'` also finds `IMG_7.JPG`.
+    more:
+      de: |
+        **Name, nicht Pfad:** `-name` sieht nur den letzten Teil des Pfades. `-name 'letters/*.txt'` findet deshalb nie etwas. Für Muster mit Pfad gibt es `-path`: `find . -path '*/letters/*.txt'`.
+
+        **Ohne Startverzeichnis** sucht GNU find, das find von Linux, im aktuellen Verzeichnis: `find -name '*.txt'` ist dasselbe wie `find . -name '*.txt'`. Andere Unix-Systeme wie macOS verlangen das Startverzeichnis – schreib es am besten immer.
+
+        **Mehrere Startverzeichnisse** sind erlaubt: `find /etc /usr/share -name hosts`.
+
+        **Windows:** Dort suchst du im Explorer über das Suchfeld; in der Eingabeaufforderung durchsucht `dir /s` auch die Unterordner.
+      en: |
+        **Name, not path:** `-name` only looks at the last part of the path. So `-name 'letters/*.txt'` never finds anything. For patterns with a path there is `-path`: `find . -path '*/letters/*.txt'`.
+
+        **Without a starting point**, GNU find – the find of Linux – searches the current directory: `find -name '*.txt'` is the same as `find . -name '*.txt'`. Other Unix systems such as macOS require the starting point – so it is best to always write it.
+
+        **Several starting points** are allowed: `find /etc /usr/share -name hosts`.
+
+        **Windows:** there you search with the search box in Explorer; in the command prompt, `dir /s` also searches the subfolders.
+    glossary:
+      - term: find
+        de: "Programm, das einen Verzeichnisbaum durchsucht und die Dateien ausgibt, die alle Bedingungen erfüllen."
+        en: "A program that searches a directory tree and prints the files that meet all conditions."
+      - term: starting point
+        de: "Startverzeichnis – das Verzeichnis, in dem find zu suchen beginnt. find durchsucht auch alle Verzeichnisse darin."
+        en: "The directory where find starts searching. find also searches all directories inside it."
+    reference:
+      - { cmd: "find DIR -name 'PATTERN'", de: "sucht in DIR und allen Verzeichnissen darin nach Dateien, deren Name zu PATTERN passt", en: "searches DIR and all directories inside it for files whose name matches PATTERN" }
+      - { cmd: "find DIR -iname 'PATTERN'", de: "dasselbe, Groß- und Kleinschreibung egal", en: "the same, ignoring upper and lower case" }
+      - { cmd: "find . -name 'PATTERN'", de: "sucht ab dem aktuellen Verzeichnis", en: "searches from the current directory" }
+    tasks:
+      - id: needle
+        setup: m11_drive
+        goal:
+          de: |
+            Irgendwo in `~/haystack/drive`, der Ablage eines Teams, liegt die Datei `needle.txt`. Suche sie mit `find ~/haystack/drive -name needle.txt` und trage den Pfad ein, den find ausgibt.
+          en: |
+            Somewhere in `~/haystack/drive`, the file storage of a team, there is the file `needle.txt`. Search for it with `find ~/haystack/drive -name needle.txt` and enter the path that find prints.
+        objectives:
+          - text: { de: "Pfad von `needle.txt`", en: "Path of `needle.txt`" }
+            answer: true
+            check: answer_is_found "$(state_get m11-needle)" "$LL_HOME/haystack/drive"
+        feedback:
+          - when: answer_is needle.txt
+            de: "Das ist nur der Name der Datei. Gesucht ist der Pfad, unter dem sie liegt."
+            en: "That is only the name of the file. The path where it is stored is wanted."
+        hints:
+          - de: "Tippe den Befehl genau so ab; `~` tippst du mit [[AltGr++]]. find gibt eine einzige Zeile aus."
+            en: "Type the command exactly as shown; on a German keyboard, `~` is [[AltGr++]]. find prints one single line."
+          - de: "Diese Zeile ist die Antwort. Markiere sie mit der Maus, kopiere sie mit [[Ctrl+Shift+C]] und füge sie in das Antwortfeld ein."
+            en: "That line is the answer. Select it with the mouse, copy it with [[Ctrl+Shift+C]] and paste it into the answer field."
+        solution:
+          commands: |
+            find ~/haystack/drive -name needle.txt
+          note:
+            de: "`~/haystack/drive` ist das Startverzeichnis, `-name needle.txt` die Bedingung. find durchsucht alle Verzeichnisse darin und gibt den Pfad jedes Treffers aus."
+            en: "`~/haystack/drive` is the starting point, `-name needle.txt` the condition. find searches all directories inside it and prints the path of every match."
+        debrief:
+          de: "Mit `ls` hättest du jedes Verzeichnis einzeln öffnen müssen. find erledigt das für dich – auch in Bäumen mit Tausenden Dateien."
+          en: "With `ls` you would have had to open every directory one by one. find does that for you – even in trees with thousands of files."
+        tests:
+          pass:
+            - run: find ~/haystack/drive -name needle.txt
+              answer_cmd: state_get m11-needle
+            - answer_cmd: find {home}/haystack/drive -name needle.txt | sed 's|^{home}|~|'
+            - run: cd ~/haystack/drive && find . -name needle.txt
+              answer_cmd: cd {home}/haystack/drive && find . -name needle.txt
+            # the path as find prints it from drive, typed while standing in ~
+            - answer_cmd: cd {home}/haystack/drive && find . -name needle.txt
+            # a path relative to the current directory ~/haystack
+            - run: cd ~/haystack && find drive -name needle.txt
+              answer_cmd: cd {home}/haystack && find drive -name needle.txt
+            # leftovers: ~/haystack is a link to a system directory, drive is a file
+            - before: rm -rf {home}/haystack && ln -s /etc {home}/haystack
+              answer_cmd: "[ ! -L {home}/haystack ] && [ ! -e /etc/drive ] && state_get m11-needle"
+            - before: mkdir -p {home}/haystack && rm -rf {home}/haystack/drive && echo old > {home}/haystack/drive
+              run: find ~/haystack/drive -name needle.txt
+              answer_cmd: find {home}/haystack/drive -name needle.txt
+          fail:
+            - answer: needle.txt
+              feedback: 0
+            - answer_cmd: find {home}/haystack/drive -iname 'needle*' ! -name needle.txt | head -n 1
+              feedback: none
+            - answer: "{home}/haystack/drive/needle.txt"
+              feedback: none
+
+      - id: quote
+        setup: m11_drive
+        goal:
+          de: |
+            In `~/haystack/drive/logs` liegen Log-Dateien, auch in Unterverzeichnissen. Wechsle dorthin und tippe `find . -name *.log` – **ohne** Anführungszeichen. Lies die Fehlermeldung. Suche dann richtig: Wie viele Dateien enden insgesamt auf `.log`?
+          en: |
+            `~/haystack/drive/logs` holds log files, also in subdirectories. Change into it and type `find . -name *.log` – **without** quotes. Read the error message. Then search correctly: how many files end in `.log` altogether?
+        objectives:
+          - text: { de: "Anzahl der `.log`-Dateien in `logs` und allen Verzeichnissen darin", en: "Number of `.log` files in `logs` and all directories inside it" }
+            answer: true
+            check: answer_is_number "$(state_get m11-logs)"
+        feedback:
+          - when: answer_is_number "$(state_get m11-toplogs)"
+            de: "So viele `.log`-Dateien liegen direkt in `logs`. Gesucht sind auch die in den Unterverzeichnissen."
+            en: "That many `.log` files are directly in `logs`. The ones in the subdirectories are wanted, too."
+          - when: answer_is_number "$(state_get m11-logsplus)"
+            de: "Dabei sind auch Dateien wie `app.log.1` mitgezählt. Ihr Name endet nicht auf `.log`."
+            en: "This also counts files such as `app.log.1`. Their names do not end in `.log`."
+        hints:
+          - de: "Die Shell ersetzt `*.log` vor dem Start von find durch die passenden Namen im aktuellen Verzeichnis. find bekommt also zum Beispiel `-name install.log update.log` und weiß mit dem zweiten Namen nichts anzufangen: ``find: paths must precede expression: `update.log'``. Die zweite Zeile verrät den Grund: ``possible unquoted pattern after predicate `-name'?``"
+            en: "Before find starts, the shell replaces `*.log` with the matching names in the current directory. So find gets, for example, `-name install.log update.log` and does not know what to do with the second name: ``find: paths must precede expression: `update.log'``. The second line tells you the reason: ``possible unquoted pattern after predicate `-name'?``"
+          - de: "Setz das Muster in einfache Anführungszeichen ([[Shift+#]]): `'*.log'`. Dann bekommt find den Stern selbst und vergleicht ihn mit allen Namen in allen Verzeichnissen. Zählen kann `| wc -l` (`|` ist [[AltGr+<]])."
+            en: "Put the pattern in single quotes (on a German keyboard [[Shift+#]]): `'*.log'`. Then find gets the star itself and compares it with all names in all directories. `| wc -l` can count (`|` is [[AltGr+<]])."
+          - de: "`find . -name '*.log' | wc -l`"
+            en: "`find . -name '*.log' | wc -l`"
+        solution:
+          commands: |
+            cd ~/haystack/drive/logs
+            find . -name '*.log' | wc -l
+          note:
+            de: "In Anführungszeichen erreicht `*.log` find unverändert, und find vergleicht das Muster mit jedem Namen. `wc -l` zählt die Zeilen, also die Treffer."
+            en: "In quotes, `*.log` reaches find unchanged, and find compares the pattern with every name. `wc -l` counts the lines, that is, the matches."
+        debrief:
+          de: "Gefährlich ist der Fall mit genau **einer** passenden Datei im aktuellen Verzeichnis: Dann gibt es keinen Fehler, und find sucht still nur nach diesem einen Namen. Darum: Muster für find immer in Anführungszeichen."
+          en: "The dangerous case is exactly **one** matching file in the current directory: then there is no error, and find silently searches only for that one name. So: always put patterns for find in quotes."
+        tests:
+          pass:
+            - run: cd ~/haystack/drive/logs && find . -name '*.log'
+              answer_cmd: state_get m11-logs
+            - answer_cmd: find {home}/haystack/drive/logs -name "*.log" | wc -l
+            - run: cd ~/haystack/drive/logs && find . -name \*.log | wc -l
+              answer_cmd: cd {home}/haystack/drive/logs && find -name \*.log | wc -l
+            - before: rm -rf {home}/haystack && ln -s /etc {home}/haystack
+              answer_cmd: "[ ! -L {home}/haystack ] && find {home}/haystack/drive/logs -name '*.log' | wc -l"
+          fail:
+            - run: cd ~/haystack/drive/logs && find . -name *.log
+              answer_cmd: state_get m11-toplogs
+              feedback: 0
+            - answer_cmd: find {home}/haystack/drive/logs -name '*.log*' | wc -l
+              feedback: 1
+            - answer_cmd: ls {home}/haystack/drive/logs | wc -l
+              feedback: none
+
+      - id: any-case
+        setup: m11_drive
+        goal:
+          de: |
+            Die Fotos in `~/haystack/drive/photos` stammen von verschiedenen Kameras: Manche Namen enden auf `.jpg`, andere auf `.JPG` oder `.Jpg`. Wie viele Fotos mit dieser Endung – in jeder Schreibweise – liegen dort insgesamt? Nutze `-iname`.
+          en: |
+            The photos in `~/haystack/drive/photos` come from different cameras: some names end in `.jpg`, others in `.JPG` or `.Jpg`. How many photos with this ending – in any spelling – are there altogether? Use `-iname`.
+        objectives:
+          - text: { de: "Anzahl der Fotos mit `.jpg` in jeder Schreibweise", en: "Number of photos with `.jpg` in any spelling" }
+            answer: true
+            check: answer_is_number "$(state_get m11-photos)"
+        feedback:
+          - when: |
+              for n in $(state_get m11-photos-one); do answer_is_number "$n" && exit 0; done
+              exit 1
+            de: "So viele Fotos enden auf **eine** der Schreibweisen. Gesucht sind alle zusammen."
+            en: "That many photos end in **one** of the spellings. All of them together are wanted."
+        hints:
+          - de: "Vergleiche `find ~/haystack/drive/photos -name '*.jpg'` mit demselben Befehl und `'*.JPG'`: Jeder findet nur seine eigene Schreibweise."
+            en: "Compare `find ~/haystack/drive/photos -name '*.jpg'` with the same command and `'*.JPG'`: each one finds only its own spelling."
+          - de: "Ersetze `-name` durch `-iname`. Zählen kann `| wc -l`."
+            en: "Replace `-name` with `-iname`. `| wc -l` can count."
+        solution:
+          commands: |
+            find ~/haystack/drive/photos -iname '*.jpg' | wc -l
+          note:
+            de: "`-iname` (*ignore case*) achtet nicht auf Groß- und Kleinschreibung. So passt `'*.jpg'` auf alle drei Schreibweisen."
+            en: "`-iname` (*ignore case*) ignores upper and lower case. So `'*.jpg'` matches all three spellings."
+        debrief:
+          de: "Wie bei `grep -i` gilt: Weißt du nicht, wie ein Name geschrieben ist, such mit `-iname`. Die Platzhalter der Shell unterscheiden dagegen Groß- und Kleinschreibung: `ls ~/haystack/drive/photos/*/*.jpg` zeigt nur eine der drei Schreibweisen."
+          en: "As with `grep -i`: if you do not know how a name is spelled, search with `-iname`. The shell's wildcards, by contrast, tell upper and lower case apart: `ls ~/haystack/drive/photos/*/*.jpg` shows only one of the three spellings."
+        tests:
+          pass:
+            - run: find ~/haystack/drive/photos -iname '*.jpg'
+              answer_cmd: state_get m11-photos
+            - answer_cmd: find {home}/haystack/drive/photos -iname '*.JPG' | wc -l
+            - answer_cmd: find {home}/haystack/drive/photos -name '*.[jJ][pP][gG]' | wc -l
+          fail:
+            - answer_cmd: find {home}/haystack/drive/photos -name '*.jpg' | wc -l
+              feedback: 0
+            - answer_cmd: find {home}/haystack/drive/photos -name '*.JPG' | wc -l
+              feedback: 0
+            - answer_cmd: find {home}/haystack/drive/photos -type f | wc -l
+              feedback: none
+
+      - id: invoices
+        setup: |
+          m11_drive
+          remove "$LL_HOME/haystack/invoices.txt"
+        goal:
+          de: |
+            Die Buchhaltung braucht alle Rechnungen aus `~/haystack/drive`: jede Datei, in deren Namen `invoice` vorkommt – in jeder Schreibweise, egal in welchem Verzeichnis. Schreib ihre Pfade in die neue Datei `~/haystack/invoices.txt`, einen pro Zeile.
+          en: |
+            Accounting needs all invoices from `~/haystack/drive`: every file whose name contains `invoice` – in any spelling, in whatever directory. Write their paths into the new file `~/haystack/invoices.txt`, one per line.
+        objectives:
+          - text: { de: "`~/haystack/invoices.txt` nennt genau die Rechnungen", en: "`~/haystack/invoices.txt` names exactly the invoices" }
+            check: |
+              mapfile -t exp < <(state_get m11-invoices)
+              hay_list_is "$LL_HOME/haystack/invoices.txt" "${exp[@]}"
+        feedback:
+          - when: test -f "$LL_HOME/haystack/drive/invoices.txt" && test ! -s "$LL_HOME/haystack/invoices.txt"
+            de: "`invoices.txt` liegt in `drive` statt direkt in `~/haystack`."
+            en: "`invoices.txt` is in `drive` instead of directly in `~/haystack`."
+          - when: grep -q 'invoices\.txt[[:space:]]*$' "$LL_HOME/haystack/invoices.txt" 2>/dev/null
+            de: "In `invoices.txt` steht auch `invoices.txt` selbst: Die Shell legt die Datei an, bevor der Befehl startet – und der Befehl hat sie gefunden."
+            en: "`invoices.txt` also lists `invoices.txt` itself: the shell creates the file before the command starts – and the command found it."
+          - when: |
+              mapfile -t low < <(state_get m11-invoices-lower)
+              hay_list_is "$LL_HOME/haystack/invoices.txt" "${low[@]}"
+            de: "In `invoices.txt` fehlen die Rechnungen, deren Name `Invoice` oder `INVOICE` enthält."
+            en: "`invoices.txt` lacks the invoices whose names contain `Invoice` or `INVOICE`."
+          - when: |
+              mapfile -t exp < <(state_get m11-invoices)
+              hay_list_bare "$LL_HOME/haystack/invoices.txt" "${exp[@]}"
+            de: "In `invoices.txt` stehen nur die Namen der Dateien. Gesucht sind ihre Pfade – daran sieht die Buchhaltung, wo jede Rechnung liegt."
+            en: "`invoices.txt` holds only the names of the files. Their paths are wanted – they show accounting where each invoice is."
+          - when: |
+              mapfile -t exp < <(state_get m11-invoices)
+              hay_list_part "$LL_HOME/haystack/invoices.txt" "${exp[@]}"
+            de: "In `invoices.txt` fehlen Rechnungen. Gesucht ist jede Datei, deren Name irgendwo `invoice` enthält – mit jeder Endung."
+            en: "`invoices.txt` lacks invoices. Every file whose name contains `invoice` anywhere is wanted – with any extension."
+        hints:
+          - de: "Welche Option findet einen Namen in jeder Schreibweise? Und welcher Platzhalter steht für beliebig viele Zeichen davor und dahinter?"
+            en: "Which option finds a name in any spelling? And which wildcard stands for any number of characters before and after it?"
+          - de: "Das Muster ist `'*invoice*'`. Die Ausgabe von find leitest du mit `>` (Modul 7) in die Datei um."
+            en: "The pattern is `'*invoice*'`. You redirect the output of find into the file with `>` (module 7)."
+          - de: "`find ~/haystack/drive -iname '<Muster>' > ~/haystack/invoices.txt` – prüf das Ergebnis danach mit `cat ~/haystack/invoices.txt`."
+            en: "`find ~/haystack/drive -iname '<pattern>' > ~/haystack/invoices.txt` – check the result afterwards with `cat ~/haystack/invoices.txt`."
+        solution:
+          commands: |
+            find ~/haystack/drive -iname '*invoice*' > ~/haystack/invoices.txt
+            cat ~/haystack/invoices.txt
+          note:
+            de: "`'*invoice*'` passt auf jeden Namen, der irgendwo `invoice` enthält; `-iname` findet auch `Invoice` und `INVOICE`. `>` schreibt die Treffer in die Datei. Andere Wege zählen auch, zum Beispiel mit `cd ~/haystack/drive` und `.` als Startverzeichnis."
+            en: "`'*invoice*'` matches every name that contains `invoice` anywhere; `-iname` also finds `Invoice` and `INVOICE`. `>` writes the matches into the file. Other ways count, too, for example with `cd ~/haystack/drive` and `.` as the starting point."
+        debrief:
+          de: "Achte darauf, wo die Ausgabedatei liegt: Liegt sie im durchsuchten Baum, findet find sie womöglich selbst – die Shell legt sie an, bevor find startet. Das kennst du von `ls > list.txt` aus Modul 7."
+          en: "Watch where the output file is: if it is inside the tree being searched, find may find it itself – the shell creates it before find starts. You know this from `ls > list.txt` in module 7."
+        tests:
+          pass:
+            - run: find ~/haystack/drive -iname '*invoice*' > ~/haystack/invoices.txt
+            - run: cd ~/haystack/drive && find . -iname '*INVOICE*' > ../invoices.txt
+            - run: cd ~/haystack && find drive -iname '*Invoice*' > invoices.txt
+            # all paths from find, filtered by grep (module 10)
+            - run: find ~/haystack/drive -type f | grep -i invoice | tee ~/haystack/invoices.txt
+            # leftover: a directory where the new file belongs
+            - before: mkdir -p {home}/haystack && rm -rf {home}/haystack/invoices.txt && mkdir {home}/haystack/invoices.txt
+              run: find ~/haystack/drive -iname '*invoice*' > ~/haystack/invoices.txt
+          fail:
+            - run: cd ~/haystack/drive && find . -iname '*invoice*' > invoices.txt
+              feedback: 0
+            - run: find ~/haystack -iname '*invoice*' > ~/haystack/invoices.txt
+              feedback: 1
+            - run: find ~/haystack/drive -name '*invoice*' > ~/haystack/invoices.txt
+              feedback: 2
+            # ls -R lists only names
+            - run: ls -R ~/haystack/drive | grep -i invoice > ~/haystack/invoices.txt
+              feedback: 3
+            - run: find ~/haystack/drive -iname '*invoice*' -printf '%f\n' > ~/haystack/invoices.txt
+              feedback: 3
+            # only the PDFs
+            - run: find ~/haystack/drive -iname '*invoice*.pdf' > ~/haystack/invoices.txt
+              feedback: 4
+            - run: find ~/haystack/drive -iname '*invoice*'
+              feedback: none
+            - run: find ~/haystack/drive -iname '*invoice*' -ls > ~/haystack/invoices.txt
+              feedback: none
+
+  # --------------------------------------------------------------- 11.2 --
+  - id: type-size
+    title:
+      de: Nach Art und Größe suchen
+      en: Searching by type and size
+    explain:
+      de: |
+        find kann nicht nur auf den Namen achten. Jede Bedingung heißt **Test**. Stehen mehrere Tests hintereinander, muss ein Treffer **alle** erfüllen.
+
+        | Test | findet |
+        |---|---|
+        | `-type f` | normale Dateien (*file*) |
+        | `-type d` | Verzeichnisse (*directory*) |
+        | `-type l` | symbolische Links (*link*) |
+        | `-size +10M` | Dateien über 10 MiB |
+        | `-size -10k` | Dateien unter 10 KiB (aufgerundet, siehe unten) |
+        | `-empty` | leere Dateien und leere Verzeichnisse |
+
+        ```
+        {user}@rootcamp:~$ find /usr/share/common-licenses -type l
+        /usr/share/common-licenses/GPL
+        /usr/share/common-licenses/LGPL
+        /usr/share/common-licenses/GFDL
+        ```
+
+        **Vorsicht beim Runden:** find rundet jede Größe auf ganze Einheiten **auf**. Eine Datei mit 300 Byte zählt bei `-size -1M` als 1 MiB – und 1 ist nicht weniger als 1. Deshalb findet `-size -1M` nur leere Dateien; „unter 1 MiB“ schreibst du als `-size -1024k`.
+
+        `-maxdepth 1` sucht nur direkt im Startverzeichnis, nicht in den Verzeichnissen darin. Es gehört gleich hinter das Startverzeichnis: `find . -maxdepth 1 -type f`.
+      en: |
+        find can look at more than the name. Each condition is called a **test**. If several tests follow each other, a match must meet **all** of them.
+
+        | Test | finds |
+        |---|---|
+        | `-type f` | regular files (*file*) |
+        | `-type d` | directories (*directory*) |
+        | `-type l` | symbolic links (*link*) |
+        | `-size +10M` | files over 10 MiB |
+        | `-size -10k` | files under 10 KiB (rounded up, see below) |
+        | `-empty` | empty files and empty directories |
+
+        ```
+        {user}@rootcamp:~$ find /usr/share/common-licenses -type l
+        /usr/share/common-licenses/GPL
+        /usr/share/common-licenses/LGPL
+        /usr/share/common-licenses/GFDL
+        ```
+
+        **Careful with rounding:** find rounds every size **up** to whole units. With `-size -1M`, a file of 300 bytes counts as 1 MiB – and 1 is not less than 1. That is why `-size -1M` only finds empty files; you write "under 1 MiB" as `-size -1024k`.
+
+        `-maxdepth 1` searches only directly in the starting point, not in the directories inside it. It goes right after the starting point: `find . -maxdepth 1 -type f`.
+    more:
+      de: |
+        **Einheiten:** `c` steht für Bytes, `k` für KiB (1024 Byte), `M` für MiB, `G` für GiB. Ohne Einheit rechnet find in Blöcken zu 512 Byte – schreib die Einheit darum immer dazu. Ohne `+` oder `-` sucht find nach genau dieser Größe, nach dem Aufrunden.
+
+        **Weitere Arten:** `-type b` und `-type c` finden Gerätedateien (wie in `/dev`), `-type p` benannte Pipes, `-type s` Sockets.
+
+        **Links:** find folgt symbolischen Links nicht. Zeigt ein Link auf ein Verzeichnis, durchsucht find es nicht mit. Mit `find -L` folgt es ihnen.
+
+        **Tiefe:** Das Startverzeichnis ist Ebene 0. `-maxdepth 0` prüft nur das Startverzeichnis selbst, `-mindepth 1` lässt es weg.
+      en: |
+        **Units:** `c` stands for bytes, `k` for KiB (1024 bytes), `M` for MiB, `G` for GiB. Without a unit, find counts in blocks of 512 bytes – so always write the unit. Without `+` or `-`, find looks for exactly this size, after rounding up.
+
+        **More types:** `-type b` and `-type c` find device files (as in `/dev`), `-type p` named pipes, `-type s` sockets.
+
+        **Links:** find does not follow symbolic links. If a link points to a directory, find does not search it. With `find -L` it follows them.
+
+        **Depth:** the starting point is level 0. `-maxdepth 0` checks only the starting point itself, `-mindepth 1` leaves it out.
+    glossary:
+      - term: test (find)
+        de: "Eine Bedingung in einem find-Befehl, etwa `-name`, `-type` oder `-size`. Ein Treffer muss alle Tests erfüllen."
+        en: "A condition in a find command, such as `-name`, `-type` or `-size`. A match must meet all tests."
+      - term: regular file
+        de: "Normale Datei – kein Verzeichnis, kein Link, keine Gerätedatei. find nennt sie `-type f`."
+        en: "An ordinary file – not a directory, a link or a device file. find calls it `-type f`."
+      - term: kibibyte (KiB)
+        de: "1024 Byte. find schreibt dafür `k`: `-size +10k` heißt „größer als 10 KiB“."
+        en: "1024 bytes. find writes it as `k`: `-size +10k` means \"bigger than 10 KiB\"."
+    reference:
+      - { cmd: "find DIR -type f", de: "nur normale Dateien (d: Verzeichnisse, l: symbolische Links)", en: "only regular files (d: directories, l: symbolic links)" }
+      - { cmd: "find DIR -size +10M", de: "Dateien über 10 MiB (-10k: unter 10 KiB; find rundet auf)", en: "files over 10 MiB (-10k: under 10 KiB; find rounds up)" }
+      - { cmd: "find DIR -empty", de: "leere Dateien und leere Verzeichnisse", en: "empty files and empty directories" }
+      - { cmd: "find DIR -maxdepth 1 ...", de: "sucht nur direkt in DIR, nicht tiefer", en: "searches only directly in DIR, not deeper" }
+    tasks:
+      - id: links
+        setup: m11_media
+        goal:
+          de: |
+            In `~/haystack/media` liegt eine Sammlung von Fotos, Videos, Musik und Downloads. Zeige mit `find ~/haystack/media -type l` alle symbolischen Links darin. Wie viele sind es?
+          en: |
+            `~/haystack/media` holds a collection of photos, videos, music and downloads. Show all symbolic links in it with `find ~/haystack/media -type l`. How many are there?
+        objectives:
+          - text: { de: "Anzahl der symbolischen Links in `media`", en: "Number of symbolic links in `media`" }
+            answer: true
+            check: answer_is_number "$(state_get m11-links)"
+        feedback:
+          - when: answer_is_number "$(find "$LL_HOME/haystack/media" -maxdepth 1 -type l 2>/dev/null | wc -l)"
+            de: "So viele Links liegen direkt in `media`. Gesucht sind auch die in den Verzeichnissen darin."
+            en: "That many links are directly in `media`. The ones in the directories inside it are wanted, too."
+        hints:
+          - de: "Tippe den Befehl genau so ab. Jede Zeile der Ausgabe ist ein Link."
+            en: "Type the command exactly as shown. Every line of the output is a link."
+          - de: "Zählen kann auch der Computer: `find ~/haystack/media -type l | wc -l`."
+            en: "The computer can count, too: `find ~/haystack/media -type l | wc -l`."
+        solution:
+          commands: |
+            find ~/haystack/media -type l
+          note:
+            de: "`-type l` lässt nur symbolische Links durch. `ls -l` zeigt sie mit einem `l` am Zeilenanfang und einem Pfeil `->` zum Ziel."
+            en: "`-type l` lets only symbolic links through. `ls -l` shows them with an `l` at the start of the line and an arrow `->` to the target."
+        debrief:
+          de: "find folgt Links nicht: Zeigt ein Link auf ein Verzeichnis, wie `system-logs` auf `/var/log`, durchsucht find es nicht mit. So bleibt die Suche in `media`."
+          en: "find does not follow links: if a link points to a directory, as `system-logs` does to `/var/log`, find does not search it. So the search stays in `media`."
+        tests:
+          pass:
+            - run: find ~/haystack/media -type l
+              answer_cmd: state_get m11-links
+            - answer_cmd: find {home}/haystack/media -type l | wc -l
+            - answer_cmd: ls -lR {home}/haystack/media | grep -c '^l'
+            - before: rm -rf {home}/haystack && ln -s /etc {home}/haystack
+              answer_cmd: "[ ! -L {home}/haystack ] && find {home}/haystack/media -type l | wc -l"
+          fail:
+            - answer_cmd: echo $(( $(state_get m11-links) + 1 ))
+              feedback: none
+            # only the top level, as ls -l shows it
+            - answer_cmd: ls -l {home}/haystack/media | grep -c '^l'
+              feedback: 0
+            - answer: "0"
+              feedback: none
+
+      - id: huge
+        setup: m11_media
+        goal:
+          de: |
+            Eine Datei in `~/haystack/media` ist riesig: größer als 50 MiB. Finde sie mit find und `-size`. Trage ihren Namen ein.
+          en: |
+            One file in `~/haystack/media` is huge: bigger than 50 MiB. Find it with find and `-size`. Enter its name.
+        objectives:
+          - text: { de: "Name der Datei über 50 MiB", en: "Name of the file over 50 MiB" }
+            answer: true
+            check: answer_names "$(state_get m11-big)" "$LL_HOME/haystack/media"
+        feedback:
+          - when: answer_other_file "$LL_HOME/haystack/media" "$(state_get m11-big)"
+            de: "Diese Datei ist nicht größer als 50 MiB."
+            en: "This file is not bigger than 50 MiB."
+        hints:
+          - de: "In der Tabelle steht `-size +10M` für „größer als 10 MiB“. Welche Zahl brauchst du hier?"
+            en: "The table lists `-size +10M` for \"bigger than 10 MiB\". Which number do you need here?"
+          - de: "`find ~/haystack/media -size +50M` – der Name ist der letzte Teil des Pfades."
+            en: "`find ~/haystack/media -size +50M` – the name is the last part of the path."
+        solution:
+          commands: |
+            find ~/haystack/media -type f -size +50M
+          note:
+            de: "`+50M` heißt „mehr als 50 MiB“, `-type f` lässt nur normale Dateien durch. `ls -l` mit dem gefundenen Pfad zeigt die genaue Größe in Bytes."
+            en: "`+50M` means \"more than 50 MiB\", `-type f` lets only regular files through. `ls -l` with the path you found shows the exact size in bytes."
+        debrief:
+          de: "So findest du große Dateien auf einer vollen Festplatte: `find / -size +500M` zeigt alles über 500 MiB im ganzen System. Die vielen Fehlermeldungen dabei bändigst du in Lektion 4."
+          en: "That is how you find big files on a full disk: `find / -size +500M` shows everything over 500 MiB on the whole system. You will tame the many error messages it prints in lesson 4."
+        tests:
+          pass:
+            - run: find ~/haystack/media -type f -size +50M
+              answer_cmd: basename "$(state_get m11-big)"
+            - answer_cmd: find {home}/haystack/media -size +50M
+            - answer_cmd: cd {home}/haystack/media && find . -size +100M
+          fail:
+            - answer_cmd: find {home}/haystack/media/videos -type f -size -50M | head -n 1
+              feedback: 0
+            - answer_cmd: find {home}/haystack/media/music -type f -name '*.mp3' | head -n 1
+              feedback: 0
+            - answer: media
+              feedback: none
+
+      - id: small
+        setup: m11_media
+        goal:
+          de: |
+            Wie viele Dateien in `~/haystack/media/photos` – auch in den Verzeichnissen darin – sind kleiner als 1 MiB? Probiere zuerst `-type f -size -1M` und vergleiche das Ergebnis mit den Größen, die `ls -l ~/haystack/media/photos/*` zeigt.
+          en: |
+            How many files in `~/haystack/media/photos` – also in the directories inside it – are smaller than 1 MiB? First try `-type f -size -1M` and compare the result with the sizes that `ls -l ~/haystack/media/photos/*` shows.
+        objectives:
+          - text: { de: "Anzahl der Dateien unter 1 MiB", en: "Number of files under 1 MiB" }
+            answer: true
+            check: answer_is_number "$(state_get m11-small)"
+        feedback:
+          - when: answer_is_number "$(state_get m11-small-empty)"
+            de: "So viele Dateien sind **leer** – nur die findet `-size -1M`, weil find jede Größe auf ganze MiB aufrundet."
+            en: "That many files are **empty** – only those are found by `-size -1M`, because find rounds every size up to whole MiB."
+          - when: answer_is_number "$(state_get m11-small-all)"
+            de: "Dabei sind die Verzeichnisse mitgezählt."
+            en: "This counts the directories, too."
+        hints:
+          - de: "`-size -1M` findet nur Dateien mit 0 Byte: Jede Größe von 1 Byte bis 1 MiB rundet find auf 1 MiB auf, und 1 ist nicht weniger als 1."
+            en: "`-size -1M` only finds files with 0 bytes: find rounds every size from 1 byte to 1 MiB up to 1 MiB, and 1 is not less than 1."
+          - de: "Rechne in einer kleineren Einheit: 1 MiB sind 1024 KiB. Mit `k` rundet find nur auf ganze KiB auf."
+            en: "Use a smaller unit: 1 MiB is 1024 KiB. With `k`, find only rounds up to whole KiB."
+          - de: "`find ~/haystack/media/photos -type f -size -1024k | wc -l`"
+            en: "`find ~/haystack/media/photos -type f -size -1024k | wc -l`"
+        solution:
+          commands: |
+            find ~/haystack/media/photos -type f -size -1024k | wc -l
+          note:
+            de: "`-1024k` heißt „weniger als 1024 KiB“, aufgerundet auf ganze KiB. Das trifft hier alle Dateien unter 1 MiB, auch die leeren. `-type f` lässt die Verzeichnisse weg; sie sind auch nur wenige KiB groß."
+            en: "`-1024k` means \"less than 1024 KiB\", rounded up to whole KiB. Here that covers all files under 1 MiB, the empty ones, too. `-type f` leaves out the directories; they are only a few KiB in size, too."
+        debrief:
+          de: "Ganz genau geht es in Bytes: `-size -1048576c`. Merke: Bei „kleiner als“ kann das Aufrunden das Ergebnis verfälschen. Nimm darum eine kleinere Einheit."
+          en: "It is exact in bytes: `-size -1048576c`. Remember: with \"smaller than\", rounding up can distort the result. So take a smaller unit."
+        tests:
+          pass:
+            - run: find ~/haystack/media/photos -type f -size -1024k
+              answer_cmd: state_get m11-small
+            - answer_cmd: find {home}/haystack/media/photos -type f -size -1048576c | wc -l
+            - answer_cmd: cd {home}/haystack/media/photos && find . -type f -size -1000k | wc -l
+          fail:
+            - run: find ~/haystack/media/photos -type f -size -1M
+              answer_cmd: find {home}/haystack/media/photos -type f -size -1M | wc -l
+              feedback: 0
+            - answer_cmd: find {home}/haystack/media/photos -size -1024k | wc -l
+              feedback: 1
+            - answer: "0"
+              feedback: none
+
+      - id: top-level
+        setup: m11_media
+        goal:
+          de: |
+            Wie viele Dateien liegen **direkt** in `~/haystack/media/downloads`? Dateien in den Unterverzeichnissen zählen nicht, Verzeichnisse und Links auch nicht. Begrenze die Suchtiefe mit `-maxdepth`.
+          en: |
+            How many files are **directly** in `~/haystack/media/downloads`? Files in the subdirectories do not count, and neither do directories and links. Limit the depth of the search with `-maxdepth`.
+        objectives:
+          - text: { de: "Anzahl der Dateien direkt in `downloads`", en: "Number of files directly in `downloads`" }
+            answer: true
+            check: answer_is_number "$(state_get m11-dl)"
+        feedback:
+          - when: answer_is_number "$(state_get m11-dl-all)"
+            de: "Dabei sind auch die Dateien in den Unterverzeichnissen mitgezählt."
+            en: "This also counts the files in the subdirectories."
+          - when: answer_is_number "$(state_get m11-dl-entries)"
+            de: "Dabei sind auch Verzeichnisse oder Links mitgezählt."
+            en: "This also counts directories or links."
+          - when: answer_is_number "$(( $(state_get m11-dl-entries) + 1 ))"
+            de: "Dabei sind Verzeichnisse oder Links mitgezählt und noch eine Zeile mehr: Ohne `-type f` gibt find auch `downloads` selbst aus, und `ls -l` beginnt mit der Zeile `total`."
+            en: "This counts directories or links and one more line: without `-type f`, find also prints `downloads` itself, and `ls -l` starts with the line `total`."
+        hints:
+          - de: "`find ~/haystack/media/downloads -type f` geht in alle Unterverzeichnisse. `-maxdepth 1` hält find in `downloads` selbst."
+            en: "`find ~/haystack/media/downloads -type f` goes into all subdirectories. `-maxdepth 1` keeps find in `downloads` itself."
+          - de: "`-maxdepth` gehört gleich hinter das Startverzeichnis. Steht es hinter einem Test, warnt find im Terminal: ``find: warning: you have specified the global option -maxdepth after the argument -type, but global options are not positional, ...``"
+            en: "`-maxdepth` goes right after the starting point. If it comes after a test, find warns in the terminal: ``find: warning: you have specified the global option -maxdepth after the argument -type, but global options are not positional, ...``"
+          - de: "`find ~/haystack/media/downloads -maxdepth 1 -type f | wc -l`"
+            en: "`find ~/haystack/media/downloads -maxdepth 1 -type f | wc -l`"
+        solution:
+          commands: |
+            find ~/haystack/media/downloads -maxdepth 1 -type f | wc -l
+          note:
+            de: "`-maxdepth 1` erlaubt nur eine Ebene: die Einträge direkt in `downloads`. `-type f` zählt nur normale Dateien, also weder `old` und `tools` noch Links."
+            en: "`-maxdepth 1` allows only one level: the entries directly in `downloads`. `-type f` counts only regular files, so neither `old` and `tools` nor links."
+        debrief:
+          de: "Mit `-maxdepth 1 -type d` bekämst du auch `downloads` selbst: Das Startverzeichnis ist Ebene 0 und ein Verzeichnis. `-mindepth 1` lässt es weg."
+          en: "With `-maxdepth 1 -type d` you would also get `downloads` itself: the starting point is level 0 and a directory. `-mindepth 1` leaves it out."
+        tests:
+          pass:
+            - run: find ~/haystack/media/downloads -maxdepth 1 -type f
+              answer_cmd: state_get m11-dl
+            - answer_cmd: find {home}/haystack/media/downloads -maxdepth 1 -type f | wc -l
+            - answer_cmd: ls -l {home}/haystack/media/downloads | grep -c '^-'
+          fail:
+            - answer_cmd: find {home}/haystack/media/downloads -type f | wc -l
+              feedback: 0
+            - answer_cmd: ls {home}/haystack/media/downloads | wc -l
+              feedback: 1
+            # find prints the starting point, too
+            - answer_cmd: find {home}/haystack/media/downloads -maxdepth 1 | wc -l
+              feedback: 2
+            - answer_cmd: ls -l {home}/haystack/media/downloads | wc -l
+              feedback: 2
+            - answer: "0"
+              feedback: none
+
+      - id: empty-dirs
+        setup: m11_media
+        goal:
+          de: |
+            Aufräumen: Lösche alle **leeren Verzeichnisse** in `~/haystack/media`. Alle Dateien und Links bleiben – auch die leeren Dateien, denn das sind kaputte Fotos, die noch jemand prüfen will.
+          en: |
+            Tidying up: delete all **empty directories** in `~/haystack/media`. All files and links stay – the empty files, too, because they are broken photos that someone still wants to check.
+        objectives:
+          - text: { de: "In `media` gibt es kein leeres Verzeichnis mehr", en: "There is no empty directory left in `media`" }
+            # the empty directories of the setup must be gone - filling them
+            # with files does not count
+            check: |
+              d=$LL_HOME/haystack/media
+              mapfile -t e < <(state_get m11-empty-dirs)
+              [ -d "$d" ] && [ ! -L "$d" ] && [ ${#e[@]} -gt 0 ] && none_there "${e[@]}" &&
+                [ -z "$(find "$d" -type d -empty)" ]
+          - text: { de: "Alle Dateien und Links sind noch da", en: "All files and links are still there" }
+            check: |
+              mapfile -t keep < <(state_get m11-keep)
+              [ ${#keep[@]} -gt 0 ] && all_there "${keep[@]}"
+        feedback:
+          - when: |
+              mapfile -t e < <(state_get m11-empty-files)
+              [ ${#e[@]} -gt 0 ] && ! all_there "${e[@]}"
+            de: "Die leeren Dateien in `photos` fehlen. Löschen solltest du nur die leeren **Verzeichnisse**."
+            en: "The empty files in `photos` are missing. Only the empty **directories** should go."
+          - when: |
+              mapfile -t keep < <(state_get m11-keep)
+              [ ${#keep[@]} -gt 0 ] && ! all_there "${keep[@]}"
+            de: "Es fehlen Dateien oder Links, die bleiben sollten."
+            en: "Files or links that should stay are missing."
+          - when: |
+              mapfile -t e < <(state_get m11-empty-dirs)
+              full=
+              for x in "${e[@]}"; do [ -d "$x" ] && [ -n "$(ls -A -- "$x")" ] && full=1; done
+              [ -n "$full" ]
+            de: "Mindestens eines der leeren Verzeichnisse ist noch da, jetzt mit Inhalt. Lösche die leeren Verzeichnisse, statt sie zu füllen."
+            en: "At least one of the empty directories is still there, now with content. Delete the empty directories instead of filling them."
+        hints:
+          - de: "`find ~/haystack/media -empty` zeigt leere Dateien **und** leere Verzeichnisse. Welcher Test lässt nur die Verzeichnisse übrig?"
+            en: "`find ~/haystack/media -empty` shows empty files **and** empty directories. Which test leaves only the directories?"
+          - de: "`find ~/haystack/media -type d -empty` listet sie. Leere Verzeichnisse löscht `rmdir` (Modul 5)."
+            en: "`find ~/haystack/media -type d -empty` lists them. `rmdir` deletes empty directories (module 5)."
+          - de: "Entweder jedes einzeln mit `rmdir PFAD` oder alle auf einmal: `rmdir $(find ~/haystack/media -type d -empty)` – die Befehlsersetzung `$( )` kennst du aus Modul 9."
+            en: "Either one by one with `rmdir PATH` or all at once: `rmdir $(find ~/haystack/media -type d -empty)` – you know the command substitution `$( )` from module 9."
+        solution:
+          commands: |
+            find ~/haystack/media -type d -empty
+            rmdir $(find ~/haystack/media -type d -empty)
+          note:
+            de: "Zwei Tests zusammen: `-type d` **und** `-empty`. Erst ansehen, dann löschen: Die Shell setzt die Ausgabe von find als Argumente für `rmdir` ein."
+            en: "Two tests together: `-type d` **and** `-empty`. Look first, then delete: the shell puts the output of find in as the arguments of `rmdir`."
+        debrief:
+          de: "`rmdir` ist hier die sichere Wahl: Es löscht nur leere Verzeichnisse und weigert sich bei allem anderen. In Lektion 6 lernst du `-delete` kennen – damit löscht find selbst."
+          en: "`rmdir` is the safe choice here: it only deletes empty directories and refuses everything else. In lesson 6 you will get to know `-delete` – with it, find deletes by itself."
+        tests:
+          pass:
+            - run: rmdir $(find ~/haystack/media -type d -empty)
+            - run: find ~/haystack/media -type d -empty -delete
+            - run: cd ~/haystack/media && find . -type d -empty -exec rmdir {} +
+            # leftover: a file where the practice directory belongs
+            - before: mkdir -p {home}/haystack && rm -rf {home}/haystack/media && echo old > {home}/haystack/media
+              run: rmdir $(find ~/haystack/media -type d -empty)
+          fail:
+            - run: rm -r $(find ~/haystack/media -empty)
+              feedback: 0
+            - run: rm -r ~/haystack/media/inbox
+              feedback: 1
+            - run: rmdir "$(find ~/haystack/media -type d -empty | head -n 1)"
+              feedback: none
+            # filled instead of deleted: no empty directory is left either
+            - run: for x in $(find ~/haystack/media -type d -empty); do touch "$x/keep.txt"; done
+              feedback: 2
+
+  # --------------------------------------------------------------- 11.3 --
+  - id: by-age
+    title:
+      de: Nach Alter suchen
+      en: Searching by age
+    explain:
+      de: |
+        find sucht auch nach der **Änderungszeit** (Modul 2): dem Zeitpunkt, an dem der Inhalt einer Datei zuletzt geändert wurde. `ls -l` zeigt sie an.
+
+        | Test | findet, was geändert wurde … |
+        |---|---|
+        | `-mtime -7` | vor weniger als 7 Tagen |
+        | `-mtime +30` | vor mehr als 30 Tagen |
+        | `-newer DATEI` | später als DATEI |
+
+        Hängst du `-ls` an, zeigt find jeden Treffer ausführlich, ähnlich wie `ls -l`. `-ls` ist kein Test, sondern eine **Aktion** (englisch *action*): Sie sagt, was find mit jedem Treffer tut.
+
+        ```
+        {user}@rootcamp:~$ find /usr/share/common-licenses -mtime +7300 -ls
+              186      4 -rw-r--r--   1 root     root         1499 Aug 26  1999 /usr/share/common-licenses/BSD
+              177     12 -rw-r--r--   1 root     root        11358 Dec 19  2004 /usr/share/common-licenses/Apache-2.0
+        ```
+
+        Diese zwei Lizenztexte wurden vor mehr als 7300 Tagen – 20 Jahren – zuletzt geändert. Die ersten beiden Zahlen sind die Inode-Nummer der Datei (Modul 15) und der Platz, den sie auf der Festplatte belegt, in KiB.
+
+        find zählt nur volle Tage: Eine Datei, die 30 Tage und 20 Stunden alt ist, gilt als 30 Tage alt. `-mtime +30` findet sie nicht, erst ab 31 vollen Tagen.
+      en: |
+        find also searches by the **modification time** (module 2): the moment the content of a file was last changed. `ls -l` shows it.
+
+        | Test | finds what was changed … |
+        |---|---|
+        | `-mtime -7` | less than 7 days ago |
+        | `-mtime +30` | more than 30 days ago |
+        | `-newer FILE` | later than FILE |
+
+        If you add `-ls`, find shows every match in detail, similar to `ls -l`. `-ls` is not a test but an **action**: it says what find does with each match.
+
+        ```
+        {user}@rootcamp:~$ find /usr/share/common-licenses -mtime +7300 -ls
+              186      4 -rw-r--r--   1 root     root         1499 Aug 26  1999 /usr/share/common-licenses/BSD
+              177     12 -rw-r--r--   1 root     root        11358 Dec 19  2004 /usr/share/common-licenses/Apache-2.0
+        ```
+
+        These two licence texts were last changed more than 7300 days – 20 years – ago. The first two numbers are the inode number of the file (module 15) and the space it takes on the disk in KiB.
+
+        find only counts full days: a file that is 30 days and 20 hours old counts as 30 days old. `-mtime +30` does not find it, only from 31 full days on.
+    more:
+      de: |
+        **Drei Zeiten:** Linux merkt sich zu jeder Datei drei Zeitpunkte: die letzte Änderung des Inhalts (`-mtime`, *modification*), den letzten Lesezugriff (`-atime`, *access*) und die letzte Änderung von Eigenschaften wie Name oder Rechten (`-ctime`, *change*). `stat DATEI` zeigt alle drei (Modul 3).
+
+        **Ein Datum statt einer Datei:** `-newermt 2026-01-01` findet, was nach diesem Datum geändert wurde.
+
+        **Selbst eine Vergleichsdatei anlegen:** `touch DATEI` setzt die Änderungszeit auf jetzt, `touch -d '2 days ago' DATEI` auf einen anderen Zeitpunkt. Danach vergleicht `-newer DATEI` mit genau diesem Zeitpunkt.
+
+        **Ohne Vorzeichen** sucht find nach genau diesem Alter: `-mtime 2` findet, was vor 2 vollen Tagen (also vor 48 bis 72 Stunden) geändert wurde.
+      en: |
+        **Three times:** Linux keeps three moments for every file: the last change of the content (`-mtime`, *modification*), the last read access (`-atime`, *access*) and the last change of properties such as the name or the permissions (`-ctime`, *change*). `stat FILE` shows all three (module 3).
+
+        **A date instead of a file:** `-newermt 2026-01-01` finds what was changed after this date.
+
+        **Making a reference file yourself:** `touch FILE` sets the modification time to now, `touch -d '2 days ago' FILE` to another moment. After that, `-newer FILE` compares with exactly this moment.
+
+        **Without a sign**, find looks for exactly this age: `-mtime 2` finds what was changed 2 full days ago (that is, 48 to 72 hours ago).
+    glossary:
+      - term: action (find)
+        de: "Teil eines find-Befehls, der sagt, was mit jedem Treffer geschieht – etwa `-ls` (ausführlich anzeigen). Ohne Aktion gibt find die Treffer einfach aus."
+        en: "A part of a find command that says what happens to each match – for example `-ls` (show in detail). Without an action, find simply prints the matches."
+    reference:
+      - { cmd: "find DIR -mtime -7", de: "vor weniger als 7 Tagen geändert (+30: vor mehr als 30 Tagen)", en: "changed less than 7 days ago (+30: more than 30 days ago)" }
+      - { cmd: "find DIR -mmin -60", de: "vor weniger als 60 Minuten geändert", en: "changed less than 60 minutes ago" }
+      - { cmd: "find DIR -newer FILE", de: "später geändert als FILE", en: "changed later than FILE" }
+      - { cmd: "find DIR ... -ls", de: "zeigt jeden Treffer ausführlich, ähnlich wie ls -l", en: "shows every match in detail, similar to ls -l" }
+    tasks:
+      - id: last-week
+        setup: m11_office
+        goal:
+          de: |
+            In `~/haystack/office` liegen die Unterlagen eines kleinen Büros. Zeige mit `find ~/haystack/office -mtime -7` alle Dateien, die in den letzten 7 Tagen geändert wurden. Wie viele sind es?
+          en: |
+            `~/haystack/office` holds the papers of a small office. Show all files that were changed in the last 7 days with `find ~/haystack/office -mtime -7`. How many are there?
+        objectives:
+          - text: { de: "Anzahl der Dateien, die in den letzten 7 Tagen geändert wurden", en: "Number of files changed in the last 7 days" }
+            answer: true
+            check: |
+              d=$LL_HOME/haystack/office
+              [ -d "$d" ] && answer_is_number "$(find "$d" -type f -mtime -7 | wc -l)"
+        feedback:
+          - when: answer_is_number "$(find "$LL_HOME/haystack/office" -type f -mtime +7 2>/dev/null | wc -l)"
+            de: "So viele Dateien wurden vor **mehr** als 7 Tagen geändert."
+            en: "That many files were changed **more** than 7 days ago."
+          - when: answer_is_number "$(find "$LL_HOME/haystack/office" -type f 2>/dev/null | wc -l)"
+            de: "So viele Dateien liegen insgesamt in `office`."
+            en: "That is the number of all files in `office`."
+        hints:
+          - de: "Tippe den Befehl genau so ab. Jede Zeile der Ausgabe ist eine Datei."
+            en: "Type the command exactly as shown. Every line of the output is a file."
+          - de: "Zählen kann `| wc -l`: `find ~/haystack/office -mtime -7 | wc -l`."
+            en: "`| wc -l` can count: `find ~/haystack/office -mtime -7 | wc -l`."
+        solution:
+          commands: |
+            find ~/haystack/office -mtime -7
+          note:
+            de: "`-mtime -7` heißt „vor weniger als 7 Tagen geändert“. Mit `-ls` dahinter siehst du zu jeder Datei das Datum."
+            en: "`-mtime -7` means \"changed less than 7 days ago\". With `-ls` after it you see the date of every file."
+        debrief:
+          de: "Das Minus heißt „weniger als“, das Plus „mehr als“ – wie bei `-size`. So siehst du schnell, woran zuletzt gearbeitet wurde, etwa nach dem Urlaub."
+          en: "The minus means \"less than\", the plus \"more than\" – as with `-size`. That way you quickly see what was worked on recently, for example after a holiday."
+        tests:
+          pass:
+            - run: find ~/haystack/office -mtime -7
+              answer_cmd: find {home}/haystack/office -type f -mtime -7 | wc -l
+            - answer_cmd: find {home}/haystack/office -mtime -7 | wc -l
+            - answer_cmd: cd {home}/haystack/office && find . -type f -mmin -10080 | wc -l
+            # leftover: ~/haystack is a link to a system directory
+            - before: rm -rf {home}/haystack && ln -s /etc {home}/haystack
+              answer_cmd: "[ ! -L {home}/haystack ] && find {home}/haystack/office -mtime -7 | wc -l"
+          fail:
+            - answer_cmd: find {home}/haystack/office -type f -mtime +7 | wc -l
+              feedback: 0
+            - answer_cmd: find {home}/haystack/office -type f | wc -l
+              feedback: 1
+            - run: find ~/haystack/office -mtime 7
+              answer: "0"
+              feedback: none
+
+      - id: oldest
+        setup: m11_office
+        goal:
+          de: |
+            Welche Datei in `~/haystack/office` wurde am längsten nicht mehr geändert? Lass dir mit `-mtime` und `-ls` alle Dateien zeigen, die älter als 30 Tage sind, und vergleiche die Daten. Trage den Namen der ältesten ein.
+          en: |
+            Which file in `~/haystack/office` has gone unchanged for the longest time? Have find show all files older than 30 days with `-mtime` and `-ls`, and compare the dates. Enter the name of the oldest one.
+        objectives:
+          - text: { de: "Name der ältesten Datei", en: "Name of the oldest file" }
+            answer: true
+            check: answer_names "$(state_get m11-oldest)" "$LL_HOME/haystack/office"
+        feedback:
+          - when: answer_other_file "$LL_HOME/haystack/office" "$(state_get m11-oldest)"
+            de: "Es gibt eine Datei, die noch länger nicht geändert wurde."
+            en: "There is a file that has gone unchanged for even longer."
+        hints:
+          - de: "„Älter als 30 Tage“ schreibst du als `-mtime +30`. `-ls` kommt ans Ende des Befehls."
+            en: "You write \"older than 30 days\" as `-mtime +30`. `-ls` goes at the end of the command."
+          - de: "`find ~/haystack/office -mtime +30 -ls` – das Datum steht vor dem Pfad. Ist eine Datei älter als ein halbes Jahr, steht dort statt der Uhrzeit das Jahr."
+            en: "`find ~/haystack/office -mtime +30 -ls` – the date comes before the path. If a file is older than half a year, the year is shown instead of the time."
+        solution:
+          commands: |
+            find ~/haystack/office -mtime +30 -ls
+          note:
+            de: "`-mtime +30` lässt nur Dateien durch, die vor mehr als 30 Tagen geändert wurden; `-ls` zeigt zu jeder das Datum. Die mit dem frühesten Datum ist die älteste. Andere Wege zählen auch."
+            en: "`-mtime +30` only lets through files that were changed more than 30 days ago; `-ls` shows the date of each one. The one with the earliest date is the oldest. Other ways count, too."
+        debrief:
+          de: "Mit `-mtime +365` bliebe nur noch diese eine Datei übrig. Solche Suchen helfen beim Aufräumen: Was seit Jahren niemand geändert hat, kann oft ins Archiv."
+          en: "With `-mtime +365`, only this one file would be left. Searches like this help with tidying up: what nobody has changed for years can often go into the archive."
+        tests:
+          pass:
+            - run: find ~/haystack/office -mtime +30 -ls
+              answer_cmd: basename "$(state_get m11-oldest)"
+            - answer_cmd: find {home}/haystack/office -mtime +365
+            - answer_cmd: ls -t $(find {home}/haystack/office -type f) | tail -n 1
+          fail:
+            - answer_cmd: find {home}/haystack/office -type f -mtime +30 ! -mtime +400 | head -n 1
+              feedback: 0
+            - answer_cmd: find {home}/haystack/office -type f -mtime -7 | head -n 1
+              feedback: 0
+            - answer: office
+              feedback: none
+
+      - id: minutes
+        setup: |
+          m11_office
+          f=$(state_get m11-mid | shuf -n 1)
+          hay_age "$f" $(( $(rand_num 2 9) * 60 + $(rand_num 0 59) ))
+          state_set m11-recent "$f"
+        goal:
+          de: |
+            Vor wenigen Minuten hat jemand eine Datei in `~/haystack/office` geändert. Welche? `-mtime` rechnet in Tagen – find kennt aber auch einen Test, der in **Minuten** rechnet. Finde ihn in `man find` und trage den Namen der Datei ein.
+          en: |
+            A few minutes ago someone changed a file in `~/haystack/office`. Which one? `-mtime` counts in days – but find also knows a test that counts in **minutes**. Find it in `man find` and enter the name of the file.
+        objectives:
+          - text: { de: "Name der Datei, die vor wenigen Minuten geändert wurde", en: "Name of the file that was changed a few minutes ago" }
+            answer: true
+            check: answer_names "$(state_get m11-recent)" "$LL_HOME/haystack/office"
+        feedback:
+          - when: answer_other_file "$LL_HOME/haystack/office" "$(state_get m11-recent)"
+            de: "Diese Datei wurde nicht in den letzten Minuten geändert."
+            en: "This file was not changed in the last few minutes."
+        hints:
+          - de: "In `man find` suchst du mit `/` nach einem Wort, zum Beispiel `/minutes`. [[n]] springt zum nächsten Treffer, [[q]] beendet."
+            en: "In `man find` you search for a word with `/`, for example `/minutes`. [[n]] jumps to the next match, [[q]] quits."
+          - de: "Der Test heißt `-mmin`. Wie bei `-mtime` heißt `-60` „vor weniger als 60“ – hier Minuten."
+            en: "The test is called `-mmin`. As with `-mtime`, `-60` means \"less than 60 ago\" – minutes here."
+          - de: "`find ~/haystack/office -mmin -60`"
+            en: "`find ~/haystack/office -mmin -60`"
+        solution:
+          commands: |
+            find ~/haystack/office -mmin -60
+          note:
+            de: "`-mmin -60` findet, was vor weniger als 60 Minuten geändert wurde. `-mtime -1` wäre zu grob: Es findet alles aus den letzten 24 Stunden."
+            en: "`-mmin -60` finds what was changed less than 60 minutes ago. `-mtime -1` would be too coarse: it finds everything from the last 24 hours."
+        debrief:
+          de: "`-mmin` zeigt dir, was ein Programm gerade geschrieben hat – zum Beispiel direkt nach einer Installation: `find /etc -mmin -10`. Die Fehlermeldungen, die das im ganzen System bringt, bändigst du in Lektion 4."
+          en: "`-mmin` shows you what a program has just written – for example right after an installation: `find /etc -mmin -10`. You will tame the error messages this brings on the whole system in lesson 4."
+        tests:
+          pass:
+            - run: find ~/haystack/office -mmin -60
+              answer_cmd: basename "$(state_get m11-recent)"
+            - answer_cmd: find {home}/haystack/office -mmin -15
+            - run: cd ~/haystack/office
+              answer_cmd: cd {home}/haystack/office && find . -type f -mmin -30
+            - answer_cmd: ls -t $(find {home}/haystack/office -type f) | head -n 1
+          fail:
+            - answer_cmd: find {home}/haystack/office -type f -mtime -2 ! -mmin -60 | head -n 1
+              feedback: 0
+            - answer: office
+              feedback: none
+
+      - id: since-backup
+        setup: |
+          m11_office
+          remove "$LL_HOME/haystack/changed.txt"
+        goal:
+          de: |
+            Das letzte Backup hat `~/haystack/last-backup.log` geschrieben. Welche Dateien in `~/haystack/office` wurden **seitdem** geändert? Schreib ihre Pfade in die neue Datei `~/haystack/changed.txt`, einen pro Zeile.
+          en: |
+            The last backup wrote `~/haystack/last-backup.log`. Which files in `~/haystack/office` were changed **since then**? Write their paths into the new file `~/haystack/changed.txt`, one per line.
+        objectives:
+          - text: { de: "`~/haystack/changed.txt` nennt genau die Dateien, die seit dem Backup geändert wurden", en: "`~/haystack/changed.txt` names exactly the files changed since the backup" }
+            check: |
+              s=$LL_HOME/haystack/last-backup.log
+              [ -f "$s" ] || exit 1
+              mapfile -t exp < <(find "$LL_HOME/haystack/office" -type f -newer "$s")
+              hay_list_is "$LL_HOME/haystack/changed.txt" "${exp[@]}"
+        feedback:
+          - when: grep -q 'changed\.txt[[:space:]]*$' "$LL_HOME/haystack/changed.txt" 2>/dev/null
+            de: "In `changed.txt` steht auch `changed.txt` selbst: Die Shell legt die Datei an, bevor find startet."
+            en: "`changed.txt` also lists `changed.txt` itself: the shell creates the file before find starts."
+          - when: |
+              mapfile -t b < <(state_get m11-before)
+              [ ${#b[@]} -gt 0 ] && hay_list_has "$LL_HOME/haystack/changed.txt" "${b[@]}"
+            de: "In `changed.txt` stehen auch Dateien, die **vor** dem Backup geändert wurden."
+            en: "`changed.txt` also lists files that were changed **before** the backup."
+          - when: test -f "$LL_HOME/haystack/office/changed.txt" && test ! -s "$LL_HOME/haystack/changed.txt"
+            de: "`changed.txt` liegt in `office` statt direkt in `~/haystack`."
+            en: "`changed.txt` is in `office` instead of directly in `~/haystack`."
+          - when: |
+              s=$LL_HOME/haystack/last-backup.log
+              [ -f "$s" ] || exit 1
+              mapfile -t exp < <(find "$LL_HOME/haystack/office" -type f -newer "$s")
+              hay_list_part "$LL_HOME/haystack/changed.txt" "${exp[@]}"
+            de: "In `changed.txt` fehlen Dateien, die seit dem Backup geändert wurden."
+            en: "`changed.txt` lacks files that were changed since the backup."
+          - when: |
+              s=$LL_HOME/haystack/last-backup.log
+              [ -f "$s" ] || exit 1
+              mapfile -t exp < <(find "$LL_HOME/haystack/office" -type f -newer "$s")
+              hay_list_bare "$LL_HOME/haystack/changed.txt" "${exp[@]}"
+            de: "In `changed.txt` stehen nur Dateinamen. Gesucht sind die Pfade, wie find sie ausgibt."
+            en: "`changed.txt` holds only file names. The paths are wanted, as find prints them."
+        hints:
+          - de: "Wann lief das Backup? `ls -l ~/haystack/last-backup.log` zeigt es. Mit `-mtime` triffst du diesen Zeitpunkt nicht genau – find kann aber direkt mit einer Datei vergleichen."
+            en: "When did the backup run? `ls -l ~/haystack/last-backup.log` shows it. With `-mtime` you cannot hit that moment exactly – but find can compare with a file directly."
+          - de: "Der Test steht in der Tabelle: `-newer DATEI`. Die Ausgabe leitest du mit `>` in die Datei um."
+            en: "The test is in the table: `-newer FILE`. You redirect the output into the file with `>`."
+          - de: "`find ~/haystack/office -newer <Vergleichsdatei> > ~/haystack/changed.txt` – prüf das Ergebnis danach mit `cat`."
+            en: "`find ~/haystack/office -newer <reference file> > ~/haystack/changed.txt` – check the result afterwards with `cat`."
+        solution:
+          commands: |
+            find ~/haystack/office -newer ~/haystack/last-backup.log > ~/haystack/changed.txt
+            cat ~/haystack/changed.txt
+          note:
+            de: "`-newer` vergleicht die Änderungszeit jeder Datei mit der von `last-backup.log`. Die Verzeichnisse sind älter, darum erscheinen sie nicht. Andere Wege zählen auch."
+            en: "`-newer` compares the modification time of every file with that of `last-backup.log`. The directories are older, so they do not appear. Other ways count, too."
+        debrief:
+          de: "So arbeiten einfache Backup-Skripte: Sie merken sich den Zeitpunkt in einer Datei und sichern beim nächsten Mal nur, was neuer ist. Danach setzt `touch DATEI` den Zeitpunkt neu."
+          en: "That is how simple backup scripts work: they remember the moment in a file and next time only back up what is newer. After that, `touch FILE` sets the moment anew."
+        tests:
+          pass:
+            - run: find ~/haystack/office -newer ~/haystack/last-backup.log > ~/haystack/changed.txt
+            - run: cd ~/haystack && find office -type f -newer last-backup.log > changed.txt
+            - run: cd ~/haystack/office && find . -newer ../last-backup.log > ../changed.txt
+            # leftover: a directory where the new file belongs
+            - before: mkdir -p {home}/haystack && rm -rf {home}/haystack/changed.txt && mkdir {home}/haystack/changed.txt
+              run: find ~/haystack/office -newer ~/haystack/last-backup.log > ~/haystack/changed.txt
+          fail:
+            - run: find ~/haystack -newer ~/haystack/last-backup.log > ~/haystack/changed.txt
+              feedback: 0
+            - run: find ~/haystack/office -mtime -7 > ~/haystack/changed.txt
+              feedback: 1
+            - run: find ~/haystack/office -mtime -2 > ~/haystack/changed.txt
+              feedback: 1
+            - run: cd ~/haystack/office && find . -newer ../last-backup.log > changed.txt
+              feedback: 2
+            - run: find ~/haystack/office -newer ~/haystack/last-backup.log | head -n 1 > ~/haystack/changed.txt
+              feedback: 3
+            - run: find ~/haystack/office -newer ~/haystack/last-backup.log -printf '%f\n' > ~/haystack/changed.txt
+              feedback: 4
+            - run: find ~/haystack/office -newer ~/haystack/last-backup.log
+              feedback: none
+
+  # --------------------------------------------------------------- 11.4 --
+  - id: system
+    title:
+      de: Im ganzen System suchen
+      en: Searching the whole system
+    explain:
+      de: |
+        Mit `/` als Startverzeichnis durchsucht find das ganze System. Als normaler Benutzer darfst du aber nicht in jedes Verzeichnis hineinsehen; für jedes verschlossene meldet find einen Fehler. Fehlermeldungen gehen auf die Standardfehlerausgabe (*stderr*, Modul 7): `2>/dev/null` wirft sie weg, die Treffer bleiben.
+
+        ```
+        {user}@rootcamp:~$ find /etc/ssl -name '*.cnf'
+        /etc/ssl/openssl.cnf
+        find: ‘/etc/ssl/private’: Permission denied
+        {user}@rootcamp:~$ find /etc/ssl -name '*.cnf' 2>/dev/null
+        /etc/ssl/openssl.cnf
+        ```
+
+        Zwei Tests prüfen, wem eine Datei gehört. `ls -l` zeigt Besitzer und Gruppe in der dritten und vierten Spalte.
+
+        | Test | findet Dateien … |
+        |---|---|
+        | `-user root` | des Besitzers root |
+        | `-group adm` | der Gruppe adm |
+
+        Programme findest du schneller: `which` (Modul 4) sucht nur dort, wo die Shell nach Programmen sucht. `whereis` kennt weitere übliche Orte und nennt auch die Handbuchseiten:
+
+        ```
+        {user}@rootcamp:~$ whereis ls
+        ls: /usr/bin/ls /usr/share/man/man1/ls.1.gz
+        ```
+      en: |
+        With `/` as the starting point, find searches the whole system. But as a normal user you may not look into every directory, and find reports an error for each one that is closed to you. Error messages go to standard error (*stderr*, module 7): `2>/dev/null` throws them away, the matches stay.
+
+        ```
+        {user}@rootcamp:~$ find /etc/ssl -name '*.cnf'
+        /etc/ssl/openssl.cnf
+        find: ‘/etc/ssl/private’: Permission denied
+        {user}@rootcamp:~$ find /etc/ssl -name '*.cnf' 2>/dev/null
+        /etc/ssl/openssl.cnf
+        ```
+
+        Two tests check whom a file belongs to. `ls -l` shows the owner and the group in the third and fourth columns.
+
+        | Test | finds files … |
+        |---|---|
+        | `-user root` | owned by root |
+        | `-group adm` | of the group adm |
+
+        Programs are found faster: `which` (module 4) only searches where the shell looks for programs. `whereis` knows more of the usual places and also names the manual pages:
+
+        ```
+        {user}@rootcamp:~$ whereis ls
+        ls: /usr/bin/ls /usr/share/man/man1/ls.1.gz
+        ```
+    more:
+      de: |
+        **Als root** darf find in jedes Verzeichnis hinein. Wie du Befehle als root ausführst, zeigt Modul 13.
+
+        **Exit-Status:** Auch mit `2>/dev/null` endet find mit dem Status 1, wenn es Fehler gab – `echo $?` zeigt es. Die Fehler sind nur nicht mehr zu sehen.
+
+        **Rechte:** `-perm` sucht nach Zugriffsrechten, zum Beispiel `find . -perm -o=w` nach Dateien, die alle Benutzer ändern dürfen. Was diese Rechte bedeuten, lernst du in Modul 14.
+
+        **Zahlen statt Namen:** `-user 1000` und `-group 0` gehen auch. `-nouser` findet Dateien, deren Besitzer es nicht mehr gibt.
+
+        **locate:** Viele Systeme haben `locate` oder `plocate`. Es durchsucht nicht die Verzeichnisse, sondern eine Liste aller Dateinamen, die meist einmal am Tag erneuert wird: sehr schnell, aber ganz neue Dateien fehlen darin. Hier ist es nicht installiert.
+      en: |
+        **As root**, find may enter every directory. Module 13 shows how you run commands as root.
+
+        **Exit status:** even with `2>/dev/null`, find ends with status 1 if there were errors – `echo $?` shows it. The errors just cannot be seen any more.
+
+        **Permissions:** `-perm` searches by access permissions, for example `find . -perm -o=w` for files that all users may change. You will learn what these permissions mean in module 14.
+
+        **Numbers instead of names:** `-user 1000` and `-group 0` work, too. `-nouser` finds files whose owner no longer exists.
+
+        **locate:** many systems have `locate` or `plocate`. It does not search the directories but a list of all file names that is usually renewed once a day: very fast, but brand-new files are missing from it. It is not installed here.
+    glossary:
+      - term: whereis
+        de: "Programm, das zu einem Namen die Programmdatei und die Handbuchseiten an den üblichen Orten sucht – auch dort, wo die Shell nicht nach Programmen sucht."
+        en: "A program that looks for the program file and the manual pages of a name in the usual places – also where the shell does not look for programs."
+    reference:
+      - { cmd: "find / -name NAME 2>/dev/null", de: "sucht im ganzen System, ohne Fehlermeldungen", en: "searches the whole system, without error messages" }
+      - { cmd: "find DIR -user NAME", de: "Dateien, die NAME gehören (-group GROUP: der Gruppe GROUP)", en: "files owned by NAME (-group GROUP: of the group GROUP)" }
+      - { cmd: "whereis NAME", de: "Programmdatei und Handbuchseiten von NAME", en: "program file and manual pages of NAME" }
+    tasks:
+      - id: root-files
+        setup: m11_shared
+        goal:
+          de: |
+            Ein Admin hat `~/haystack/shared` aus einem Backup zurückgespielt. Seitdem gehören manche Dateien root, und du kannst sie nicht mehr ändern. Zeige sie mit `find ~/haystack/shared -user root`. Wie viele sind es?
+          en: |
+            An admin restored `~/haystack/shared` from a backup. Since then some files belong to root, and you can no longer change them. Show them with `find ~/haystack/shared -user root`. How many are there?
+        objectives:
+          - text: { de: "Anzahl der Dateien von root in `shared`", en: "Number of files owned by root in `shared`" }
+            answer: true
+            check: |
+              d=$LL_HOME/haystack/shared
+              [ -d "$d" ] && answer_is_number "$(find "$d" -user root | wc -l)"
+        feedback:
+          - when: answer_is_number "$(find "$LL_HOME/haystack/shared" -maxdepth 1 -user root 2>/dev/null | wc -l)"
+            de: "So viele Dateien von root liegen direkt in `shared`. Gesucht sind auch die in den Unterverzeichnissen."
+            en: "That many files owned by root are directly in `shared`. The ones in the subdirectories are wanted, too."
+          - when: answer_is_number "$(find "$LL_HOME/haystack/shared" -type f 2>/dev/null | wc -l)"
+            de: "So viele Dateien liegen insgesamt in `shared`."
+            en: "That is the number of all files in `shared`."
+        hints:
+          - de: "Tippe den Befehl genau so ab. Jede Zeile der Ausgabe ist eine Datei von root."
+            en: "Type the command exactly as shown. Every line of the output is a file owned by root."
+          - de: "Zählen kann `| wc -l`. Zur Probe zeigt `ls -l` den Besitzer in der dritten Spalte."
+            en: "`| wc -l` can count. As a check, `ls -l` shows the owner in the third column."
+        solution:
+          commands: |
+            find ~/haystack/shared -user root
+          note:
+            de: "`-user root` lässt nur Dateien durch, die dem Benutzer root gehören. Wie immer sucht find auch in allen Verzeichnissen darin."
+            en: "`-user root` only lets through files that belong to the user root. As always, find also searches all directories inside."
+        debrief:
+          de: "Das passiert schnell, wenn root Dateien kopiert oder auspackt. Zurückgeben kann root sie mit `chown` (Modul 14). Alles, was nicht dir gehört, findest du in Lektion 5 mit einem einzigen Test."
+          en: "This happens easily when root copies or unpacks files. root can give them back with `chown` (module 14). In lesson 5 you will find everything that does not belong to you with a single test."
+        tests:
+          pass:
+            - run: find ~/haystack/shared -user root
+              answer_cmd: find {home}/haystack/shared -user root | wc -l
+            - answer_cmd: find {home}/haystack/shared -user 0 | wc -l
+            - answer_cmd: ls -lR {home}/haystack/shared | awk '$3 == "root"' | wc -l
+            # leftover: ~/haystack is a link to a system directory
+            - before: rm -rf {home}/haystack && ln -s /etc {home}/haystack
+              answer_cmd: "[ ! -L {home}/haystack ] && find {home}/haystack/shared -user root | wc -l"
+          fail:
+            - answer_cmd: find {home}/haystack/shared -maxdepth 1 -user root | wc -l
+              feedback: 0
+            - answer_cmd: find {home}/haystack/shared -type f | wc -l
+              feedback: 1
+            - answer_cmd: find {home}/haystack/shared -type f -user {user} | wc -l
+              feedback: none
+
+      - id: whole-system
+        setup: |
+          state_set m11-hostnames "$(cd / && as_user find / -name hostname 2>/dev/null | wc -l)"
+        goal:
+          de: |
+            Wie viele Dateien und Verzeichnisse namens `hostname` gibt es im ganzen System? Starte mit `find / -name hostname` und sieh dir an, was find außer den Treffern ausgibt. Lass die Fehlermeldungen dann verschwinden und zähle.
+          en: |
+            How many files and directories named `hostname` are there on the whole system? Start with `find / -name hostname` and look at what find prints besides the matches. Then make the error messages disappear and count.
+        objectives:
+          - text: { de: "Anzahl der Einträge namens `hostname` im ganzen System", en: "Number of entries named `hostname` on the whole system" }
+            answer: true
+            check: answer_is_number "$(state_get m11-hostnames)"
+        feedback:
+          - when: |
+              a=$(answer)
+              [[ "$a" =~ ^[0-9]+$ ]] && [ "$((10#$a))" -gt 100 ]
+            de: "Dabei sind die Fehlermeldungen mitgezählt."
+            en: "This counts the error messages, too."
+          - when: answer_is_number 1
+            de: "So wenige Treffer gibt es nur in einem Teil des Systems."
+            en: "There are this few matches only in a part of the system."
+        hints:
+          - de: "Jede Zeile wie `find: ‘/root’: Permission denied` ist ein Verzeichnis, in das du nicht hineinsehen darfst – kein Treffer. Die Treffer stehen dazwischen."
+            en: "Every line like `find: ‘/root’: Permission denied` is a directory you may not look into – not a match. The matches are in between."
+          - de: "Fehlermeldungen gehen auf die Standardfehlerausgabe mit der Nummer 2 (Modul 7). `2>/dev/null` wirft sie weg; danach zählt `| wc -l` nur noch die Treffer."
+            en: "Error messages go to standard error, number 2 (module 7). `2>/dev/null` throws them away; after that, `| wc -l` counts only the matches."
+          - de: "`find / -name hostname 2>/dev/null | wc -l`"
+            en: "`find / -name hostname 2>/dev/null | wc -l`"
+        solution:
+          commands: |
+            find / -name hostname
+            find / -name hostname 2>/dev/null | wc -l
+          note:
+            de: "Ohne Umleitung mischen sich Hunderte Fehlermeldungen unter die Treffer. `2>/dev/null` wirft nur die Standardfehlerausgabe weg, `wc -l` zählt die übrigen Zeilen."
+            en: "Without redirection, hundreds of error messages mix with the matches. `2>/dev/null` throws away only standard error, `wc -l` counts the remaining lines."
+        debrief:
+          de: "Die meisten Fehler stammen aus `/proc`, wo jeder Prozess geschützte Einträge hat. Ein Treffer liegt sogar dort: `/proc/sys/kernel/hostname` aus Modul 3. Diese Datei liegt nicht auf der Festplatte, der Kernel stellt sie bereit."
+          en: "Most errors come from `/proc`, where every process has protected entries. One match is even there: `/proc/sys/kernel/hostname` from module 3. This file is not stored on the disk; the kernel provides it."
+        tests:
+          pass:
+            - run: find / -name hostname 2>/dev/null | wc -l
+              answer_cmd: state_get m11-hostnames
+            # without redirection the errors go to the screen, not into wc
+            - run: find / -name hostname | wc -l
+              answer_cmd: cd / && runuser -u {user} -- find / -name hostname 2>/dev/null | wc -l
+          fail:
+            - answer_cmd: cd / && runuser -u {user} -- find / -name hostname 2>&1 | wc -l
+              feedback: 0
+            - run: find /etc -name hostname
+              answer: "1"
+              feedback: 1
+            - answer_cmd: echo $(( $(state_get m11-hostnames) + 1 ))
+              feedback: none
+
+      - id: shadow-group
+        setup: |
+          state_set m11-shadow "$(cd / && as_user find /etc -group shadow 2>/dev/null)"
+        goal:
+          de: |
+            `/etc/shadow` enthält die Passwort-Daten aller Benutzer und gehört der Gruppe `shadow`. Welche Dateien in `/etc` gehören dieser Gruppe? Trage ihre Namen ein.
+          en: |
+            `/etc/shadow` holds the password data of all users and belongs to the group `shadow`. Which files in `/etc` belong to this group? Enter their names.
+        objectives:
+          - text: { de: "Namen aller Dateien der Gruppe `shadow` in `/etc`", en: "Names of all files of the group `shadow` in `/etc`" }
+            answer: true
+            check: |
+              mapfile -t g < <(state_get m11-shadow)
+              answer_names_all "${g[@]}"
+        feedback:
+          - when: |
+              mapfile -t g < <(state_get m11-shadow)
+              answer_names_some "${g[@]}"
+            de: "Es fehlen noch Dateien der Gruppe `shadow`."
+            en: "Some files of the group `shadow` are still missing."
+        hints:
+          - de: "Welcher Test aus der Tabelle prüft die Gruppe? Die Fehlermeldungen für geschützte Verzeichnisse kennst du schon."
+            en: "Which test from the table checks the group? You already know the error messages for protected directories."
+          - de: "`find /etc -group shadow 2>/dev/null` – trage alle Namen ein, getrennt durch Leerzeichen oder Kommas."
+            en: "`find /etc -group shadow 2>/dev/null` – enter all names, separated by spaces or commas."
+        solution:
+          commands: |
+            find /etc -group shadow 2>/dev/null
+          note:
+            de: "`-group shadow` lässt nur Dateien dieser Gruppe durch, `2>/dev/null` blendet die Fehlermeldungen aus. Die Namen mit `-` am Ende sind Sicherungskopien, die beim Ändern von Benutzern entstehen."
+            en: "`-group shadow` only lets through files of this group, `2>/dev/null` hides the error messages. The names with `-` at the end are backup copies that are made when users are changed."
+        debrief:
+          de: "Wer darf diese Dateien lesen? `find /usr -group shadow` zeigt Programme wie `unix_chkpwd`: Es prüft Passwörter für Programme, die `/etc/shadow` selbst nicht lesen dürfen, etwa eine Bildschirmsperre. Mit `-user shadow` hätte find gemeldet: `find: invalid user name or UID argument to -user: ‘shadow’` – einen Benutzer dieses Namens gibt es nicht."
+          en: "Who may read these files? `find /usr -group shadow` shows programs such as `unix_chkpwd`: it checks passwords for programs that may not read `/etc/shadow` themselves, such as a screen locker. With `-user shadow` find would have reported `find: invalid user name or UID argument to -user: ‘shadow’` – there is no user of this name."
+        tests:
+          pass:
+            - run: find /etc -group shadow 2>/dev/null
+              answer_cmd: cd / && runuser -u {user} -- find /etc -group shadow 2>/dev/null
+            - answer_cmd: cd / && runuser -u {user} -- find /etc -group shadow -printf '%f, ' 2>/dev/null
+            - answer_cmd: ls -l /etc | grep ' shadow ' | awk '{print $NF}'
+          fail:
+            - answer_cmd: cd / && runuser -u {user} -- find /etc -group shadow 2>/dev/null | head -n 1
+              feedback: 0
+            - answer: /etc/shadow
+              feedback: 0
+            - answer: shadow passwd
+              feedback: none
+
+      - id: missing-program
+        setup: m11_ticket
+        goal:
+          de: |
+            Sam schreibt in `~/haystack/ticket.txt`, dass ein Programm fehlt. Stimmt das? Prüf es mit `which` und `whereis` und trage den Pfad der Programmdatei ein.
+          en: |
+            Sam writes in `~/haystack/ticket.txt` that a program is missing. Is that true? Check with `which` and `whereis`, and enter the path of the program file.
+        objectives:
+          - text: { de: "Pfad der Programmdatei", en: "Path of the program file" }
+            answer: true
+            check: |
+              p=$(state_get m11-prog)
+              [ -n "$p" ] && answer_leads_to "/usr/sbin/$p"
+        feedback:
+          - when: |
+              a=$(answer); a=${a,,}
+              [[ "$a" != /* && "$a" != '~'* ]] && [[ " $a " =~ [^a-z](nicht|not|no|nein|kein|keine|fehlt|missing)[^a-z] ]]
+            de: "Das Programm ist installiert – die Shell sucht nur nicht in seinem Verzeichnis. `whereis` zeigt, wo es liegt."
+            en: "The program is installed – the shell just does not look in its directory. `whereis` shows where it is."
+          - when: answer_matches ' '
+            de: "Trage nur den Pfad der Programmdatei ein – ohne den Namen mit Doppelpunkt davor und ohne die Handbuchseite."
+            en: "Enter only the path of the program file – without the name and colon in front and without the manual page."
+          - when: answer_matches '/share/man/'
+            de: "Das ist eine Handbuchseite, nicht das Programm selbst."
+            en: "That is a manual page, not the program itself."
+          - when: answer_is "$(state_get m11-prog)"
+            de: "Das ist nur der Name. Gesucht ist der Pfad der Programmdatei."
+            en: "That is only the name. The path of the program file is wanted."
+          - when: answer_leads_to /usr/sbin
+            de: "Das ist das Verzeichnis. Gesucht ist der Pfad der Programmdatei darin."
+            en: "That is the directory. The path of the program file in it is wanted."
+        hints:
+          - de: "`cat ~/haystack/ticket.txt` zeigt die Nachricht. Probier `which` mit dem Namen des Programms aus – und dann `whereis`."
+            en: "`cat ~/haystack/ticket.txt` shows the message. Try `which` with the name of the program – and then `whereis`."
+          - de: "`whereis` nennt zuerst die Programmdatei, danach die Handbuchseiten unter `/usr/share/man`. Auch `find / -name NAME -type f 2>/dev/null` findet sie."
+            en: "`whereis` names the program file first, then the manual pages under `/usr/share/man`. `find / -name NAME -type f 2>/dev/null` finds it, too."
+        solution:
+          commands: |
+            cat ~/haystack/ticket.txt
+            which useradd
+            whereis useradd
+          note:
+            de: "Hier am Beispiel `useradd` – in deinem Ticket steht vielleicht ein anderes Programm. `which` findet nichts, `whereis` nennt `/usr/sbin/useradd`: Das Programm ist installiert."
+            en: "Here with the example `useradd` – your ticket may name another program. `which` finds nothing, `whereis` names `/usr/sbin/useradd`: the program is installed."
+        debrief:
+          de: "In `/usr/sbin` liegen Programme für die Verwaltung des Systems. Die Shell eines normalen Benutzers sucht dort unter Debian nicht, die von root schon (Modul 13). Darum finden auch `type -a` und `command -v` aus Modul 4 nichts. „Nicht gefunden“ heißt also nicht immer „nicht installiert“."
+          en: "`/usr/sbin` holds programs for managing the system. On Debian the shell of a normal user does not look there, root's shell does (module 13). That is why `type -a` and `command -v` from module 4 find nothing, either. So \"not found\" does not always mean \"not installed\"."
+        tests:
+          pass:
+            - run: cat ~/haystack/ticket.txt
+              answer_cmd: echo "/usr/sbin/$(state_get m11-prog)"
+            - answer_cmd: whereis -b "$(state_get m11-prog)" | cut -d' ' -f2
+            - answer_cmd: echo "/sbin/$(state_get m11-prog)"
+            - answer_cmd: find / -name "$(state_get m11-prog)" -type f -path '*sbin*' 2>/dev/null | head -n 1
+          fail:
+            - run: which "$(state_get m11-prog)"
+              answer: nicht installiert
+              feedback: 0
+            - answer: not found
+              feedback: 0
+            # the whole line of whereis
+            - answer_cmd: whereis "$(state_get m11-prog)"
+              feedback: 1
+            - answer_cmd: echo "/usr/share/man/man8/$(state_get m11-prog).8.gz"
+              feedback: 2
+            - answer_cmd: state_get m11-prog
+              feedback: 3
+            - answer: /usr/sbin
+              feedback: 4
+            - answer: /sbin/
+              feedback: 4
+            - answer_cmd: echo "/usr/bin/$(state_get m11-prog)"
+              feedback: none
+
+  # --------------------------------------------------------------- 11.5 --
+  - id: combine
+    title:
+      de: Bedingungen verknüpfen
+      en: Combining conditions
+    explain:
+      de: |
+        Stehen mehrere Tests hintereinander, verknüpft find sie mit **und**: Ein Treffer muss alle erfüllen. Dazu kommen zwei **Operatoren** (englisch *operators*):
+
+        | Schreibweise | Bedeutung |
+        |---|---|
+        | `! -name '*.txt'` | **nicht**: Der Name endet nicht auf `.txt`. |
+        | `-name '*.jpg' -o -name '*.png'` | **oder**: Einer der beiden Tests genügt. |
+        | `\( … \)` | Klammern fassen Tests zusammen. |
+
+        ```
+        {user}@rootcamp:~$ find /usr/share/common-licenses -name BSD -o -name 'MPL*'
+        /usr/share/common-licenses/BSD
+        /usr/share/common-licenses/MPL-2.0
+        /usr/share/common-licenses/MPL-1.1
+        ```
+
+        **Und** bindet stärker als **oder**: `-name '*.jpg' -o -name '*.png' -size +1M` heißt „alle .jpg-Dateien oder große .png-Dateien“. Große Bilder beider Arten findest du mit Klammern: `\( -name '*.jpg' -o -name '*.png' \) -size +1M`.
+
+        Vor jede Klammer gehört ein Backslash `\` ([[AltGr+ß]]), damit die Shell sie an find weitergibt, und um sie herum Leerzeichen. Auch nach `!` ([[Shift+1]]) steht ein Leerzeichen.
+      en: |
+        If several tests follow each other, find joins them with **and**: a match must meet all of them. There are also two **operators**:
+
+        | Notation | Meaning |
+        |---|---|
+        | `! -name '*.txt'` | **not**: the name does not end in `.txt`. |
+        | `-name '*.jpg' -o -name '*.png'` | **or**: one of the two tests is enough. |
+        | `\( … \)` | Parentheses group tests. |
+
+        ```
+        {user}@rootcamp:~$ find /usr/share/common-licenses -name BSD -o -name 'MPL*'
+        /usr/share/common-licenses/BSD
+        /usr/share/common-licenses/MPL-2.0
+        /usr/share/common-licenses/MPL-1.1
+        ```
+
+        **And** binds more strongly than **or**: `-name '*.jpg' -o -name '*.png' -size +1M` means "all .jpg files or big .png files". You find big pictures of both kinds with parentheses: `\( -name '*.jpg' -o -name '*.png' \) -size +1M`.
+
+        Each parenthesis needs a backslash `\` in front of it (on a German keyboard [[AltGr+ß]]), so that the shell passes it on to find, and spaces around it. There is a space after `!`, too (on a German keyboard [[Shift+1]]).
+    more:
+      de: |
+        **Lange Namen:** `-not` ist dasselbe wie `!`, `-or` dasselbe wie `-o`. `-and` (kurz `-a`) darfst du zwischen zwei Tests schreiben, musst es aber nicht.
+
+        **Warum das Leerzeichen nach `!`?** bash liest `!` direkt vor einem Wort als Abruf aus der History: `!-name` meldet `-bash: !-name: event not found`, und der Befehl startet gar nicht.
+
+        **Ohne Backslash** liest die Shell die Klammer selbst: ``-bash: syntax error near unexpected token `('``. Statt `\(` geht auch `'('`.
+
+        **Aktionen und -o:** In `find . -name '*.jpg' -o -name '*.png' -ls` gehört `-ls` nur zum zweiten Teil – die .jpg-Dateien zeigt find gar nicht an. Mit Klammern um die beiden Namenstests gilt `-ls` für alle.
+      en: |
+        **Long names:** `-not` is the same as `!`, `-or` the same as `-o`. You may write `-and` (short `-a`) between two tests, but you do not have to.
+
+        **Why the space after `!`?** bash reads `!` right before a word as a recall from the history: `!-name` reports `-bash: !-name: event not found`, and the command does not even start.
+
+        **Without a backslash**, the shell reads the parenthesis itself: ``-bash: syntax error near unexpected token `('``. Instead of `\(`, `'('` works, too.
+
+        **Actions and -o:** in `find . -name '*.jpg' -o -name '*.png' -ls`, `-ls` belongs only to the second part – find does not show the .jpg files at all. With parentheses around the two name tests, `-ls` applies to all of them.
+    glossary:
+      - term: operator (find)
+        de: "Verknüpft Tests in einem find-Befehl: `!` (nicht) und `-o` (oder); ohne Operator gilt „und“. Klammern `\\( \\)` fassen Tests zusammen."
+        en: "Joins tests in a find command: `!` (not) and `-o` (or); without an operator, \"and\" applies. Parentheses `\\( \\)` group tests."
+    reference:
+      - { cmd: "find DIR ! -name 'PATTERN'", de: "alles, dessen Name nicht zu PATTERN passt (nicht)", en: "everything whose name does not match PATTERN (not)" }
+      - { cmd: "find DIR -name 'A' -o -name 'B'", de: "der Name passt zu A oder zu B", en: "the name matches A or B" }
+      - { cmd: "find DIR \\( TEST -o TEST \\) TEST", de: "Klammern fassen Tests zusammen (und bindet stärker als oder)", en: "parentheses group tests (and binds more strongly than or)" }
+    tasks:
+      - id: not-mine
+        setup: m11_website
+        goal:
+          de: |
+            In `~/haystack/website` liegt eine kleine Website. Manche Dateien hat der Webserver (Benutzer `www-data`) angelegt, manche der Admin (`root`). Zeige mit `find ~/haystack/website ! -user {user}` alle, die nicht dir gehören. Wie viele sind es?
+          en: |
+            `~/haystack/website` holds a small website. Some files were created by the web server (user `www-data`), some by the admin (`root`). Show all that do not belong to you with `find ~/haystack/website ! -user {user}`. How many are there?
+        objectives:
+          - text: { de: "Anzahl der Dateien, die nicht dir gehören", en: "Number of files that do not belong to you" }
+            answer: true
+            check: |
+              d=$LL_HOME/haystack/website
+              [ -d "$d" ] && answer_is_number "$(find "$d" ! -user "$LL_USER" | wc -l)"
+        feedback:
+          - when: |
+              for u in root www-data; do
+                answer_is_number "$(find "$LL_HOME/haystack/website" -user "$u" 2>/dev/null | wc -l)" && exit 0
+              done
+              exit 1
+            de: "Das sind nur die Dateien **eines** Besitzers."
+            en: "Those are only the files of **one** owner."
+          - when: answer_is_number "$(find "$LL_HOME/haystack/website" -user "$LL_USER" 2>/dev/null | wc -l)"
+            de: "So viele Einträge gehören **dir**. Gesucht ist das Gegenteil – dafür steht `!` vor dem Test."
+            en: "That many entries belong to **you**. The opposite is wanted – that is what the `!` before the test is for."
+        hints:
+          - de: "Tippe den Befehl genau so ab: Nach `!` ([[Shift+1]]) kommt ein Leerzeichen. Jede Zeile ist eine Datei, die nicht dir gehört."
+            en: "Type the command exactly as shown: after `!` there is a space (on a German keyboard, `!` is [[Shift+1]]). Every line is a file that does not belong to you."
+          - de: "Zählen kann `| wc -l`. Mit `-ls` am Ende siehst du auch die Besitzer."
+            en: "`| wc -l` can count. With `-ls` at the end you also see the owners."
+        solution:
+          commands: |
+            find ~/haystack/website ! -user {user}
+          note:
+            de: "`!` kehrt den Test dahinter um: Übrig bleibt alles, was nicht dir gehört – egal, wem es sonst gehört."
+            en: "`!` reverses the test after it: what remains is everything that does not belong to you – no matter whom else it belongs to."
+        debrief:
+          de: "Mit `-user root` und `-user www-data` hättest du zweimal suchen und zusammenzählen müssen. `!` erledigt das in einem Schritt, auch wenn später weitere Besitzer dazukommen."
+          en: "With `-user root` and `-user www-data` you would have had to search twice and add up. `!` does it in one step, even if more owners join later."
+        tests:
+          pass:
+            - run: find ~/haystack/website ! -user "$USER"
+              answer_cmd: find {home}/haystack/website ! -user {user} | wc -l
+            - answer_cmd: find {home}/haystack/website -not -user {user} | wc -l
+            - answer_cmd: echo $(( $(find {home}/haystack/website -user root | wc -l) + $(find {home}/haystack/website -user www-data | wc -l) ))
+            # leftover: ~/haystack is a link to a system directory
+            - before: rm -rf {home}/haystack && ln -s /etc {home}/haystack
+              answer_cmd: "[ ! -L {home}/haystack ] && find {home}/haystack/website ! -user {user} | wc -l"
+          fail:
+            - answer_cmd: find {home}/haystack/website -user root | wc -l
+              feedback: 0
+            - answer_cmd: find {home}/haystack/website -user www-data | wc -l
+              feedback: 0
+            - answer_cmd: find {home}/haystack/website -user {user} | wc -l
+              feedback: 1
+            - answer_cmd: echo $(( $(find {home}/haystack/website ! -user {user} | wc -l) + 1 ))
+              feedback: none
+
+      - id: jpg-or-png
+        setup: m11_website
+        goal:
+          de: |
+            Wie viele Bilder im Format JPEG (`.jpg`) oder PNG (`.png`) enthält die Website in `~/haystack/website`? Zähle beide Arten mit **einem** find-Befehl und `-o`.
+          en: |
+            How many pictures in JPEG (`.jpg`) or PNG (`.png`) format does the website in `~/haystack/website` contain? Count both kinds with **one** find command and `-o`.
+        objectives:
+          - text: { de: "Anzahl der `.jpg`- und `.png`-Dateien", en: "Number of `.jpg` and `.png` files" }
+            answer: true
+            check: |
+              d=$LL_HOME/haystack/website
+              [ -d "$d" ] && answer_is_number "$(find "$d" \( -name '*.jpg' -o -name '*.png' \) | wc -l)"
+        feedback:
+          - when: |
+              for e in jpg png; do
+                answer_is_number "$(find "$LL_HOME/haystack/website" -name "*.$e" 2>/dev/null | wc -l)" && exit 0
+              done
+              exit 1
+            de: "Das ist nur **eine** der beiden Arten. Gesucht sind beide zusammen."
+            en: "That is only **one** of the two kinds. Both together are wanted."
+        hints:
+          - de: "`-name '*.jpg'` allein findet nur die eine Art. `-o` zwischen zwei Tests heißt „oder“."
+            en: "`-name '*.jpg'` alone finds only one kind. `-o` between two tests means \"or\"."
+          - de: "`find ~/haystack/website -name '<Muster 1>' -o -name '<Muster 2>' | wc -l`"
+            en: "`find ~/haystack/website -name '<pattern 1>' -o -name '<pattern 2>' | wc -l`"
+        solution:
+          commands: |
+            find ~/haystack/website -name '*.jpg' -o -name '*.png' | wc -l
+          note:
+            de: "Jede Datei, auf die einer der beiden Tests passt, ist ein Treffer. `wc -l` zählt sie."
+            en: "Every file that matches one of the two tests is a match. `wc -l` counts them."
+        debrief:
+          de: "Ohne `-o` gälte „und“: `-name '*.jpg' -name '*.png'` findet nichts, denn kein Name endet auf beides."
+          en: "Without `-o`, \"and\" would apply: `-name '*.jpg' -name '*.png'` finds nothing, because no name ends in both."
+        tests:
+          pass:
+            - run: find ~/haystack/website -name '*.jpg' -o -name '*.png'
+              answer_cmd: find {home}/haystack/website -name '*.jpg' -o -name '*.png' | wc -l
+            - answer_cmd: find {home}/haystack/website -name '*.png' -or -name '*.jpg' | wc -l
+            - answer_cmd: echo $(( $(find {home}/haystack/website -name '*.jpg' | wc -l) + $(find {home}/haystack/website -name '*.png' | wc -l) ))
+          fail:
+            - answer_cmd: find {home}/haystack/website -name '*.jpg' | wc -l
+              feedback: 0
+            - answer_cmd: find {home}/haystack/website -name '*.png' | wc -l
+              feedback: 0
+            - run: find ~/haystack/website -name '*.jpg' -name '*.png'
+              answer: "0"
+              feedback: none
+
+      - id: big-pictures
+        setup: m11_website
+        goal:
+          de: |
+            Große Bilder machen die Website langsam. Wie viele `.jpg`- und `.png`-Dateien in `~/haystack/website` sind größer als 200 KiB?
+          en: |
+            Big pictures make the website slow. How many `.jpg` and `.png` files in `~/haystack/website` are bigger than 200 KiB?
+        objectives:
+          - text: { de: "Anzahl der `.jpg`- und `.png`-Dateien über 200 KiB", en: "Number of `.jpg` and `.png` files over 200 KiB" }
+            answer: true
+            check: |
+              d=$LL_HOME/haystack/website
+              [ -d "$d" ] && answer_is_number "$(find "$d" \( -name '*.jpg' -o -name '*.png' \) -size +200k | wc -l)"
+        feedback:
+          - when: answer_is_number "$(find "$LL_HOME/haystack/website" -name '*.jpg' -o -name '*.png' -size +200k 2>/dev/null | wc -l)"
+            de: "Dabei sind alle `.jpg`-Dateien mitgezählt, auch die kleinen."
+            en: "This counts all `.jpg` files, the small ones, too."
+          - when: answer_is_number "$(find "$LL_HOME/haystack/website" -type f -size +200k 2>/dev/null | wc -l)"
+            de: "Dabei sind auch große Dateien mitgezählt, die keine Bilder sind."
+            en: "This also counts big files that are not pictures."
+        hints:
+          - de: "Probier `-name '*.jpg' -o -name '*.png' -size +200k` und sieh dir die Treffer mit `-ls` an: Auch kleine .jpg-Dateien sind dabei, denn „und“ bindet stärker als „oder“."
+            en: "Try `-name '*.jpg' -o -name '*.png' -size +200k` and look at the matches with `-ls`: small .jpg files are there, too, because \"and\" binds more strongly than \"or\"."
+          - de: "Klammern fassen die beiden Namenstests zusammen: `\\(` und `\\)`, mit Leerzeichen davor und danach. Ohne Backslash meldet die Shell ``-bash: syntax error near unexpected token `('``."
+            en: "Parentheses group the two name tests: `\\(` and `\\)`, with spaces before and after them. Without a backslash the shell reports ``-bash: syntax error near unexpected token `('``."
+          - de: "`find ~/haystack/website \\( -name '*.jpg' -o -name '*.png' \\) -size +200k | wc -l`"
+            en: "`find ~/haystack/website \\( -name '*.jpg' -o -name '*.png' \\) -size +200k | wc -l`"
+        solution:
+          commands: |
+            find ~/haystack/website \( -name '*.jpg' -o -name '*.png' \) -size +200k | wc -l
+          note:
+            de: "Die Klammern machen aus den beiden Namenstests einen: „.jpg oder .png“. Erst danach gilt „und größer als 200 KiB“ – für beide Arten."
+            en: "The parentheses turn the two name tests into one: \".jpg or .png\". Only then does \"and bigger than 200 KiB\" apply – to both kinds."
+        debrief:
+          de: "Prüf Ausdrücke mit `-o` immer an den Treffern, nicht nur an der Zahl. Ohne Klammern läuft der Befehl ohne jede Fehlermeldung – er findet nur etwas anderes."
+          en: "Always check expressions with `-o` against the matches, not just the number. Without parentheses the command runs without any error message – it just finds something else."
+        tests:
+          pass:
+            - run: find ~/haystack/website \( -name '*.jpg' -o -name '*.png' \) -size +200k
+              answer_cmd: find {home}/haystack/website \( -name '*.jpg' -o -name '*.png' \) -size +200k | wc -l
+            - answer_cmd: find {home}/haystack/website -size +200k '(' -name '*.png' -o -name '*.jpg' ')' | wc -l
+            - answer_cmd: find {home}/haystack/website -name '*.jpg' -size +200k -o -name '*.png' -size +200k | wc -l
+          fail:
+            - answer_cmd: find {home}/haystack/website -name '*.jpg' -o -name '*.png' -size +200k | wc -l
+              feedback: 0
+            - answer_cmd: find {home}/haystack/website -type f -size +200k | wc -l
+              feedback: 1
+            - answer_cmd: find {home}/haystack/website \( -name '*.jpg' -o -name '*.png' \) | wc -l
+              feedback: none
+
+      - id: strays
+        setup: m11_website
+        goal:
+          de: |
+            In `~/haystack/website/img` und den Verzeichnissen darin sollen nur Bilder liegen: `.jpg`, `.png` und `.svg`. Ein paar Dateien gehören nicht dorthin. Welche? Trage ihre Namen ein.
+          en: |
+            Only pictures belong in `~/haystack/website/img` and the directories inside it: `.jpg`, `.png` and `.svg`. A few files do not belong there. Which ones? Enter their names.
+        objectives:
+          - text: { de: "Namen der Dateien, die keine Bilder sind", en: "Names of the files that are not pictures" }
+            answer: true
+            check: |
+              mapfile -t s < <(state_get m11-strays)
+              answer_names_all "${s[@]}"
+        feedback:
+          - when: |
+              mapfile -t s < <(state_get m11-strays)
+              answer_names_some "${s[@]}"
+            de: "Es fehlen noch Dateien, die keine Bilder sind."
+            en: "Some files that are not pictures are still missing."
+          - when: answer_names_dir "$LL_HOME/haystack/website/img"
+            de: "In deiner Antwort stehen auch Verzeichnisse. Gesucht sind nur Dateien."
+            en: "Your answer also names directories. Only files are wanted."
+          - when: |
+              mapfile -t p < <(find "$LL_HOME/haystack/website/img" -type f \( -name '*.jpg' -o -name '*.png' -o -name '*.svg' \) 2>/dev/null)
+              [ ${#p[@]} -gt 0 ] && answer_names_any "${p[@]}"
+            de: "In deiner Antwort stehen auch Bilder mit `.jpg`, `.png` oder `.svg` am Ende. Gesucht sind nur die anderen Dateien."
+            en: "Your answer also names pictures ending in `.jpg`, `.png` or `.svg`. Only the other files are wanted."
+        hints:
+          - de: "Gesucht ist jede Datei, die **keine** der drei Endungen hat – nur Dateien, keine Verzeichnisse."
+            en: "You are looking for every file that has **none** of the three endings – only files, no directories."
+          - de: "Drei verneinte Tests hintereinander gelten zusammen: `! -name '*.jpg' ! -name '*.png' …`. Dazu kommt `-type f`."
+            en: "Three negated tests in a row apply together: `! -name '*.jpg' ! -name '*.png' …`. Add `-type f`."
+          - de: "`find ~/haystack/website/img -type f ! -name '*.jpg' ! -name '*.png' ! -name '*.svg'` – auch versteckte Dateien zählen."
+            en: "`find ~/haystack/website/img -type f ! -name '*.jpg' ! -name '*.png' ! -name '*.svg'` – hidden files count, too."
+        solution:
+          commands: |
+            find ~/haystack/website/img -type f ! -name '*.jpg' ! -name '*.png' ! -name '*.svg'
+          note:
+            de: "Drei Tests mit `!`, verknüpft mit „und“: Übrig bleibt, was auf keine der drei Endungen passt. `-type f` lässt die Verzeichnisse weg. Gleichwertig: `! \\( -name '*.jpg' -o -name '*.png' -o -name '*.svg' \\)`."
+            en: "Three tests with `!`, joined with \"and\": what remains matches none of the three endings. `-type f` leaves out the directories. Equivalent: `! \\( -name '*.jpg' -o -name '*.png' -o -name '*.svg' \\)`."
+        debrief:
+          de: "Anders als `ls` zeigt find auch versteckte Dateien. Reste wie `Thumbs.db` (von Windows) und `.DS_Store` (von macOS) landen oft beim Kopieren auf Websites."
+          en: "Unlike `ls`, find also shows hidden files. Leftovers such as `Thumbs.db` (from Windows) and `.DS_Store` (from macOS) often end up on websites when files are copied."
+        tests:
+          pass:
+            - run: find ~/haystack/website/img -type f ! -name '*.jpg' ! -name '*.png' ! -name '*.svg'
+              answer_cmd: find {home}/haystack/website/img -type f ! -name '*.jpg' ! -name '*.png' ! -name '*.svg'
+            - answer_cmd: find {home}/haystack/website/img -type f ! \( -name '*.jpg' -o -name '*.png' -o -name '*.svg' \) -printf '%f, '
+            - run: cd ~/haystack/website/img
+              answer_cmd: cd {home}/haystack/website/img && find . -type f -not -name '*.jpg' -not -name '*.png' -not -name '*.svg'
+          fail:
+            - answer_cmd: state_get m11-strays | head -n 1
+              feedback: 0
+            # without -type f: img, gallery and icons are in the list, too
+            - answer_cmd: find {home}/haystack/website/img ! -name '*.jpg' ! -name '*.png' ! -name '*.svg'
+              feedback: 1
+            - answer_cmd: cd {home}/haystack/website/img && find . ! -name '*.jpg' ! -name '*.png' ! -name '*.svg' -printf '%f '
+              feedback: 1
+            # .svg forgotten
+            - answer_cmd: find {home}/haystack/website/img -type f ! -name '*.jpg' ! -name '*.png'
+              feedback: 2
+            # all six possible names: only two to four of them are there
+            - answer: Thumbs.db .DS_Store banner.psd team-old.jpg.bak notes.txt logo.svg~
+              feedback: none
+
+  # --------------------------------------------------------------- 11.6 --
+  - id: actions
+    title:
+      de: Mit den Treffern arbeiten
+      en: Working with the matches
+    explain:
+      de: |
+        Bisher hat find die Treffer nur ausgegeben – mit der Aktion `-print`, die find nimmt, wenn du keine andere angibst. Mit `-exec` startet find einen Befehl für sie: `{}` steht für den Treffer, `\;` oder `+` markiert das Ende.
+
+        ```
+        {user}@rootcamp:~$ find /usr/share/common-licenses -name 'GPL-*' -exec wc -l {} \;
+        674 /usr/share/common-licenses/GPL-3
+        250 /usr/share/common-licenses/GPL-1
+        338 /usr/share/common-licenses/GPL-2
+        {user}@rootcamp:~$ find /usr/share/common-licenses -name 'GPL-*' -exec wc -l {} +
+          674 /usr/share/common-licenses/GPL-3
+          250 /usr/share/common-licenses/GPL-1
+          338 /usr/share/common-licenses/GPL-2
+         1262 total
+        ```
+
+        - `\;` startet den Befehl für jeden Treffer einzeln, `+` einmal für alle – darum zählt `wc` hier auch die Summe. Der Backslash (Modul 9) verhindert, dass die Shell `;` als Ende des Befehls liest.
+        - `-delete` löscht jeden Treffer, ohne Papierkorb. Sieh dir die Treffer vorher ohne `-delete` an, und schreib `-delete` ans Ende.
+        - `xargs` macht aus seiner Eingabe Argumente: `find … | xargs wc -l` wirkt wie `-exec wc -l {} +`.
+      en: |
+        So far find has only printed the matches – with the action `-print`, which find uses when you give no other one. With `-exec`, find runs a command for them: `{}` stands for the match, `\;` or `+` marks the end.
+
+        ```
+        {user}@rootcamp:~$ find /usr/share/common-licenses -name 'GPL-*' -exec wc -l {} \;
+        674 /usr/share/common-licenses/GPL-3
+        250 /usr/share/common-licenses/GPL-1
+        338 /usr/share/common-licenses/GPL-2
+        {user}@rootcamp:~$ find /usr/share/common-licenses -name 'GPL-*' -exec wc -l {} +
+          674 /usr/share/common-licenses/GPL-3
+          250 /usr/share/common-licenses/GPL-1
+          338 /usr/share/common-licenses/GPL-2
+         1262 total
+        ```
+
+        - `\;` runs the command for each match separately, `+` once for all of them – that is why `wc` also counts the total here. The backslash (module 9) keeps the shell from reading `;` as the end of the command.
+        - `-delete` deletes every match, without a trash. Look at the matches without `-delete` first, and put `-delete` at the end.
+        - `xargs` turns its input into arguments: `find … | xargs wc -l` works like `-exec wc -l {} +`.
+    more:
+      de: |
+        **Erst fragen:** `-ok` statt `-exec` fragt vor jedem Befehl nach, etwa `< rm ... ./export.tmp > ?`. Mit [[y]] und [[Enter]] stimmst du zu.
+
+        **Warum ans Ende?** find prüft die Teile eines Befehls von links nach rechts. In `find . -delete -name '*.tmp'` kommt `-delete` zuerst – find löscht alles, bevor es den Namen prüft.
+
+        **`{}` vor `+`:** Bei `+` muss `{}` direkt davor stehen. Für `cp` gibt es darum `-t ZIEL`: `-exec cp -t ZIEL {} +`. Sonst meldet find ``find: missing argument to `-exec'`` – dieselbe Meldung wie bei einem `;` ohne Backslash.
+
+        **Verzeichnisse:** `-delete` löscht nur leere Verzeichnisse. Bei anderen meldet es etwa `find: cannot delete ‘./cache’: Directory not empty`.
+      en: |
+        **Ask first:** `-ok` instead of `-exec` asks before each command, for example `< rm ... ./export.tmp > ?`. You agree with [[y]] and [[Enter]].
+
+        **Why at the end?** find checks the parts of a command from left to right. In `find . -delete -name '*.tmp'`, `-delete` comes first – find deletes everything before it checks the name.
+
+        **`{}` before `+`:** with `+`, `{}` must come right before it. That is why `cp` has `-t TARGET`: `-exec cp -t TARGET {} +`. Otherwise find reports ``find: missing argument to `-exec'`` – the same message as for a `;` without a backslash.
+
+        **Directories:** `-delete` only deletes empty directories. For others it reports, for example, `find: cannot delete ‘./cache’: Directory not empty`.
+    glossary:
+      - term: xargs
+        de: "Programm, das seine Eingabe an Leerzeichen und Zeilenumbrüchen zerlegt und die Teile als Argumente an einen Befehl hängt: `find … | xargs wc -l`."
+        en: "A program that splits its input at spaces and line breaks and appends the parts as arguments to a command: `find … | xargs wc -l`."
+      - term: null character
+        de: "Nullbyte – das Zeichen mit dem Wert 0. Es kommt in keinem Dateinamen vor; `find -print0` und `xargs -0` trennen Namen damit."
+        en: "The character with the value 0. It never appears in a file name; `find -print0` and `xargs -0` separate names with it."
+    reference:
+      - { cmd: "find DIR ... -exec CMD {} \\;", de: "startet CMD für jeden Treffer einzeln ({} = der Treffer)", en: "runs CMD for each match separately ({} = the match)" }
+      - { cmd: "find DIR ... -exec CMD {} +", de: "startet CMD einmal mit allen Treffern", en: "runs CMD once with all matches" }
+      - { cmd: "find DIR ... -delete", de: "löscht die Treffer (vorher ohne -delete prüfen)", en: "deletes the matches (check without -delete first)" }
+      - { cmd: "find DIR ... -print0 | xargs -0 CMD", de: "hängt die Treffer an CMD an, auch Namen mit Leerzeichen", en: "appends the matches to CMD, names with spaces, too" }
+    tasks:
+      - id: first-lines
+        setup: m11_project
+        goal:
+          de: |
+            Jede Komponente in `~/haystack/project` hat eine `README.md`, deren erste Zeile ihren Status nennt. Zeige alle ersten Zeilen mit `find ~/haystack/project -name README.md -exec head -n 1 {} \;`. Probier es dann mit `+` statt `\;`. Welche Komponente ist veraltet (*deprecated*)?
+          en: |
+            Every component in `~/haystack/project` has a `README.md` whose first line gives its status. Show all first lines with `find ~/haystack/project -name README.md -exec head -n 1 {} \;`. Then try it with `+` instead of `\;`. Which component is deprecated?
+        objectives:
+          - text: { de: "Name der veralteten Komponente", en: "Name of the deprecated component" }
+            answer: true
+            check: answer_component "$LL_HOME/haystack/project" "$(state_get m11-old)"
+        feedback:
+          - when: answer_is_i deprecated
+            de: "Das ist der Status. Gesucht ist der Name der Komponente."
+            en: "That is the status. The name of the component is wanted."
+          - when: |
+              old=$(state_get m11-old)
+              for c in $(state_get m11-comps); do
+                if [ "$c" != "$old" ] && answer_component "$LL_HOME/haystack/project" "$c"; then exit 0; fi
+              done
+              exit 1
+            de: "Diese Komponente ist nicht veraltet."
+            en: "This component is not deprecated."
+        hints:
+          - de: "`{` und `}` tippst du mit [[AltGr+7]] und [[AltGr+0]], `\\` mit [[AltGr+ß]]. Mit `\\;` siehst du die Zeilen, aber nicht, aus welcher Datei sie stammen."
+            en: "On a German keyboard, `{` and `}` are [[AltGr+7]] and [[AltGr+0]], `\\` is [[AltGr+ß]]. With `\\;` you see the lines, but not which file they come from."
+          - de: "Mit `+` bekommt `head` alle Dateien auf einmal und schreibt über jede einen Kopf `==> PFAD <==` (Modul 4). Der Pfad nennt die Komponente."
+            en: "With `+`, `head` gets all files at once and writes a header `==> PATH <==` above each one (module 4). The path names the component."
+          - de: "`find ~/haystack/project -name README.md -exec head -n 1 {} +`"
+            en: "`find ~/haystack/project -name README.md -exec head -n 1 {} +`"
+        solution:
+          commands: |
+            find ~/haystack/project -name README.md -exec head -n 1 {} \;
+            find ~/haystack/project -name README.md -exec head -n 1 {} +
+          note:
+            de: "Mit `\\;` startet find `head` für jede Datei einzeln – bei nur einer Datei nennt head keinen Namen. Mit `+` bekommt head alle Dateien zusammen und schreibt über jede den Pfad."
+            en: "With `\\;`, find runs `head` for each file separately – given only one file, head prints no file name. With `+`, head gets all files together and writes the path above each one."
+        debrief:
+          de: "Auch die Zeit spricht für `+`: Bei 10.000 Treffern startet `\\;` den Befehl 10.000-mal, `+` nur wenige Male. Nimm `\\;` nur, wenn der Befehl genau einen Namen braucht."
+          en: "Time speaks for `+`, too: with 10,000 matches, `\\;` runs the command 10,000 times, `+` only a few times. Only use `\\;` if the command needs exactly one name."
+        tests:
+          pass:
+            - run: find ~/haystack/project -name README.md -exec head -n 1 {} +
+              answer_cmd: state_get m11-old
+            - answer_cmd: grep -l deprecated $(find {home}/haystack/project -name README.md)
+            - answer_cmd: find {home}/haystack/project -name README.md -exec head -n 1 {} + | grep -B 1 deprecated | head -n 1
+            - run: cd ~/haystack/project
+              answer_cmd: cd {home}/haystack/project && grep -l deprecated */README.md
+          fail:
+            - run: find ~/haystack/project -name README.md -exec head -n 1 {} \;
+              answer: deprecated
+              feedback: 0
+            - answer_cmd: grep -L deprecated $(find {home}/haystack/project -name README.md) | head -n 1
+              feedback: 1
+            - answer: README.md
+              feedback: none
+
+      - id: collect-pdfs
+        setup: |
+          m11_project
+          remove "$LL_HOME/haystack/collected"
+        goal:
+          de: |
+            Sammle alle PDF-Dateien aus `~/haystack/project` als Kopien im neuen Verzeichnis `~/haystack/collected`. Die PDFs liegen in verschiedenen Unterverzeichnissen und bleiben dort. Nutze find mit `-exec` und `cp`.
+          en: |
+            Collect all PDF files from `~/haystack/project` as copies in the new directory `~/haystack/collected`. The PDFs are in different subdirectories and stay there. Use find with `-exec` and `cp`.
+        objectives:
+          - text: { de: "`~/haystack/collected` enthält genau Kopien aller PDFs", en: "`~/haystack/collected` holds exactly copies of all PDFs" }
+            check: |
+              mapfile -t p < <(state_get m11-pdfs)
+              copies_are "$LL_HOME/haystack/collected" "${p[@]}"
+          - text: { de: "Die PDFs liegen noch in `project`", en: "The PDFs are still in `project`" }
+            check: |
+              mapfile -t p < <(state_get m11-pdfs)
+              [ ${#p[@]} -gt 0 ] && all_there "${p[@]}"
+        feedback:
+          - when: test -f "$LL_HOME/haystack/collected"
+            de: "`collected` ist eine Datei, kein Verzeichnis: cp hat jede PDF unter diesem Namen gespeichert, eine nach der anderen."
+            en: "`collected` is a file, not a directory: cp saved every PDF under this name, one after the other."
+          - when: |
+              mapfile -t p < <(state_get m11-pdfs)
+              [ ${#p[@]} -gt 0 ] && ! all_there "${p[@]}"
+            de: "Die PDFs fehlen jetzt in `project` – sie wurden verschoben statt kopiert."
+            en: "The PDFs are now missing in `project` – they were moved instead of copied."
+          - when: |
+              c=$LL_HOME/haystack/collected
+              [ -d "$c" ] && [ -n "$(find "$c" -mindepth 1 ! -name '*.pdf' -print -quit)" ]
+            de: "In `collected` liegt auch etwas, das keine PDF ist."
+            en: "`collected` also holds something that is not a PDF."
+        hints:
+          - de: "Leg das Verzeichnis zuerst an (`mkdir`, Modul 5). Gibt es `collected` nicht, nimmt cp den Namen für eine Datei."
+            en: "Create the directory first (`mkdir`, module 5). If `collected` does not exist, cp uses the name for a file."
+          - de: "Mit `-exec cp {} ZIEL \\;` kopiert find jeden Treffer einzeln nach ZIEL."
+            en: "With `-exec cp {} TARGET \\;`, find copies each match to TARGET separately."
+          - de: "`find ~/haystack/project -name '*.pdf' -exec cp {} ~/haystack/collected \\;`"
+            en: "`find ~/haystack/project -name '*.pdf' -exec cp {} ~/haystack/collected \\;`"
+        solution:
+          commands: |
+            mkdir ~/haystack/collected
+            find ~/haystack/project -name '*.pdf' -exec cp {} ~/haystack/collected \;
+            ls ~/haystack/collected
+          note:
+            de: "find ersetzt `{}` durch jeden Treffer, also läuft `cp PFAD ~/haystack/collected` einmal pro PDF. Mit `+` geht es auch: `-exec cp -t ~/haystack/collected {} +`."
+            en: "find replaces `{}` with each match, so `cp PATH ~/haystack/collected` runs once per PDF. It works with `+`, too: `-exec cp -t ~/haystack/collected {} +`."
+        debrief:
+          de: "Haben zwei PDFs denselben Namen, überschreibt die zweite Kopie die erste – cp fragt nicht. `cp -n` lässt vorhandene Dateien stehen, `cp --backup=numbered` behält beide."
+          en: "If two PDFs have the same name, the second copy overwrites the first – cp does not ask. `cp -n` leaves existing files alone, `cp --backup=numbered` keeps both."
+        tests:
+          pass:
+            - run: mkdir ~/haystack/collected && find ~/haystack/project -name '*.pdf' -exec cp {} ~/haystack/collected \;
+            - run: mkdir -p ~/haystack/collected && find ~/haystack/project -name '*.pdf' -exec cp -t ~/haystack/collected {} +
+            - run: mkdir ~/haystack/collected && cp $(find ~/haystack/project -name '*.pdf') ~/haystack/collected/
+            - run: cd ~/haystack && mkdir collected && find project -type f -name '*.pdf' | xargs cp -t collected
+            # leftover: a file where the new directory belongs
+            - before: mkdir -p {home}/haystack && rm -rf {home}/haystack/collected && echo old > {home}/haystack/collected
+              run: mkdir ~/haystack/collected && find ~/haystack/project -name '*.pdf' -exec cp {} ~/haystack/collected \;
+          fail:
+            - run: find ~/haystack/project -name '*.pdf' -exec cp {} ~/haystack/collected \;
+              feedback: 0
+            - run: mkdir -p ~/haystack/collected && find ~/haystack/project -name '*.pdf' -exec mv {} ~/haystack/collected \;
+              feedback: 1
+            - run: mkdir -p ~/haystack/collected && cp -r ~/haystack/project/docs ~/haystack/collected/
+              feedback: 2
+            - run: mkdir -p ~/haystack/collected && cp ~/haystack/project/docs/*.pdf ~/haystack/collected/
+              feedback: none
+
+      - id: tmp-files
+        setup: m11_project
+        goal:
+          de: |
+            In `~/haystack/project` liegen überall temporäre Dateien, deren Name auf `.tmp` endet. Lösche sie mit find. Sieh dir vorher ohne `-delete` an, was find findet: Alle anderen Dateien bleiben.
+          en: |
+            All over `~/haystack/project` there are temporary files whose names end in `.tmp`. Delete them with find. Before that, look at what find finds without `-delete`: all other files stay.
+        objectives:
+          - text: { de: "In `project` gibt es keine `.tmp`-Datei mehr", en: "There is no `.tmp` file left in `project`" }
+            check: |
+              d=$LL_HOME/haystack/project
+              [ -d "$d" ] && [ ! -L "$d" ] && [ -z "$(find "$d" -name '*.tmp' -print -quit)" ]
+          - text: { de: "Alle anderen Dateien und Verzeichnisse sind noch da", en: "All other files and directories are still there" }
+            check: |
+              mapfile -t k < <(state_get m11-keep6)
+              mapfile -t l < <(state_get m11-like)
+              [ ${#k[@]} -gt 0 ] && all_there "${k[@]}" "${l[@]}"
+        feedback:
+          - when: |
+              mapfile -t k < <(state_get m11-keep6)
+              [ ${#k[@]} -gt 0 ] && ! all_there "${k[@]}"
+            de: "Es fehlen Dateien, die bleiben sollten."
+            en: "Files that should stay are missing."
+          - when: |
+              mapfile -t l < <(state_get m11-like)
+              [ ${#l[@]} -gt 0 ] && ! all_there "${l[@]}"
+            de: "Es fehlen Dateien, deren Name `tmp` nur enthält, aber nicht auf `.tmp` endet."
+            en: "Files whose names merely contain `tmp`, but do not end in `.tmp`, are missing."
+        hints:
+          - de: "Prüf zuerst mit `find ~/haystack/project -name '*.tmp'`, ob genau die richtigen Dateien in der Liste stehen."
+            en: "First check with `find ~/haystack/project -name '*.tmp'` whether exactly the right files are in the list."
+          - de: "Stimmt die Liste, hängst du `-delete` an das Ende desselben Befehls."
+            en: "If the list is right, add `-delete` at the end of the same command."
+        solution:
+          commands: |
+            find ~/haystack/project -name '*.tmp'
+            find ~/haystack/project -name '*.tmp' -delete
+          note:
+            de: "Der erste Befehl zeigt die Liste, der zweite löscht genau diese Treffer. `-exec rm {} +` oder `rm $(find …)` gehen auch."
+            en: "The first command shows the list, the second deletes exactly these matches. `-exec rm {} +` or `rm $(find …)` work, too."
+        debrief:
+          de: "Steht `-delete` vor dem Test, wie in `find ~/haystack/project -delete -name '*.tmp'`, löscht find **alles**, denn es arbeitet von links nach rechts. Darum: erst die Liste ansehen, dann `-delete` ans Ende."
+          en: "If `-delete` comes before the test, as in `find ~/haystack/project -delete -name '*.tmp'`, find deletes **everything**, because it works from left to right. So: look at the list first, then put `-delete` at the end."
+        tests:
+          pass:
+            - run: find ~/haystack/project -name '*.tmp' -delete
+            - run: find ~/haystack/project -type f -name '*.tmp' -exec rm {} +
+            - run: rm $(find ~/haystack/project -name '*.tmp')
+            # leftover: project is a link to a system directory
+            - before: rm -rf {home}/haystack && mkdir -p {home}/haystack && ln -s /etc {home}/haystack/project
+              run: find ~/haystack/project -name '*.tmp' -delete
+          fail:
+            - run: find ~/haystack/project -delete -name '*.tmp'
+              feedback: 0
+            - run: find ~/haystack/project -name '*tmp*' -delete
+              feedback: 1
+            - run: rm ~/haystack/project/*/*.tmp
+              feedback: none
+
+      - id: spaces
+        setup: m11_project
+        goal:
+          de: |
+            Wie viele Zeilen haben alle `.txt`-Dateien in `~/haystack/project/notes` zusammen? Probier `find ~/haystack/project/notes -name '*.txt' | xargs wc -l` und lies die Fehlermeldungen. Finde dann in `man xargs` heraus, wie es richtig geht.
+          en: |
+            How many lines do all `.txt` files in `~/haystack/project/notes` have together? Try `find ~/haystack/project/notes -name '*.txt' | xargs wc -l` and read the error messages. Then find out in `man xargs` how to do it right.
+        objectives:
+          - text: { de: "Summe der Zeilen aller `.txt`-Dateien in `notes`", en: "Total number of lines of all `.txt` files in `notes`" }
+            answer: true
+            check: |
+              d=$LL_HOME/haystack/project/notes
+              [ -d "$d" ] || exit 1
+              n=$(find "$d" -name '*.txt' -exec cat {} + | wc -l)
+              answer_is_number "$n" || answer_is "$n total"
+        feedback:
+          - when: answer_is_number "$(find "$LL_HOME/haystack/project/notes" -name '*.txt' ! -name '* *' -exec cat {} + 2>/dev/null | wc -l)"
+            de: "In dieser Summe fehlen die Dateien mit Leerzeichen im Namen."
+            en: "This total lacks the files with spaces in their names."
+        hints:
+          - de: "xargs trennt seine Eingabe an Leerzeichen: Aus `meeting notes.txt` werden die zwei Namen `…/meeting` und `notes.txt`. Genau das meldet wc: `wc: notes.txt: No such file or directory`."
+            en: "xargs splits its input at spaces: `meeting notes.txt` becomes the two names `…/meeting` and `notes.txt`. That is exactly what wc reports: `wc: notes.txt: No such file or directory`."
+          - de: "In `man xargs` steht eine Option, die Namen an einem **Nullbyte** (englisch *null character*) trennt – such mit `/null`. find gibt solche Namen mit `-print0` aus."
+            en: "`man xargs` lists an option that splits names at a **null character** – search with `/null`. find prints such names with `-print0`."
+          - de: "`find ~/haystack/project/notes -name '*.txt' -print0 | xargs -0 wc -l` – die letzte Zeile ist die Summe."
+            en: "`find ~/haystack/project/notes -name '*.txt' -print0 | xargs -0 wc -l` – the last line is the total."
+        solution:
+          commands: |
+            find ~/haystack/project/notes -name '*.txt' | xargs wc -l
+            find ~/haystack/project/notes -name '*.txt' -print0 | xargs -0 wc -l
+          note:
+            de: "`-print0` beendet jeden Namen mit einem Nullbyte statt mit einem Zeilenumbruch, `xargs -0` trennt nur dort. Ohne xargs geht es mit `find … -exec wc -l {} +`."
+            en: "`-print0` ends every name with a null character instead of a line break, `xargs -0` splits only there. Without xargs it works with `find … -exec wc -l {} +`."
+        debrief:
+          de: "Ein Nullbyte kann in keinem Dateinamen vorkommen, Leerzeichen und sogar Zeilenumbrüche schon. Darum gehören `-print0` und `xargs -0` immer zusammen – oder du nimmst gleich `-exec … +`, das dieses Problem nicht kennt."
+          en: "A null character cannot appear in any file name, spaces and even line breaks can. That is why `-print0` and `xargs -0` always go together – or you use `-exec … +` right away, which does not have this problem."
+        tests:
+          pass:
+            - run: find ~/haystack/project/notes -name '*.txt' -print0 | xargs -0 wc -l
+              answer_cmd: find {home}/haystack/project/notes -name '*.txt' -exec cat {} + | wc -l
+            - answer_cmd: find {home}/haystack/project/notes -name '*.txt' -print0 | xargs -0 wc -l | tail -n 1
+            - answer_cmd: cat {home}/haystack/project/notes/*.txt | wc -l
+          fail:
+            - run: find ~/haystack/project/notes -name '*.txt' | xargs wc -l
+              answer_cmd: find {home}/haystack/project/notes -name '*.txt' | xargs wc -l 2>/dev/null | tail -n 1 | awk '{print $1}'
+              feedback: 0
+            - answer: "0"
+              feedback: none
+
+      - id: todo
+        setup: m11_project
+        goal:
+          de: |
+            Welche Python-Dateien (Endung `.py`) in `~/haystack/project` enthalten das Wort `TODO`? Trage ihre Namen ein. Vorsicht: `TODO` steht auch in anderen Dateien.
+          en: |
+            Which Python files (ending `.py`) in `~/haystack/project` contain the word `TODO`? Enter their names. Careful: `TODO` also appears in other files.
+        objectives:
+          - text: { de: "Namen der Python-Dateien mit `TODO`", en: "Names of the Python files with `TODO`" }
+            answer: true
+            check: |
+              mapfile -t t < <(state_get m11-todo)
+              answer_names_all "${t[@]}"
+        feedback:
+          - when: |
+              mapfile -t t < <(state_get m11-todo)
+              answer_names_some "${t[@]}"
+            de: "Es fehlen noch Python-Dateien mit `TODO`."
+            en: "Some Python files with `TODO` are still missing."
+          - when: answer_names_any "$LL_HOME/haystack/project/docs/roadmap.md" "$LL_HOME/haystack/project/notes/ideas.txt"
+            de: "In deiner Antwort stehen auch Dateien, die keine Python-Dateien sind. Gesucht sind nur Namen mit `.py` am Ende."
+            en: "Your answer also names files that are not Python files. Only names ending in `.py` are wanted."
+          - when: |
+              mapfile -t t < <(state_get m11-todo)
+              mapfile -t p < <(find "$LL_HOME/haystack/project" -name '*.py' 2>/dev/null | grep -vxF -f <(printf '%s\n' "${t[@]}"))
+              [ ${#t[@]} -gt 0 ] && [ ${#p[@]} -gt 0 ] && answer_names_any "${p[@]}"
+            de: "In deiner Antwort stehen auch Python-Dateien, in denen kein `TODO` steht."
+            en: "Your answer also names Python files that do not contain `TODO`."
+        hints:
+          - de: "Zwei Bedingungen: Der **Name** endet auf `.py` – das prüft find. Der **Inhalt** enthält `TODO` – das prüft grep (Modul 10)."
+            en: "Two conditions: the **name** ends in `.py` – find checks that. The **content** contains `TODO` – grep checks that (module 10)."
+          - de: "find kann grep für alle Treffer starten. `grep -l` nennt nur die Dateien, in denen es etwas findet."
+            en: "find can run grep for all matches. `grep -l` names only the files in which it finds something."
+          - de: "`find ~/haystack/project -name '*.py' -exec grep -l TODO {} +`"
+            en: "`find ~/haystack/project -name '*.py' -exec grep -l TODO {} +`"
+        solution:
+          commands: |
+            find ~/haystack/project -name '*.py' -exec grep -l TODO {} +
+          note:
+            de: "find wählt die Python-Dateien aus, grep durchsucht sie alle auf einmal und nennt mit `-l` nur die Treffer. Auch `grep -rl --include='*.py' TODO ~/haystack/project` geht."
+            en: "find picks the Python files, grep searches them all at once and with `-l` names only the matches. `grep -rl --include='*.py' TODO ~/haystack/project` works, too."
+        debrief:
+          de: "Diese Arbeitsteilung ist typisch: find wählt Dateien nach ihren Eigenschaften aus – Name, Alter, Größe –, grep prüft den Inhalt. `| xargs grep -l TODO` geht auch, solange kein Name ein Leerzeichen enthält."
+          en: "This division of labour is typical: find picks files by their properties – name, age, size – and grep checks the content. `| xargs grep -l TODO` works, too, as long as no name contains a space."
+        tests:
+          pass:
+            - run: find ~/haystack/project -name '*.py' -exec grep -l TODO {} +
+              answer_cmd: find {home}/haystack/project -name '*.py' -exec grep -l TODO {} +
+            - answer_cmd: grep -rl --include='*.py' TODO {home}/haystack/project | xargs -n 1 basename
+            - answer_cmd: find {home}/haystack/project -name '*.py' -print0 | xargs -0 grep -l TODO | tr '\n' ','
+          fail:
+            - answer_cmd: find {home}/haystack/project -name '*.py' -exec grep -l TODO {} + | head -n 1
+              feedback: 0
+            # grep alone also finds the roadmap and the notes
+            - answer_cmd: grep -rl TODO {home}/haystack/project
+              feedback: 1
+            # all Python files
+            - answer_cmd: find {home}/haystack/project -name '*.py'
+              feedback: 2
+            - answer: TODO
+              feedback: none
+
+  # --------------------------------------------------------------- 11.7 --
+  - id: review
+    title:
+      de: "Wiederholung: Aufräumen auf dem Server"
+      en: "Review: tidying up the server"
+    explain:
+      de: |
+        In `~/haystack/server` liegt eine Kopie der Dateien eines kleinen Servers. Räum dort auf und finde heraus, was fehlt – mit weniger Anleitung als bisher.
+
+        Du brauchst nur, was du kennst: `find` mit `-name -iname -type -size -empty -mtime -mmin -newer -user -group -maxdepth`, die Operatoren `! -o \( \)` und die Aktionen `-ls -exec -delete`; dazu `2>/dev/null`, `xargs`, `grep -r -l`, `which`, `type`, `command -v`, `whereis`, `mkdir`, `cp`, `cat` und `less`.
+
+        Bevor du etwas löschst: Sieh dir die Liste erst ohne `-delete` an.
+      en: |
+        `~/haystack/server` holds a copy of the files of a small server. Tidy up there and find out what is missing – with less guidance than before.
+
+        You only need what you know: `find` with `-name -iname -type -size -empty -mtime -mmin -newer -user -group -maxdepth`, the operators `! -o \( \)` and the actions `-ls -exec -delete`; also `2>/dev/null`, `xargs`, `grep -r -l`, `which`, `type`, `command -v`, `whereis`, `mkdir`, `cp`, `cat` and `less`.
+
+        Before you delete anything: look at the list without `-delete` first.
+    tasks:
+      - id: password
+        setup: m11_server
+        goal:
+          de: |
+            Irgendwo in `~/haystack/server` ist das Passwort der Datenbank eingetragen: in einer Zeile, die mit `db_password=` beginnt. In welcher Datei? Trage ihren Namen ein.
+          en: |
+            Somewhere in `~/haystack/server` the password of the database is set: in a line that starts with `db_password=`. In which file? Enter its name.
+        objectives:
+          - text: { de: "Name der Datei mit dem Passwort", en: "Name of the file with the password" }
+            answer: true
+            check: answer_names "$(state_get m11-pwfile)" "$LL_HOME/haystack/server"
+        feedback:
+          - when: answer_names "$LL_HOME/haystack/server/docs/password-policy.txt" "$LL_HOME/haystack/server"
+            de: "Diese Datei hat einen passenden Namen, aber eine Zeile mit `db_password=` steht nicht darin."
+            en: "This file has a fitting name, but there is no line with `db_password=` in it."
+          - when: answer_names "$(state_get m11-pwold)" "$LL_HOME/haystack/server"
+            de: "In dieser Datei ist die Zeile auskommentiert: Sie beginnt mit `#`."
+            en: "In this file the line is commented out: it starts with `#`."
+        hints:
+          - de: "Suchst du nach dem Namen einer Datei oder nach ihrem Inhalt? Davon hängt ab, ob find oder grep das richtige Werkzeug ist."
+            en: "Are you looking for the name of a file or for its content? That decides whether find or grep is the right tool."
+          - de: "Nach Inhalten sucht grep (Modul 10): `-r` durchsucht Verzeichnisse, `-l` nennt nur die Dateien, `^` steht für den Zeilenanfang."
+            en: "grep searches for contents (module 10): `-r` searches directories, `-l` names only the files, `^` stands for the start of the line."
+          - de: "`grep -rl '^db_password=' ~/haystack/server`"
+            en: "`grep -rl '^db_password=' ~/haystack/server`"
+        solution:
+          commands: |
+            grep -rl '^db_password=' ~/haystack/server
+          note:
+            de: "`-r` durchsucht alle Dateien unter `server`, `^` verlangt den Text am Zeilenanfang – so fällt die auskommentierte Zeile weg. `-l` nennt nur die Datei."
+            en: "`-r` searches all files under `server`, `^` requires the text at the start of the line – so the commented-out line drops out. `-l` names only the file."
+        debrief:
+          de: "find sucht nach Eigenschaften einer Datei – Name, Art, Größe, Alter, Besitzer –, grep nach ihrem Inhalt. Beides zusammen: `find ~/haystack/server -name '*.conf' -exec grep -l '^db_password=' {} +`."
+          en: "find searches by the properties of a file – name, type, size, age, owner – and grep by its content. Both together: `find ~/haystack/server -name '*.conf' -exec grep -l '^db_password=' {} +`."
+        tests:
+          pass:
+            - run: grep -rl '^db_password=' ~/haystack/server
+              answer_cmd: basename "$(state_get m11-pwfile)"
+            - answer_cmd: grep -rl '^db_password=' {home}/haystack/server
+            - run: cd ~/haystack/server
+              answer_cmd: |
+                cd {home}/haystack/server && grep -r 'db_password=' . | grep -v '#' | cut -d: -f1
+            # leftovers: ~/haystack is a link to a system directory, logs is a file
+            - before: rm -rf {home}/haystack && ln -s /etc {home}/haystack
+              answer_cmd: "[ ! -L {home}/haystack ] && [ ! -e /etc/server ] && grep -rl '^db_password=' {home}/haystack/server"
+            - before: mkdir -p {home}/haystack/server && rm -rf {home}/haystack/server/logs && echo old > {home}/haystack/server/logs
+              answer_cmd: "[ -d {home}/haystack/server/logs ] && basename \"$(state_get m11-pwfile)\""
+          fail:
+            - answer_cmd: find {home}/haystack/server -name '*password*'
+              feedback: 0
+            - answer_cmd: state_get m11-pwold
+              feedback: 1
+            - answer: db_password
+              feedback: none
+
+      - id: old-logs
+        setup: m11_server
+        goal:
+          de: |
+            In `~/haystack/server/logs` sammeln sich alte, mit gzip gepackte Logs (Endung `.gz`). Lösche alle `.gz`-Dateien, die vor mehr als 30 Tagen geändert wurden. Alle anderen Dateien bleiben.
+          en: |
+            Old logs packed with gzip (ending `.gz`) are piling up in `~/haystack/server/logs`. Delete all `.gz` files that were changed more than 30 days ago. All other files stay.
+        objectives:
+          - text: { de: "In `logs` gibt es keine `.gz`-Datei mehr, die älter als 30 Tage ist", en: "There is no `.gz` file older than 30 days left in `logs`" }
+            # the old .gz files of the setup must be gone - making them
+            # younger with touch does not count
+            check: |
+              d=$LL_HOME/haystack/server/logs
+              mapfile -t o < <(state_get m11-oldgz)
+              [ -d "$d" ] && [ ! -L "$d" ] && [ ${#o[@]} -gt 0 ] && none_there "${o[@]}" &&
+                [ -z "$(find "$d" -name '*.gz' -mtime +30 -print -quit)" ]
+          - text: { de: "Alle anderen Dateien in `logs` sind noch da", en: "All other files in `logs` are still there" }
+            check: |
+              mapfile -t k < <(state_get m11-keep7)
+              [ ${#k[@]} -gt 0 ] && all_there "${k[@]}"
+        feedback:
+          - when: test -d "$LL_HOME/haystack/server/logs" && none_there "$LL_HOME/haystack/server/logs/install.log"
+            de: "Es fehlen auch alte Dateien, die nicht auf `.gz` enden."
+            en: "Old files that do not end in `.gz` are missing, too."
+          - when: |
+              mapfile -t g < <(state_get m11-newgz)
+              [ ${#g[@]} -gt 0 ] && ! all_there "${g[@]}"
+            de: "Es fehlen auch `.gz`-Dateien, die jünger als 30 Tage sind."
+            en: "`.gz` files younger than 30 days are missing, too."
+          - when: |
+              mapfile -t o < <(state_get m11-oldgz)
+              d=$LL_HOME/haystack/server/logs
+              [ -z "$(find "$d" -name '*.gz' -mtime +30 -print -quit 2>/dev/null)" ] || exit 1
+              for x in "${o[@]}"; do [ -e "$x" ] && exit 0; done
+              exit 1
+            de: "Alte `.gz`-Dateien sind noch da – sie sehen jetzt nur jünger aus. Lösche sie, statt ihre Zeit zu ändern."
+            en: "Old `.gz` files are still there – they just look younger now. Delete them instead of changing their time."
+        hints:
+          - de: "Zwei Bedingungen zugleich: der Name und das Alter. Sieh dir die Treffer zuerst ohne `-delete` an, am besten mit `-ls`."
+            en: "Two conditions at once: the name and the age. Look at the matches without `-delete` first, best with `-ls`."
+          - de: "`-name '*.gz'` prüft den Namen, `-mtime +30` das Alter. Hintereinander gilt „und“; `-delete` kommt ans Ende."
+            en: "`-name '*.gz'` checks the name, `-mtime +30` the age. In a row, \"and\" applies; `-delete` goes at the end."
+        solution:
+          commands: |
+            find ~/haystack/server/logs -name '*.gz' -mtime +30 -ls
+            find ~/haystack/server/logs -name '*.gz' -mtime +30 -delete
+          note:
+            de: "Nur Dateien, die auf `.gz` enden **und** vor mehr als 30 Tagen geändert wurden, sind Treffer. Der erste Befehl zeigt die Liste, der zweite löscht genau diese Dateien."
+            en: "Only files that end in `.gz` **and** were changed more than 30 days ago are matches. The first command shows the list, the second deletes exactly these files."
+        debrief:
+          de: "Auf echten Servern erledigt das meist das Programm logrotate: Es packt die Logs regelmäßig und löscht die ältesten. Ein find-Befehl wie dieser hilft, wenn die Festplatte trotzdem vollläuft."
+          en: "On real servers this is usually done by the program logrotate: it packs the logs regularly and deletes the oldest ones. A find command like this one helps when the disk fills up anyway."
+        tests:
+          pass:
+            - run: find ~/haystack/server/logs -name '*.gz' -mtime +30 -delete
+            - run: find ~/haystack/server/logs -type f -name '*.gz' -mtime +30 -exec rm {} +
+            - run: cd ~/haystack/server/logs && rm $(find . -name '*.gz' -mtime +30)
+            - run: find ~/haystack/server/logs -mmin +43200 -name '*.gz' -delete
+          fail:
+            - run: find ~/haystack/server/logs -mtime +30 -delete
+              feedback: 0
+            - run: find ~/haystack/server/logs -name '*.gz' -delete
+              feedback: 1
+            - run: find ~/haystack/server/logs -name '*.gz' -mtime +60 -delete
+              feedback: none
+            # made younger instead of deleted
+            - run: find ~/haystack/server/logs -name '*.gz' -mtime +30 -exec touch {} +
+              feedback: 2
+
+      - id: changed-configs
+        setup: |
+          m11_server
+          remove "$LL_HOME/haystack/server/backup/changed"
+        goal:
+          de: |
+            Vor einem Update sicherst du alle Dateien aus `~/haystack/server/etc`, die seit der letzten Sicherung geändert wurden. Diese Sicherung hat `~/haystack/server/backup/last-sync` geschrieben. Kopiere die Dateien in das neue Verzeichnis `~/haystack/server/backup/changed`.
+          en: |
+            Before an update you back up all files from `~/haystack/server/etc` that were changed since the last backup. That backup wrote `~/haystack/server/backup/last-sync`. Copy the files into the new directory `~/haystack/server/backup/changed`.
+        objectives:
+          - text: { de: "`backup/changed` enthält genau Kopien der geänderten Dateien", en: "`backup/changed` holds exactly copies of the changed files" }
+            check: |
+              d=$LL_HOME/haystack/server
+              [ -f "$d/backup/last-sync" ] || exit 1
+              mapfile -t f < <(find "$d/etc" -type f -newer "$d/backup/last-sync")
+              copies_are "$d/backup/changed" "${f[@]}"
+        feedback:
+          - when: test -f "$LL_HOME/haystack/server/backup/changed"
+            de: "`changed` ist eine Datei, kein Verzeichnis."
+            en: "`changed` is a file, not a directory."
+          - when: |
+              d=$LL_HOME/haystack/server
+              [ -d "$d/backup/changed" ] && [ -f "$d/backup/last-sync" ] || exit 1
+              mapfile -t n < <(find "$d/etc" -type f -newer "$d/backup/last-sync" -printf '%f\n')
+              for f in "$d/backup/changed"/* "$d/backup/changed"/.[!.]*; do
+                [ -e "$f" ] || [ -L "$f" ] || continue
+                printf '%s\n' "${n[@]}" | grep -qxF -- "${f##*/}" || exit 0
+              done
+              exit 1
+            de: "In `changed` liegen auch Dateien, die seit der letzten Sicherung nicht geändert wurden."
+            en: "`changed` also holds files that were not changed since the last backup."
+          - when: |
+              d=$LL_HOME/haystack/server
+              [ -d "$d/backup/changed" ] && [ -f "$d/backup/last-sync" ] || exit 1
+              mapfile -t n < <(find "$d/etc" -type f -newer "$d/backup/last-sync" -printf '%f\n')
+              for x in "${n[@]}"; do [ -e "$d/backup/changed/$x" ] || exit 0; done
+              exit 1
+            de: "In `changed` fehlen noch Dateien, die seit der letzten Sicherung geändert wurden."
+            en: "`changed` still lacks files that were changed since the last backup."
+        hints:
+          - de: "Welcher Test vergleicht mit einer Datei? Sieh dir die Liste an, bevor du kopierst."
+            en: "Which test compares with a file? Look at the list before you copy."
+          - de: "`-newer` (Lektion 3) findet die Dateien, `-exec cp {} ZIEL \\;` (Lektion 6) kopiert sie. Das Ziel legst du vorher mit `mkdir` an."
+            en: "`-newer` (lesson 3) finds the files, `-exec cp {} TARGET \\;` (lesson 6) copies them. You create the target with `mkdir` beforehand."
+          - de: "`find ~/haystack/server/etc -type f -newer <Vergleichsdatei> -exec cp {} ~/haystack/server/backup/changed \\;`"
+            en: "`find ~/haystack/server/etc -type f -newer <reference file> -exec cp {} ~/haystack/server/backup/changed \\;`"
+        solution:
+          commands: |
+            mkdir ~/haystack/server/backup/changed
+            find ~/haystack/server/etc -type f -newer ~/haystack/server/backup/last-sync -exec cp {} ~/haystack/server/backup/changed \;
+          note:
+            de: "`-type f` lässt nur Dateien durch, `-newer` nur die nach der Sicherung geänderten, `-exec cp` kopiert jede davon. Andere Wege zählen auch, etwa mit `xargs`."
+            en: "`-type f` only lets files through, `-newer` only those changed after the backup, and `-exec cp` copies each of them. Other ways count, too, for example with `xargs`."
+        debrief:
+          de: "Danach würde ein Backup-Skript `touch ~/haystack/server/backup/last-sync` ausführen: Dann gilt der neue Zeitpunkt als Grenze für das nächste Mal. Mit `-mtime` hättest du die Grenze nur geschätzt."
+          en: "After that, a backup script would run `touch ~/haystack/server/backup/last-sync`: then the new moment is the limit for next time. With `-mtime` you would only have guessed the limit."
+        tests:
+          pass:
+            - run: mkdir ~/haystack/server/backup/changed && find ~/haystack/server/etc -type f -newer ~/haystack/server/backup/last-sync -exec cp {} ~/haystack/server/backup/changed \;
+            - run: cd ~/haystack/server && mkdir backup/changed && cp $(find etc -newer backup/last-sync -type f) backup/changed/
+            - run: mkdir -p ~/haystack/server/backup/changed && find ~/haystack/server/etc -newer ~/haystack/server/backup/last-sync -type f -print0 | xargs -0 cp -t ~/haystack/server/backup/changed
+            # leftover: a file where the new directory belongs
+            - before: mkdir -p {home}/haystack/server/backup && rm -rf {home}/haystack/server/backup/changed && echo old > {home}/haystack/server/backup/changed
+              run: mkdir ~/haystack/server/backup/changed && find ~/haystack/server/etc -type f -newer ~/haystack/server/backup/last-sync -exec cp {} ~/haystack/server/backup/changed \;
+          fail:
+            - run: find ~/haystack/server/etc -type f -newer ~/haystack/server/backup/last-sync -exec cp {} ~/haystack/server/backup/changed \;
+              feedback: 0
+            - run: mkdir -p ~/haystack/server/backup/changed && find ~/haystack/server/etc -type f -mtime -7 -exec cp {} ~/haystack/server/backup/changed \;
+              feedback: 1
+            # -mtime -1 misses the first changed file, which is more than a day old
+            - run: mkdir -p ~/haystack/server/backup/changed && find ~/haystack/server/etc -type f -mtime -1 -exec cp {} ~/haystack/server/backup/changed \;
+              feedback: 2
+            # everything copied
+            - run: cp -r ~/haystack/server/etc ~/haystack/server/backup/changed
+              feedback: 1
+
+      - id: missing-programs
+        setup: m11_server
+        goal:
+          de: |
+            Das Skript `~/haystack/server/scripts/deploy.sh` braucht die Programme, die in seiner Zeile `# needs:` stehen. Welche davon fehlen auf diesem System? Trage ihre Namen ein.
+          en: |
+            The script `~/haystack/server/scripts/deploy.sh` needs the programs listed in its `# needs:` line. Which of them are missing on this system? Enter their names.
+        objectives:
+          - text: { de: "Namen der fehlenden Programme", en: "Names of the missing programs" }
+            answer: true
+            check: |
+              mapfile -t need < <(state_get m11-needs)
+              mapfile -t miss < <(cd / && as_user bash -lc 'for p; do command -v "$p" >/dev/null || echo "$p"; done' _ "${need[@]}")
+              answer_names_all "${miss[@]}"
+        feedback:
+          - when: |
+              mapfile -t need < <(state_get m11-needs)
+              mapfile -t have < <(cd / && as_user bash -lc 'for p; do command -v "$p" >/dev/null && echo "$p"; done' _ "${need[@]}")
+              answer_names_all "${have[@]}"
+            de: "Das sind die Programme, die vorhanden sind. Gesucht sind die fehlenden."
+            en: "Those are the programs that are present. The missing ones are wanted."
+          - when: |
+              mapfile -t need < <(state_get m11-needs)
+              mapfile -t miss < <(cd / && as_user bash -lc 'for p; do command -v "$p" >/dev/null || echo "$p"; done' _ "${need[@]}")
+              answer_names_some "${miss[@]}"
+            de: "Es fehlen noch Programme, die nicht installiert sind."
+            en: "Some programs that are not installed are still missing."
+        hints:
+          - de: "`grep needs ~/haystack/server/scripts/deploy.sh` zeigt die Liste. Wie prüfst du, ob es einen Befehl gibt?"
+            en: "`grep needs ~/haystack/server/scripts/deploy.sh` shows the list. How do you check whether a command exists?"
+          - de: "`which` und `command -v` (Modul 4) geben für jedes gefundene Programm den Pfad aus, für fehlende nichts. `type` meldet Fehlendes mit `not found`. Alle drei nehmen mehrere Namen auf einmal."
+            en: "`which` and `command -v` (module 4) print the path of every program they find and nothing for missing ones. `type` reports missing ones with `not found`. All three take several names at once."
+          - de: "`type NAME1 NAME2 NAME3 …` – jede Zeile `-bash: type: NAME: not found` nennt ein fehlendes Programm."
+            en: "`type NAME1 NAME2 NAME3 …` – every line `-bash: type: NAME: not found` names a missing program."
+        solution:
+          commands: |
+            grep needs ~/haystack/server/scripts/deploy.sh
+            type rsync git tar pv curl
+          note:
+            de: "Hier mit einer Beispielliste – in deinem Skript stehen vielleicht andere Programme. `type` nennt für jedes vorhandene den Pfad und meldet die fehlenden mit `-bash: type: git: not found`."
+            en: "Here with an example list – your script may name other programs. `type` gives the path of every program that exists and reports the missing ones with `-bash: type: git: not found`."
+        debrief:
+          de: "Fehlende Programme installierst du mit apt (Modul 18). Gute Skripte prüfen das selbst gleich am Anfang, etwa mit `command -v git >/dev/null || echo 'git is missing'` (Modul 20)."
+          en: "You install missing programs with apt (module 18). Good scripts check this themselves right at the start, for example with `command -v git >/dev/null || echo 'git is missing'` (module 20)."
+        tests:
+          pass:
+            - run: |
+                type $(grep '^# needs:' ~/haystack/server/scripts/deploy.sh | cut -d: -f2)
+              answer_cmd: state_get m11-missing
+            - answer_cmd: state_get m11-missing | paste -sd ','
+            - answer_cmd: |
+                for p in $(grep '^# needs:' {home}/haystack/server/scripts/deploy.sh | cut -d: -f2); do command -v "$p" >/dev/null || echo "$p"; done
+            - answer_cmd: state_get m11-missing | paste -sd ' ' | sed 's/ \([^ ]*\)$/ und \1/'
+          fail:
+            - answer_cmd: state_get m11-have
+              feedback: 0
+            - answer_cmd: state_get m11-missing | head -n 1
+              feedback: 1
+            - answer: bash
+              feedback: none

@@ -1,0 +1,2496 @@
+id: shell-expansion
+title:
+  de: Wie die Shell eine Befehlszeile liest
+  en: How the shell reads a command line
+description:
+  de: "Sehen, was die Shell aus einer Zeile macht, bevor ein Befehl startet: Platzhalter, Variablen, Anführungszeichen, eingesetzte Ausgaben, Rechnungen und schwierige Dateinamen."
+  en: "See what the shell makes of a line before a command starts: wildcards, variables, quotes, inserted output, calculations and tricky file names."
+
+# shared by the setups and checks of this module
+functions: |
+  # clear_dir DIR: DIR becomes an empty directory in place. Its
+  # subdirectories stay but are emptied, too, so a shell that stands in one
+  # of them keeps working (checklib's empty_dir moves them away).
+  clear_dir() {
+    local f
+    put_dir "$1" || return 1
+    for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      if [ -d "$f" ] && [ ! -L "$f" ]; then
+        empty_dir "$f" || return 1
+      else
+        remove "$f" || return 1
+      fi
+    done
+  }
+  # made_elsewhere NAME DIR: NAME was created during this task in the
+  # learner's working directory, and that is not ~/shell-lab/DIR
+  made_elsewhere() {
+    local p=${LL_CWD:-}
+    [ -n "$p" ] && [ "$(realpath -m -- "$p")" != "$LL_HOME/shell-lab/$2" ] && changed_since_task "$p/$1"
+  }
+  # guest_lists: the two guest lists of lesson 4. A list that is missing,
+  # empty or not a plain file is made again.
+  guest_lists() {
+    local d=$LL_HOME/shell-lab/subst
+    if ! { [ -f "$d/guests.txt" ] && [ ! -L "$d/guests.txt" ] && [ -s "$d/guests.txt" ]; }; then
+      shuf -n "$(rand_num 9 18)" -e Anna Ben Clara David Emma Felix Greta Hannah Ida Jonas Karl Lena \
+        Mia Noah Olga Paul Rosa Tom Ute Vera Yusuf Zoe | put_file "$d/guests.txt" || return 1
+    fi
+    if ! { [ -f "$d/late-guests.txt" ] && [ ! -L "$d/late-guests.txt" ] && [ -s "$d/late-guests.txt" ]; }; then
+      shuf -n "$(rand_num 3 7)" -e Max Nina Omar Pia Rick Sara Theo Una | put_file "$d/late-guests.txt" || return 1
+    fi
+  }
+
+lessons:
+  # ---------------------------------------------------------------- 9.1 --
+  - id: preview
+    title:
+      de: Vorher sehen, was die Shell aus einer Zeile macht
+      en: Previewing what the shell makes of a line
+    explain:
+      de: |
+        Aus Modul 5 weißt du: Platzhalter wie `*` ersetzt die Shell durch Dateinamen, bevor der Befehl startet. Das ist nur eine von mehreren **Erweiterungen** (englisch *expansion*). Nach [[Enter]] liest die Shell zuerst die ganze Zeile: `~` wird zu deinem Home-Verzeichnis, `{1..2}` zu `1 2`, `*.txt` zu allen passenden Namen. Erst dann startet sie das Programm, und das bekommt nur das Ergebnis.
+
+        Setz `echo` vor einen Befehl, dann zeigt `echo` dieses Ergebnis – und der Befehl selbst läuft nicht:
+
+        ```
+        {user}@rootcamp:~/shell-lab/preview$ echo rm *.txt ~/draft-{1..2}.txt
+        rm notes.txt todo.txt {home}/draft-1.txt {home}/draft-2.txt
+        ```
+
+        Passt ein Muster auf keinen Namen, lässt die Shell es unverändert stehen. Das Programm bekommt dann das Muster selbst und beschwert sich darüber:
+
+        ```
+        {user}@rootcamp:~/shell-lab/preview$ ls *.pdf
+        ls: cannot access '*.pdf': No such file or directory
+        ```
+      en: |
+        You know from module 5 that the shell replaces wildcards like `*` with file names before the command starts. That is only one of several **expansions**. After [[Enter]], the shell first reads the whole line: `~` becomes your home directory, `{1..2}` becomes `1 2`, `*.txt` becomes all matching names. Only then does it start the program, and the program only gets the result.
+
+        Put `echo` in front of a command, and `echo` shows this result – the command itself does not run:
+
+        ```
+        {user}@rootcamp:~/shell-lab/preview$ echo rm *.txt ~/draft-{1..2}.txt
+        rm notes.txt todo.txt {home}/draft-1.txt {home}/draft-2.txt
+        ```
+
+        If a pattern matches no name, the shell leaves it unchanged. The program then gets the pattern itself and complains about it:
+
+        ```
+        {user}@rootcamp:~/shell-lab/preview$ ls *.pdf
+        ls: cannot access '*.pdf': No such file or directory
+        ```
+    more:
+      de: |
+        **Die Reihenfolge:** Zuerst erweitert die Shell Klammern `{…}`. Dann folgen von links nach rechts `~`, Variablen, eingesetzte Befehle und Rechnungen (Lektionen 2 und 4). Danach teilt sie die eingesetzten Werte an Leerzeichen in Wörter, ersetzt Platzhalter durch Namen und entfernt zum Schluss die Anführungszeichen (Lektion 3).
+
+        **Kein Treffer:** Ein Muster mit Platzhaltern heißt auf Englisch *glob*. Mit `shopt -s nullglob` verschwindet ein Muster ohne Treffer ganz, statt stehen zu bleiben. Das ist in Skripten praktisch, im Alltag aber verwirrend: `ls *.pdf` zeigt dann einfach alle Dateien. `shopt -u nullglob` schaltet es wieder ab.
+
+        **Tastatur:** `~` tippst du mit [[AltGr++]], `{` und `}` mit [[AltGr+7]] und [[AltGr+0]].
+      en: |
+        **The order:** first the shell expands braces `{…}`. Then, from left to right, come `~`, variables, inserted commands and calculations (lessons 2 and 4). After that it splits the inserted values into words at spaces, replaces wildcards with names and finally removes the quotes (lesson 3).
+
+        **No match:** a pattern with wildcards is called a *glob*. With `shopt -s nullglob`, a pattern without a match disappears completely instead of staying. That is handy in scripts but confusing in everyday use: `ls *.pdf` then simply shows all files. `shopt -u nullglob` switches it off again.
+
+        **Keyboard:** on a German keyboard you type `~` with [[AltGr++]], `{` and `}` with [[AltGr+7]] and [[AltGr+0]].
+    glossary:
+      - term: expansion
+        de: "Erweiterung: Bevor ein Befehl startet, ersetzt die Shell Zeichen wie `~`, `*` oder `{1..3}` durch das, wofür sie stehen. Das Programm bekommt nur das Ergebnis."
+        en: "Before a command starts, the shell replaces characters like `~`, `*` or `{1..3}` with what they stand for. The program only gets the result."
+      - term: glob
+        de: "Muster mit Platzhaltern wie `*.txt`. Die Shell ersetzt es durch alle passenden Namen; passt keiner, bleibt das Muster stehen."
+        en: "A pattern with wildcards like `*.txt`. The shell replaces it with all matching names; if none matches, the pattern stays as it is."
+      - term: shopt
+        de: "Eingebauter Befehl, der Einstellungen der Shell einschaltet (`shopt -s NAME`) und ausschaltet (`shopt -u NAME`), z. B. `nullglob`."
+        en: "A built-in command that switches settings of the shell on (`shopt -s NAME`) and off (`shopt -u NAME`), e.g. `nullglob`."
+    reference:
+      - { cmd: "echo COMMAND …", de: "zeigt die Zeile so, wie das Programm sie bekäme; ausgeführt wird nur `echo`", en: "shows the line as the program would get it; only `echo` runs" }
+      - { cmd: "ls NAME-{1..10}.csv", de: "fragt nach zehn Namen; für jeden fehlenden meldet `ls` einen Fehler", en: "asks for ten names; `ls` reports an error for each missing one" }
+    setup: |
+      d="$LL_HOME/shell-lab/preview"
+      clear_dir "$d" || exit 1
+      for f in $(shuf -n "$(rand_num 3 6)" -e auth backup cron install mail update web); do
+        printf '%s started\n%s finished\n' "$f" "$f" | put_file "$d/$f.log"
+      done
+      printf 'Meeting on Monday\n' | put_file "$d/notes.txt"
+      printf 'buy milk\ncall Sam\n' | put_file "$d/todo.txt"
+      printf 'month,amount\nJanuary,120\n' | put_file "$d/sales.csv"
+    tasks:
+      - id: count-logs
+        goal:
+          de: |
+            Wechsle nach `~/shell-lab/preview`. Setze dort `echo` vor den Befehl `rm *.log`, um zu sehen, welche Namen `rm` bekäme – gelöscht wird dabei nichts. Wie viele Dateinamen sind es?
+          en: |
+            Change to `~/shell-lab/preview`. There, put `echo` in front of the command `rm *.log` to see which names `rm` would get – nothing is deleted. How many file names are there?
+        objectives:
+          - text: { de: "Anzahl der Dateinamen, die `rm *.log` bekäme", en: "Number of file names that `rm *.log` would get" }
+            answer: true
+            check: |
+              n=$(cd "$LL_HOME/shell-lab/preview" 2>/dev/null && shopt -s nullglob && set -- *.log && echo "$#")
+              [ "${n:-0}" -gt 0 ] && answer_is_number "$n"
+        feedback:
+          - when: answer_is_number "$(ls -A "$LL_HOME/shell-lab/preview" 2>/dev/null | wc -l)"
+            de: "Das ist die Zahl aller Einträge in `preview`. Gesucht sind nur die Namen, die `*.log` ergibt."
+            en: "That is the number of all entries in `preview`. Only the names that `*.log` produces are wanted."
+          - when: |
+              n=$(cd "$LL_HOME/shell-lab/preview" 2>/dev/null && shopt -s nullglob && set -- *.log && echo "$#")
+              [ "${n:-0}" -gt 0 ] && answer_is_number "$((n + 1))"
+            de: "Das erste Wort der Ausgabe ist `rm` – der Befehl selbst, kein Dateiname."
+            en: "The first word of the output is `rm` – the command itself, not a file name."
+          - when: |
+              d="$LL_HOME/shell-lab/preview"
+              [ -d "$d" ] && [ -z "$(find "$d" -maxdepth 1 -name '*.log' 2>/dev/null)" ]
+            de: "In `preview` liegen keine `.log`-Dateien mehr: `rm` ist ohne `echo` davor gelaufen. *Aufgabe → Aufgabe neu vorbereiten* legt sie wieder an."
+            en: "There are no `.log` files left in `preview`: `rm` ran without `echo` in front of it. *Task → Re-prepare task* creates them again."
+          - when: answer_matches '\.log'
+            de: "Das sind die Namen selbst. Gesucht ist, wie viele es sind – eine Zahl."
+            en: "Those are the names themselves. How many there are is wanted – a number."
+        hints:
+          - de: "Das Beispiel oben zeigt es: `echo` steht vor dem ganzen Befehl. Die Shell ersetzt das Muster, dann gibt `echo` die fertige Zeile aus, statt `rm` zu starten."
+            en: "The example above shows how: `echo` stands in front of the whole command. The shell replaces the pattern, then `echo` prints the finished line instead of starting `rm`."
+          - de: "`cd ~/shell-lab/preview`, dann `echo rm *.log`. Zähle die Wörter nach `rm`."
+            en: "`cd ~/shell-lab/preview`, then `echo rm *.log`. Count the words after `rm`."
+        solution:
+          commands: |
+            cd ~/shell-lab/preview
+            echo rm *.log
+          note:
+            de: "Die Shell ersetzt `*.log` durch alle passenden Namen. Gestartet wird nur `echo`, und es gibt die fertige Zeile aus. Jedes Wort nach `rm` ist ein Dateiname; die Anzahl ist bei jedem anders."
+            en: "The shell replaces `*.log` with all matching names. Only `echo` is started, and it prints the finished line. Every word after `rm` is a file name; the number is different for everyone."
+        debrief:
+          de: "Weder `echo` noch `rm` suchen Dateien – das erledigt die Shell, bevor ein Programm startet. Darum ist `echo` vor einem Befehl eine sichere Probe: Stimmt die Zeile, holst du sie mit [[↑]] zurück und löschst nur das `echo` davor."
+          en: "Neither `echo` nor `rm` looks for files – the shell does that before a program starts. That is why `echo` in front of a command is a safe test: if the line is right, bring it back with [[↑]] and delete only the `echo` in front."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/preview
+                echo rm *.log
+              answer_cmd: "ls {home}/shell-lab/preview/*.log | wc -l"
+            - answer_cmd: "find {home}/shell-lab/preview -maxdepth 1 -name '*.log' | wc -l"
+            # ~/shell-lab is a link to a directory outside the home: the setup
+            # must replace the link and leave the other directory alone
+            - before: |
+                rm -rf {home}/shell-lab /tmp/m09-canary
+                mkdir -p /tmp/m09-canary/preview && touch /tmp/m09-canary/preview/keep.log
+                ln -s /tmp/m09-canary {home}/shell-lab
+              answer_cmd: "test -e /tmp/m09-canary/preview/keep.log && echo {home}/shell-lab/preview/*.log | wc -w"
+          fail:
+            - answer: "1"
+            - answer_cmd: "ls -A {home}/shell-lab/preview | wc -l"
+              feedback: 0
+            - answer_cmd: "echo $(( $(ls {home}/shell-lab/preview/*.log | wc -l) + 1 ))"
+              feedback: 1
+            - run: |
+                cd ~/shell-lab/preview
+                rm *.log
+              feedback: 2
+            - answer_cmd: "cd {home}/shell-lab/preview && echo rm *.log"
+              feedback: 3
+
+      - id: missing-reports
+        goal:
+          de: |
+            In `preview` sollten zehn Berichte liegen: `report-1.csv` bis `report-10.csv`. Einige fehlen. Frag `ls` mit `{1..10}` nach allen zehn Namen und lies die Meldungen. Welche Nummern fehlen?
+          en: |
+            There should be ten reports in `preview`: `report-1.csv` to `report-10.csv`. Some are missing. Ask `ls` for all ten names with `{1..10}` and read the messages. Which numbers are missing?
+        setup: |
+          d="$LL_HOME/shell-lab/preview"
+          put_dir "$d"
+          remove "$d"/report-*
+          missing=$(shuf -i 1-10 -n "$(rand_num 2 3)" | sort -n | tr '\n' ' ')
+          present=""
+          for i in $(seq 1 10); do
+            case " $missing" in *" $i "*) continue ;; esac
+            printf 'report %s\nstatus,ok\n' "$i" | put_file "$d/report-$i.csv"
+            present="$present$i "
+          done
+          state_set m09-missing "$missing"
+          state_set m09-present "$present"
+        objectives:
+          - text: { de: "Nummern der fehlenden Berichte", en: "Numbers of the missing reports" }
+            answer: true
+            check: answer_numbers_are $(state_get m09-missing)
+        feedback:
+          - when: answer_numbers_are $(state_get m09-present)
+            de: "Das sind die Berichte, die es gibt. Gesucht sind die fehlenden – sie stehen in den Fehlermeldungen."
+            en: "Those are the reports that exist. The missing ones are wanted – they are named in the error messages."
+        hints:
+          - de: "Die Shell macht aus `report-{1..10}.csv` zehn Namen – egal, ob es die Dateien gibt. Für jeden Namen, den `ls` nicht findet, kommt eine Fehlermeldung. `{` und `}` tippst du mit [[AltGr+7]] und [[AltGr+0]]."
+            en: "The shell turns `report-{1..10}.csv` into ten names – no matter whether the files exist. For every name that `ls` cannot find, there is an error message. On a German keyboard you type `{` and `}` with [[AltGr+7]] and [[AltGr+0]]."
+          - de: "`ls report-{1..10}.csv` im Verzeichnis `preview`. Die Zeilen mit `No such file or directory` nennen die fehlenden Berichte. Trage nur ihre Nummern ein, getrennt durch Leerzeichen."
+            en: "`ls report-{1..10}.csv` in the directory `preview`. The lines with `No such file or directory` name the missing reports. Enter only their numbers, separated by spaces."
+        solution:
+          commands: |
+            cd ~/shell-lab/preview
+            ls report-{1..10}.csv
+          note:
+            de: "Die Klammern erzeugen zehn Namen. Für jeden fehlenden meldet `ls` zum Beispiel `ls: cannot access 'report-3.csv': No such file or directory`, danach listet es die vorhandenen auf."
+            en: "The braces produce ten names. For each missing one `ls` reports, for example, `ls: cannot access 'report-3.csv': No such file or directory`; after that it lists the existing ones."
+        debrief:
+          de: "Das ist der Unterschied aus Modul 5, hier nützlich eingesetzt: `report-{1..10}.csv` erzeugt immer zehn Namen, `report-*.csv` nur Namen, die es gibt. Mit Klammern findest du darum auch heraus, was fehlt."
+          en: "This is the difference from module 5, put to good use: `report-{1..10}.csv` always produces ten names, `report-*.csv` only names that exist. That is why braces also tell you what is missing."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/preview
+                ls report-{1..10}.csv
+              answer_cmd: "state_get m09-missing"
+            - answer_cmd: "cd {home}/shell-lab/preview && for i in $(seq 1 10); do [ -e report-$i.csv ] || printf 'report-%s.csv, ' $i; done"
+            - answer_cmd: "printf '0%s und ' $(state_get m09-missing)"
+          fail:
+            - answer_cmd: "cd {home}/shell-lab/preview && ls report-*.csv | grep -o '[0-9]\\+'"
+              feedback: 0
+            - answer_cmd: "state_get m09-missing | cut -d' ' -f1"
+              feedback: none
+            - answer_cmd: "echo $(state_get m09-missing) 11"
+              feedback: none
+
+      - id: old-files
+        goal:
+          de: |
+            Lösche in `preview` alle Dateien, deren Name mit `old-` beginnt – und nur diese. Prüfe dein Muster vorher mit `echo`.
+
+            Werkzeuge: `echo`, `ls`, `rm`, `*`, `?`
+          en: |
+            Delete all files in `preview` whose name starts with `old-` – and only those. Check your pattern with `echo` first.
+
+            Tools: `echo`, `ls`, `rm`, `*`, `?`
+        setup: |
+          d="$LL_HOME/shell-lab/preview"
+          put_dir "$d"
+          remove "$d"/old-* "$d/old.md" "$d/older-plans.md" "$d/bold-ideas.md" "$d/Old-contract.md" "$d/gold-prices.csv"
+          for f in $(shuf -n "$(rand_num 2 4)" -e agenda budget draft letter minutes); do
+            printf 'outdated %s\n' "$f" | put_file "$d/old-$f.md"
+          done
+          for f in old.md older-plans.md bold-ideas.md Old-contract.md gold-prices.csv; do
+            printf 'keep this file\n' | put_file "$d/$f"
+          done
+          # every other file in preview has to stay
+          state_set m09-old-keep "$(find "$d" -maxdepth 1 -type f ! -name 'old-*' -printf '%f\n')"
+        objectives:
+          - text: { de: "Kein Name in `preview` beginnt mehr mit `old-`", en: "No name in `preview` starts with `old-` any more" }
+            check: |
+              d="$LL_HOME/shell-lab/preview"
+              [ -d "$d" ] && [ -z "$(find "$d" -maxdepth 1 -name 'old-*')" ]
+          - text: { de: "Alle anderen Dateien in `preview` sind noch da", en: "All other files in `preview` are still there" }
+            check: |
+              d="$LL_HOME/shell-lab/preview"
+              while IFS= read -r f; do
+                [ -z "$f" ] || [ -f "$d/$f" ] || exit 1
+              done <<< "$(state_get m09-old-keep)"
+        feedback:
+          - when: |
+              d="$LL_HOME/shell-lab/preview"
+              while IFS= read -r f; do
+                [ -z "$f" ] || [ -f "$d/$f" ] || exit 0
+              done <<< "$(state_get m09-old-keep)"
+              exit 1
+            de: "Es fehlen Dateien, deren Name nicht mit `old-` beginnt – `rm` hat sie endgültig gelöscht. *Aufgabe → Aufgabe neu vorbereiten* legt alle Dateien wieder an."
+            en: "Files whose name does not start with `old-` are missing – `rm` has deleted them for good. *Task → Re-prepare task* creates all files again."
+        hints:
+          - de: "Probiere Muster zuerst mit `echo` aus, zum Beispiel `echo old*`. Steht in der Ausgabe ein Name, der nicht mit `old-` beginnt, trifft das Muster zu viel."
+            en: "Try patterns with `echo` first, for example `echo old*`. If the output contains a name that does not start with `old-`, the pattern matches too much."
+          - de: "Der Bindestrich gehört zum Muster. Linux unterscheidet Groß- und Kleinschreibung: `Old-` ist etwas anderes als `old-`."
+            en: "The hyphen is part of the pattern. Upper and lower case count: `Old-` is not the same as `old-`."
+          - de: "Zeigt `echo` mit deinem Muster genau die `old-`-Dateien, hol die Zeile mit [[↑]] zurück und ersetze `echo` durch `rm`."
+            en: "When `echo` with your pattern shows exactly the `old-` files, bring the line back with [[↑]] and replace `echo` with `rm`."
+        solution:
+          commands: |
+            cd ~/shell-lab/preview
+            echo old-*
+            rm old-*
+          note:
+            de: "`echo old-*` zeigt genau die Namen, die `rm old-*` bekommt. Erst wenn die Liste stimmt, wird `echo` gegen `rm` getauscht. Mit vollem Pfad geht es von überall: `rm ~/shell-lab/preview/old-*`. Andere Wege, etwa `rm -i old-*`, zählen genauso."
+            en: "`echo old-*` shows exactly the names that `rm old-*` gets. Only when the list is right is `echo` replaced with `rm`. With the full path it works from anywhere: `rm ~/shell-lab/preview/old-*`. Other ways, such as `rm -i old-*`, count just the same."
+        debrief:
+          de: "`*old*` hätte auch `bold-ideas.md` und `gold-prices.csv` getroffen, `old*` auch `old.md` und `older-plans.md`. `rm` sieht den Unterschied nicht – es bekommt nur die fertige Liste. Wer vorsichtig sein will, nimmt `rm -i`: Es fragt vor jeder Datei nach."
+          en: "`*old*` would also have matched `bold-ideas.md` and `gold-prices.csv`, `old*` also `old.md` and `older-plans.md`. `rm` cannot see the difference – it only gets the finished list. If you want to be careful, use `rm -i`: it asks before each file."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/preview
+                echo old-*
+                rm old-*
+            - run: rm ~/shell-lab/preview/old-?*
+            - run: cd ~/shell-lab/preview && yes | rm -i old-*.md
+            - run: cd ~/shell-lab && rm -v preview/old-*
+          fail:
+            - run: |
+                cd ~/shell-lab/preview
+                rm *old*
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/preview
+                rm old*
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/preview
+                rm old-* notes.txt
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/preview
+                rm Old-*
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/preview
+                echo old-*
+              feedback: none
+
+      - id: tmp-files
+        goal:
+          de: |
+            Deine Kollegin sagt: In `preview` liegen temporäre Dateien mit der Endung `.tmp`. Verschiebe sie alle in das Verzeichnis `preview/trash`. Lies genau, was die Befehle melden.
+          en: |
+            Your colleague says: there are temporary files ending in `.tmp` in `preview`. Move them all into the directory `preview/trash`. Read carefully what the commands report.
+        setup: |
+          d="$LL_HOME/shell-lab/preview"
+          put_dir "$d"
+          remove "$d"/*.TMP "$d"/*.tmp
+          empty_dir "$d/trash"
+          for i in $(seq 1 "$(rand_num 3 5)"); do
+            head -c 48 /dev/urandom | base64 | put_file "$d/cache-$(rand_code 4).TMP"
+          done
+          state_set m09-tmp "$(find "$d" -maxdepth 1 -name '*.TMP' | wc -l)"
+        objectives:
+          - text: { de: "In `preview` liegen keine temporären Dateien mehr", en: "There are no temporary files left in `preview`" }
+            check: |
+              d="$LL_HOME/shell-lab/preview"
+              [ -d "$d" ] && [ -z "$(find "$d" -maxdepth 1 -type f -iname '*.tmp')" ]
+          - text: { de: "Alle temporären Dateien liegen in `trash`", en: "All temporary files are in `trash`" }
+            check: |
+              t="$LL_HOME/shell-lab/preview/trash"
+              [ "$(find "$t" -maxdepth 1 -type f -name '*.TMP' 2>/dev/null | wc -l)" -ge "$(state_get m09-tmp)" ]
+          - text: { de: "Sonst liegt nichts in `trash`", en: "Nothing else is in `trash`" }
+            check: |
+              t="$LL_HOME/shell-lab/preview/trash"
+              [ -d "$t" ] && [ -z "$(find "$t" -mindepth 1 -maxdepth 1 ! -name '*.TMP')" ]
+        feedback:
+          - when: |
+              t="$LL_HOME/shell-lab/preview/trash"
+              [ -n "$(find "$t" -mindepth 1 -maxdepth 1 ! -name '*.TMP' 2>/dev/null)" ]
+            de: "In `trash` liegen auch Dateien oder Verzeichnisse, die nicht temporär sind."
+            en: "There are also files or directories in `trash` that are not temporary."
+          - when: |
+              d="$LL_HOME/shell-lab/preview"
+              [ "$(find "$d" "$d/trash" -maxdepth 1 -type f -iname '*.tmp' 2>/dev/null | wc -l)" -lt "$(state_get m09-tmp)" ]
+            de: "Es fehlen temporäre Dateien – sie sind weder in `preview` noch in `trash`. *Aufgabe → Aufgabe neu vorbereiten* legt sie wieder an."
+            en: "Temporary files are missing – they are neither in `preview` nor in `trash`. *Task → Re-prepare task* creates them again."
+          - when: |
+              d="$LL_HOME/shell-lab/preview"
+              for f in "$d"/*.TMP; do
+                [ -f "$f" ] && [ -f "$d/trash/${f##*/}" ] && exit 0
+              done
+              exit 1
+            de: "Die temporären Dateien liegen jetzt zweimal da, in `preview` und in `trash`: Sie wurden kopiert statt verschoben."
+            en: "The temporary files are now there twice, in `preview` and in `trash`: they were copied instead of moved."
+        hints:
+          - de: "Lies die Meldung von `mv` genau: Was steht zwischen den Anführungszeichen? Genau das hat `mv` bekommen."
+            en: "Read the message from `mv` carefully: what is between the quotes? That is exactly what `mv` got."
+          - de: "Ein Muster ohne Treffer lässt die Shell unverändert stehen. Schau mit `ls`, wie die temporären Dateien wirklich heißen."
+            en: "The shell leaves a pattern without a match unchanged. Look with `ls` at what the temporary files are really called."
+          - de: "Linux unterscheidet Groß- und Kleinschreibung. Schreib die Endung im Muster genau so, wie `ls` sie zeigt: `mv *.<Endung> trash/`. Prüfe das Muster vorher mit `echo`."
+            en: "Linux is case-sensitive. Write the ending in the pattern exactly as `ls` shows it: `mv *.<ending> trash/`. Check the pattern with `echo` first."
+        solution:
+          commands: |
+            cd ~/shell-lab/preview
+            ls
+            mv *.TMP trash/
+          note:
+            de: "`mv *.tmp trash/` scheitert mit `mv: cannot stat '*.tmp': No such file or directory`: Kein Name endet auf `.tmp`, also bekam `mv` das Muster selbst. `ls` zeigt: Die Dateien enden auf `.TMP`. Hier passt auch `mv cache-* trash/`."
+            en: "`mv *.tmp trash/` fails with `mv: cannot stat '*.tmp': No such file or directory`: no name ends in `.tmp`, so `mv` got the pattern itself. `ls` shows that the files end in `.TMP`. Here `mv cache-* trash/` works, too."
+        debrief:
+          de: "Steht in einer Fehlermeldung ein `*`, hat fast immer ein Muster nichts getroffen. Das gilt für `ls`, `cp`, `mv` und `rm` gleichermaßen. Mit `echo mv *.tmp trash/` hättest du es vorher gesehen: Das Muster wäre unverändert in der Zeile geblieben."
+          en: "If an error message contains a `*`, a pattern has almost always matched nothing. This is true for `ls`, `cp`, `mv` and `rm` alike. With `echo mv *.tmp trash/` you would have seen it beforehand: the pattern would have stayed unchanged in the line."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/preview
+                mv *.TMP trash/
+            - run: mv ~/shell-lab/preview/cache-* ~/shell-lab/preview/trash/
+            - run: cd ~/shell-lab/preview && mv *.[Tt][Mm][Pp] trash
+            - run: cd ~/shell-lab && mv -v preview/*.TMP preview/trash
+            # a file stands where the directory trash belongs
+            - before: |
+                mkdir -p {home}/shell-lab/preview && rm -rf {home}/shell-lab/preview/trash
+                echo junk > {home}/shell-lab/preview/trash
+              run: cd ~/shell-lab/preview && mv *.TMP trash/
+          fail:
+            - run: |
+                cd ~/shell-lab/preview
+                mv *.tmp trash/
+              feedback: none
+            - run: |
+                cd ~/shell-lab/preview
+                mv * trash/
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/preview
+                rm *.TMP
+              feedback: 1
+            - run: |
+                cd ~/shell-lab/preview
+                cp *.TMP trash/
+              feedback: 2
+
+  # ---------------------------------------------------------------- 9.2 --
+  - id: variables
+    title:
+      de: Werte in Variablen speichern
+      en: Storing values in variables
+    explain:
+      de: |
+        Eine **Variable** ist ein Name für einen Wert. Du legst sie mit `NAME=Wert` an – **ohne Leerzeichen** um das `=`. Steht später `$NAME` in einer Zeile, setzt die Shell den Wert ein. Auch das ist eine Erweiterung, und sie funktioniert in jedem Befehl:
+
+        ```
+        {user}@rootcamp:~/shell-lab/vars$ city=Hamburg
+        {user}@rootcamp:~/shell-lab/vars$ echo $city
+        Hamburg
+        {user}@rootcamp:~/shell-lab/vars$ mkdir $city
+        {user}@rootcamp:~/shell-lab/vars$ echo ${city}_2026
+        Hamburg_2026
+        ```
+
+        Folgen direkt Buchstaben, Ziffern oder `_`, schreibst du den Namen in `{ }`. Sonst liest die Shell `$city_2026` als Variable `city_2026`.
+
+        Eine Variable, die es nicht gibt, ist einfach leer – ohne Fehlermeldung. Einige Variablen kennt die Shell schon, zum Beispiel `$USER` und `$HOME`. Deine eigenen gelten nur in diesem Terminal und sind weg, wenn du es schließt.
+      en: |
+        A **variable** is a name for a value. You create it with `NAME=value` – **without spaces** around the `=`. When `$NAME` appears in a line later, the shell inserts the value. This is an expansion, too, and it works in every command:
+
+        ```
+        {user}@rootcamp:~/shell-lab/vars$ city=Hamburg
+        {user}@rootcamp:~/shell-lab/vars$ echo $city
+        Hamburg
+        {user}@rootcamp:~/shell-lab/vars$ mkdir $city
+        {user}@rootcamp:~/shell-lab/vars$ echo ${city}_2026
+        Hamburg_2026
+        ```
+
+        If letters, digits or `_` follow directly, you write the name in `{ }`. Otherwise the shell reads `$city_2026` as the variable `city_2026`.
+
+        A variable that does not exist is simply empty – without an error message. The shell already knows some variables, for example `$USER` and `$HOME`. Your own ones only exist in this terminal and are gone when you close it.
+    more:
+      de: |
+        **Warum keine Leerzeichen?** Die Shell trennt die Zeile an Leerzeichen in Wörter, und das erste Wort ist der Befehl. Bei `city = Hamburg` sucht sie also einen Befehl namens `city`:
+
+        ```
+        {user}@rootcamp:~$ city = Hamburg
+        -bash: city: command not found
+        ```
+
+        **Variablennamen** bestehen aus Buchstaben, Ziffern und `_` und beginnen nicht mit einer Ziffer. Die Shell unterscheidet Groß- und Kleinschreibung: `city` und `CITY` sind zwei Variablen. Eigene Variablen schreibt man meist klein; großgeschriebene wie `HOME` haben oft eine feste Bedeutung (Modul 12).
+
+        **Auch `$?` aus Modul 1 ist eine Variable** – die Shell setzt sie nach jedem Befehl selbst.
+
+        **Länge und Ersatzwert:** `${#city}` setzt die Länge des Werts ein, bei `Hamburg` also `7`. `${name:-Gast}` setzt `Gast` ein, wenn `name` leer ist oder fehlt.
+
+        **Tastatur:** `$` ist [[Shift+4]], `{` und `}` sind [[AltGr+7]] und [[AltGr+0]].
+      en: |
+        **Why no spaces?** The shell splits the line into words at spaces, and the first word is the command. So with `city = Hamburg` it looks for a command called `city`:
+
+        ```
+        {user}@rootcamp:~$ city = Hamburg
+        -bash: city: command not found
+        ```
+
+        **Variable names** consist of letters, digits and `_` and do not start with a digit. The shell is case-sensitive: `city` and `CITY` are two variables. Your own variables are usually written in lower case; upper-case ones like `HOME` often have a fixed meaning (module 12).
+
+        **`$?` from module 1 is a variable, too** – the shell sets it itself after every command.
+
+        **Length and default value:** `${#city}` inserts the length of the value, so `7` for `Hamburg`. `${name:-guest}` inserts `guest` if `name` is empty or missing.
+
+        **Keyboard:** on a German keyboard `$` is [[Shift+4]], `{` and `}` are [[AltGr+7]] and [[AltGr+0]].
+    glossary:
+      - term: variable
+        de: "Name für einen Wert in der Shell, angelegt mit `name=Wert` (ohne Leerzeichen). `$name` setzt den Wert ein."
+        en: "A name for a value in the shell, created with `name=value` (without spaces). `$name` inserts the value."
+    reference:
+      - { cmd: "NAME=value", de: "legt eine Variable an (keine Leerzeichen um `=`)", en: "creates a variable (no spaces around `=`)" }
+      - { cmd: "$NAME", de: "setzt den Wert der Variable ein", en: "inserts the value of the variable" }
+      - { cmd: "${NAME}", de: "dasselbe, wenn direkt Buchstaben, Ziffern oder `_` folgen", en: "the same, when letters, digits or `_` follow directly" }
+    setup: |
+      clear_dir "$LL_HOME/shell-lab/vars"
+    tasks:
+      - id: assign
+        goal:
+          de: |
+            Wechsle nach `~/shell-lab/vars`. Lege eine Variable `trip` mit dem Wert `rome-2026` an. Lege dann mit `mkdir $trip` ein Verzeichnis an – `ls` zeigt danach `rome-2026`.
+          en: |
+            Change to `~/shell-lab/vars`. Create a variable `trip` with the value `rome-2026`. Then create a directory with `mkdir $trip` – afterwards `ls` shows `rome-2026`.
+        setup: |
+          d="$LL_HOME/shell-lab/vars"
+          put_dir "$d"
+          remove "$d/rome-2026" "$d/trip"
+        objectives:
+          - text: { de: "In `vars` gibt es das Verzeichnis `rome-2026`", en: "There is a directory `rome-2026` in `vars`" }
+            check: test -d "$LL_HOME/shell-lab/vars/rome-2026"
+        feedback:
+          - when: |
+              last_exit_is 127 && last_cmd_matches '^[[:space:]]*trip[[:space:]]*=[[:space:]]|^[[:space:]]*trip[[:space:]]+='
+            de: "Die Shell meldet `command not found`: Um das `=` stehen Leerzeichen, darum hat sie einen Teil der Zeile für einen Befehl gehalten."
+            en: "The shell reports `command not found`: there are spaces around the `=`, so it took part of the line for a command."
+          - when: test -d "$LL_HOME/shell-lab/vars/trip"
+            de: "In `vars` gibt es ein Verzeichnis `trip`: Ohne `$` ist `trip` nur ein Wort, keine Variable."
+            en: "There is a directory `trip` in `vars`: without `$`, `trip` is just a word, not a variable."
+          - when: |
+              last_exit_is 1 && last_cmd_matches '^[[:space:]]*mkdir[[:space:]]+"?\$\{?trip\}?"?[[:space:]]*$'
+            de: "`mkdir` hat keinen Namen bekommen: Für `$trip` hat die Shell nichts eingesetzt – in diesem Terminal hat `trip` noch keinen Wert."
+            en: "`mkdir` got no name: the shell inserted nothing for `$trip` – in this terminal, `trip` has no value yet."
+          - when: |
+              last_exit_is 127 && last_cmd_matches '^[[:space:]]*\$\{?trip\}?[[:space:]]*='
+            de: "Die Shell meldet `command not found`: Beim Anlegen stand ein `$` vor `trip`. Dafür hat die Shell den Wert eingesetzt, und der war leer."
+            en: "The shell reports `command not found`: when you created the variable, there was a `$` in front of `trip`. The shell inserted the value for it, and that was empty."
+          - when: made_elsewhere rome-2026 vars
+            de: "`rome-2026` ist entstanden, aber in deinem Arbeitsverzeichnis statt in `vars`."
+            en: "`rome-2026` was created, but in your working directory instead of in `vars`."
+        hints:
+          - de: "Zwei Befehle nacheinander: erst die Variable anlegen, dann `mkdir $trip`. Beim Anlegen steht kein `$` vor dem Namen, und um das `=` kommen keine Leerzeichen."
+            en: "Two commands one after the other: first create the variable, then `mkdir $trip`. When you create it, there is no `$` in front of the name, and no spaces around the `=`."
+          - de: "`trip=rome-2026` – mit `echo $trip` prüfst du, ob die Variable den richtigen Wert hat. Danach `mkdir $trip`."
+            en: "`trip=rome-2026` – with `echo $trip` you check whether the variable has the right value. Then `mkdir $trip`."
+        solution:
+          commands: |
+            cd ~/shell-lab/vars
+            trip=rome-2026
+            mkdir $trip
+          note:
+            de: "Die zweite Zeile legt die Variable an, die dritte benutzt sie: Die Shell macht aus `mkdir $trip` den Befehl `mkdir rome-2026`."
+            en: "The second line creates the variable, the third uses it: the shell turns `mkdir $trip` into the command `mkdir rome-2026`."
+        debrief:
+          de: "`mkdir` hat nie `$trip` gesehen, nur `rome-2026`. Variablen lohnen sich, wenn du einen Wert mehrmals brauchst: Du tippst ihn einmal und vertippst dich nicht. `echo $trip` zeigt jederzeit, was drinsteht."
+          en: "`mkdir` never saw `$trip`, only `rome-2026`. Variables pay off when you need a value several times: you type it once and make no typos. `echo $trip` shows at any time what is inside."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/vars
+                trip=rome-2026
+                mkdir $trip
+            - run: |
+                trip=rome-2026; mkdir ~/shell-lab/vars/"$trip"
+            - run: |
+                trip='rome-2026'
+                mkdir -p ~/shell-lab/vars/$trip/
+            # ~/shell-lab/vars is a link to a directory outside the home
+            - before: |
+                mkdir -p {home}/shell-lab /tmp/m09-vars && touch /tmp/m09-vars/keep
+                rm -rf {home}/shell-lab/vars && ln -s /tmp/m09-vars {home}/shell-lab/vars
+              run: test -e /tmp/m09-vars/keep && cd ~/shell-lab/vars && trip=rome-2026 && mkdir $trip
+          fail:
+            - run: |
+                cd ~/shell-lab/vars
+                trip = rome-2026
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/vars
+                mkdir trip
+              feedback: 1
+            - run: |
+                cd ~/shell-lab/vars
+                mkdir $trip
+              feedback: 2
+            - run: |
+                cd ~/shell-lab/vars
+                $trip=rome-2026
+              feedback: 3
+            - run: |
+                cd "$(mktemp -d)"
+                trip=rome-2026
+                mkdir $trip
+              feedback: 4
+
+      - id: user-file
+        goal:
+          de: |
+            Die Shell kennt schon einige Variablen: `$USER` enthält deinen Benutzernamen. Lege mit `touch` und `$USER` in `vars` eine leere Datei an, die so heißt wie du, mit der Endung `.txt`.
+          en: |
+            The shell already knows some variables: `$USER` contains your user name. Use `touch` and `$USER` to create an empty file in `vars` that has your name, with the ending `.txt`.
+        setup: |
+          d="$LL_HOME/shell-lab/vars"
+          put_dir "$d"
+          remove "$d/$LL_USER.txt" "$d/$LL_USER" "$d/USER.txt" "$d/.txt" "$d/\$USER.txt"
+        objectives:
+          - text: { de: "`vars/{user}.txt` ist da", en: "`vars/{user}.txt` exists" }
+            check: test -f "$LL_HOME/shell-lab/vars/$LL_USER.txt"
+        feedback:
+          - when: test -e "$LL_HOME/shell-lab/vars/USER.txt"
+            de: "Es gibt `USER.txt`: Ohne `$` davor ist `USER` nur ein Wort."
+            en: "There is `USER.txt`: without `$` in front, `USER` is just a word."
+          - when: test -e "$LL_HOME/shell-lab/vars/$LL_USER"
+            de: "Es gibt `{user}` ohne `.txt`: `touch` hat `.txt` nicht als Teil dieses Namens bekommen."
+            en: "There is `{user}` without `.txt`: `touch` did not get `.txt` as part of this name."
+          - when: test -e "$LL_HOME/shell-lab/vars/.txt"
+            de: "Es gibt eine versteckte Datei `.txt`: Die Variable vor `.txt` war leer. Die Shell unterscheidet bei Variablennamen Groß- und Kleinschreibung."
+            en: "There is a hidden file `.txt`: the variable in front of `.txt` was empty. Variable names are case-sensitive."
+          - when: test -e "$LL_HOME/shell-lab/vars/\$USER.txt"
+            de: "Es gibt eine Datei, die wirklich `$USER.txt` heißt: In `'…'` setzt die Shell keinen Wert ein (mehr dazu in Lektion 3)."
+            en: "There is a file that is really called `$USER.txt`: inside `'…'` the shell inserts no value (more about this in lesson 3)."
+        hints:
+          - de: "Prüfe zuerst mit `echo $USER`, was die Variable enthält."
+            en: "First check with `echo $USER` what the variable contains."
+          - de: "Schreib `$USER` direkt vor `.txt`, ohne Leerzeichen dazwischen. Der Punkt gehört nicht zum Variablennamen, darum braucht es hier keine `{ }`."
+            en: "Write `$USER` directly in front of `.txt`, without a space in between. The dot is not part of the variable name, so no `{ }` are needed here."
+        solution:
+          commands: |
+            cd ~/shell-lab/vars
+            touch $USER.txt
+          note:
+            de: "Die Shell macht daraus `touch {user}.txt`. Der Punkt beendet den Variablennamen."
+            en: "The shell turns this into `touch {user}.txt`. The dot ends the variable name."
+        debrief:
+          de: "Auch `$HOME` kennt die Shell schon: `echo $HOME` zeigt `{home}`. Woher solche Variablen kommen und welche es noch gibt, lernst du in Modul 12."
+          en: "The shell knows `$HOME`, too: `echo $HOME` shows `{home}`. Where such variables come from and which other ones exist, you will learn in module 12."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/vars
+                touch $USER.txt
+            - run: |
+                touch "$HOME/shell-lab/vars/${USER}.txt"
+            - run: cd ~/shell-lab/vars && touch "$USER".txt
+          fail:
+            - run: |
+                cd ~/shell-lab/vars
+                touch USER.txt
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/vars
+                touch $USER .txt
+              feedback: 1
+            - run: |
+                cd ~/shell-lab/vars
+                touch $user.txt
+              feedback: 2
+            - run: |
+                cd ~/shell-lab/vars
+                touch '$USER.txt'
+              feedback: 3
+
+      - id: braces
+        goal:
+          de: |
+            Speichere `2026` in der Variable `year` und lege damit in `vars` die Datei `2026_budget.txt` an. Probiere zuerst `touch $year_budget.txt` und schau mit `ls -A`, was entstanden ist.
+          en: |
+            Store `2026` in the variable `year` and use it to create the file `2026_budget.txt` in `vars`. First try `touch $year_budget.txt` and check with `ls -A` what was created.
+        setup: |
+          d="$LL_HOME/shell-lab/vars"
+          put_dir "$d"
+          remove "$d/.txt" "$d/2026_budget.txt" "$d/year_budget.txt" "$d/_budget.txt" "$d/2026" "$d"/*[{}]*
+        objectives:
+          - text: { de: "`vars/2026_budget.txt` ist da", en: "`vars/2026_budget.txt` exists" }
+            check: test -f "$LL_HOME/shell-lab/vars/2026_budget.txt"
+        feedback:
+          - when: test -e "$LL_HOME/shell-lab/vars/.txt"
+            de: "Statt `2026_budget.txt` gibt es eine versteckte Datei `.txt`: Die Shell hat `$year_budget` als einen Variablennamen gelesen. Diese Variable gibt es nicht, also ist sie leer."
+            en: "Instead of `2026_budget.txt` there is a hidden file `.txt`: the shell read `$year_budget` as one variable name. This variable does not exist, so it is empty."
+          - when: test -e "$LL_HOME/shell-lab/vars/year_budget.txt"
+            de: "Es gibt `year_budget.txt`: Ohne `$` setzt die Shell keinen Wert ein."
+            en: "There is `year_budget.txt`: without `$`, the shell inserts no value."
+          - when: |
+              [ -n "$(find "$LL_HOME/shell-lab/vars" -maxdepth 1 -name '*[{}]*_budget*' 2>/dev/null)" ]
+            de: "Im Dateinamen stehen die Klammern `{ }` selbst: Sie standen vor dem `$` und gehörten darum nicht zur Variable."
+            en: "The braces `{ }` themselves are in the file name: they stood in front of the `$` and so were not part of the variable."
+          - when: test -e "$LL_HOME/shell-lab/vars/_budget.txt" && test -e "$LL_HOME/shell-lab/vars/2026"
+            de: "Es gibt `2026` und `_budget.txt`: Zwischen `$year` und `_budget.txt` stand ein Leerzeichen, also hat `touch` zwei Namen bekommen."
+            en: "There are `2026` and `_budget.txt`: there was a space between `$year` and `_budget.txt`, so `touch` got two names."
+          - when: test -e "$LL_HOME/shell-lab/vars/_budget.txt"
+            de: "Es gibt `_budget.txt`: Für die Variable davor hat die Shell nichts eingesetzt – in diesem Terminal ist sie leer."
+            en: "There is `_budget.txt`: the shell inserted nothing for the variable in front of it – in this terminal it is empty."
+        hints:
+          - de: "Variablennamen bestehen aus Buchstaben, Ziffern und `_`. Bei `$year_budget` gehört `_budget` also zum Namen."
+            en: "Variable names consist of letters, digits and `_`. So in `$year_budget`, `_budget` is part of the name."
+          - de: "Mit geschweiften Klammern sagst du der Shell, wo der Name endet – wie bei `${city}_2026` in der Erklärung. `{` und `}` tippst du mit [[AltGr+7]] und [[AltGr+0]]."
+            en: "With curly braces you tell the shell where the name ends – as with `${city}_2026` in the explanation. On a German keyboard you type `{` and `}` with [[AltGr+7]] and [[AltGr+0]]."
+          - de: "`touch ${…}_budget.txt` – in die Klammern kommt nur der Name der Variable, das `$` steht davor."
+            en: "`touch ${…}_budget.txt` – only the name of the variable goes into the braces, the `$` stands in front."
+        solution:
+          commands: |
+            cd ~/shell-lab/vars
+            year=2026
+            touch ${year}_budget.txt
+          note:
+            de: "`${year}` endet genau an der `}`. Ohne Klammern sucht die Shell die Variable `year_budget`, findet nichts und macht daraus `touch .txt`."
+            en: "`${year}` ends exactly at the `}`. Without braces the shell looks for the variable `year_budget`, finds nothing and turns the line into `touch .txt`."
+        debrief:
+          de: "Die versteckte Datei `.txt` aus dem ersten Versuch kannst du mit `rm .txt` löschen. Im Zweifel schreib immer `${name}` – das ist nie falsch."
+          en: "You can delete the hidden file `.txt` from the first attempt with `rm .txt`. When in doubt, always write `${name}` – it is never wrong."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/vars
+                year=2026
+                touch ${year}_budget.txt
+            - run: |
+                year=2026; touch ~/shell-lab/vars/"$year"_budget.txt
+            - run: |
+                cd ~/shell-lab/vars
+                year=2026
+                touch $year_budget.txt
+                touch "${year}_budget.txt"
+          fail:
+            - run: |
+                cd ~/shell-lab/vars
+                year=2026
+                touch $year_budget.txt
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/vars
+                touch year_budget.txt
+              feedback: 1
+            - run: |
+                cd ~/shell-lab/vars
+                year=2026
+                touch {$year}_budget.txt
+              feedback: 2
+            - run: |
+                cd ~/shell-lab/vars
+                year=2026
+                touch $year _budget.txt
+              feedback: 3
+            - run: |
+                cd ~/shell-lab/vars
+                touch ${year}_budget.txt
+              feedback: 4
+
+      - id: project
+        goal:
+          de: |
+            In `vars/next.txt` steht der Name eines neuen Kundenprojekts. In `vars` soll ein Verzeichnis mit diesem Namen entstehen, darin die leeren Dateien `NAME_offer.txt` und `NAME_invoice.txt` (NAME ist jeweils der Projektname). Eine Variable spart dir das Abtippen.
+          en: |
+            `vars/next.txt` contains the name of a new client project. In `vars` there should be a directory with this name, containing the empty files `NAME_offer.txt` and `NAME_invoice.txt` (NAME being the project name each time). A variable saves you typing it again and again.
+        setup: |
+          d="$LL_HOME/shell-lab/vars"
+          put_dir "$d"
+          remove "$d"/client-* "$d/next.txt" "$d/.txt"
+          name="client-$(rand_code 6)"
+          printf '%s\n' "$name" | put_file "$d/next.txt"
+          state_set m09-client "$name"
+        objectives:
+          - text: { de: "In `vars` gibt es ein Verzeichnis mit dem Projektnamen", en: "There is a directory with the project name in `vars`" }
+            check: |
+              c=$(state_get m09-client)
+              [ -n "$c" ] && test -d "$LL_HOME/shell-lab/vars/$c"
+          - text: { de: "Darin liegen `NAME_offer.txt` und `NAME_invoice.txt`", en: "It contains `NAME_offer.txt` and `NAME_invoice.txt`" }
+            check: |
+              c=$(state_get m09-client)
+              p="$LL_HOME/shell-lab/vars/$c"
+              [ -n "$c" ] && test -f "$p/${c}_offer.txt" && test -f "$p/${c}_invoice.txt"
+        feedback:
+          - when: |
+              c=$(state_get m09-client)
+              test -e "$LL_HOME/shell-lab/vars/.txt" || test -e "$LL_HOME/shell-lab/vars/$c/.txt"
+            de: "Es gibt eine versteckte Datei `.txt`: Ein Variablenname ging weiter, als du wolltest – und war leer."
+            en: "There is a hidden file `.txt`: a variable name went on further than you wanted – and was empty."
+          - when: |
+              c=$(state_get m09-client)
+              test -e "$LL_HOME/shell-lab/vars/${c}_offer.txt" || test -e "$LL_HOME/shell-lab/vars/${c}_invoice.txt"
+            de: "Die Dateien liegen direkt in `vars` statt im Projektverzeichnis."
+            en: "The files are directly in `vars` instead of in the project directory."
+        hints:
+          - de: "`cat next.txt` zeigt den Namen. Speichere ihn in einer kurzen Variable, z. B. `p=…`, und prüfe mit `echo $p`."
+            en: "`cat next.txt` shows the name. Store it in a short variable, e.g. `p=…`, and check with `echo $p`."
+          - de: "Erst das Verzeichnis mit `mkdir`, dann die Dateien darin mit `touch $p/…`. Vor `_offer` braucht der Variablenname `{ }`."
+            en: "First the directory with `mkdir`, then the files inside it with `touch $p/…`. In front of `_offer` the variable name needs `{ }`."
+          - de: "`touch $p/${p}_offer.txt` legt die erste Datei an. Die zweite geht genauso, auch im selben Befehl."
+            en: "`touch $p/${p}_offer.txt` creates the first file. The second one works the same way, also in the same command."
+        solution:
+          commands: |
+            cd ~/shell-lab/vars
+            cat next.txt
+            p=client-K7Q2MX    # the name from next.txt
+            mkdir $p
+            touch $p/${p}_offer.txt $p/${p}_invoice.txt
+          note:
+            de: "`p` hält den langen Namen, die Shell setzt ihn fünfmal ein. Kürzer geht es mit Klammern: `touch $p/${p}_{offer,invoice}.txt` – die Shell erweitert zuerst die Klammern, dann die Variable."
+            en: "`p` holds the long name, the shell inserts it five times. It is shorter with braces: `touch $p/${p}_{offer,invoice}.txt` – the shell expands the braces first, then the variable."
+        debrief:
+          de: "Heißt das nächste Projekt anders, änderst du nur die Variable – die anderen Befehle bleiben gleich. Genau so arbeiten später Shell-Skripte (Modul 20)."
+          en: "If the next project has another name, you only change the variable – the other commands stay the same. This is exactly how shell scripts work later (module 20)."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/vars
+                p=$(cat next.txt)
+                mkdir $p
+                touch $p/${p}_offer.txt $p/${p}_invoice.txt
+            - run: |
+                cd ~/shell-lab/vars && p=$(cat next.txt) && mkdir "$p" && touch "$p/${p}"_{offer,invoice}.txt
+            - run: |
+                name=$(cat ~/shell-lab/vars/next.txt)
+                mkdir ~/shell-lab/vars/$name
+                cd ~/shell-lab/vars/$name
+                touch ${name}_offer.txt
+                touch ${name}_invoice.txt
+          fail:
+            - run: |
+                cd ~/shell-lab/vars
+                p=$(cat next.txt)
+                mkdir $p
+                touch $p/$p_offer.txt $p/$p_invoice.txt
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/vars
+                p=$(cat next.txt)
+                mkdir $p
+                touch ${p}_offer.txt ${p}_invoice.txt
+              feedback: 1
+            - run: |
+                cd ~/shell-lab/vars
+                p=$(cat next.txt)
+                mkdir $p
+                touch $p/${p}_offer.txt
+              feedback: none
+
+  # ---------------------------------------------------------------- 9.3 --
+  - id: quoting
+    title:
+      de: Sonderzeichen mit Anführungszeichen schützen
+      en: Protecting special characters with quotes
+    explain:
+      de: |
+        In Modul 2 hast du Namen mit Leerzeichen in Anführungszeichen gesetzt, z. B. `'lost and found'`. Das geht mit allen Zeichen, die für die Shell eine Bedeutung haben, etwa `$`, `*`, `&`, `'` und `"`. Sollen sie normaler Text sein, **schützt** du sie (englisch *quoting*). Die Schreibweisen wirken verschieden:
+
+        | Schreibweise | Wirkung |
+        |---|---|
+        | `'…'` | Alles bleibt genau so, auch `$`. |
+        | `"…"` | Leerzeichen, `*` und `'` bleiben, aber `$` wird ersetzt. |
+        | `\` | Schützt nur das nächste Zeichen. |
+
+        ```
+        {user}@rootcamp:~$ echo 'Home: $HOME'
+        Home: $HOME
+        {user}@rootcamp:~$ echo "Home: $HOME"
+        Home: {home}
+        {user}@rootcamp:~$ echo Price: \$5
+        Price: $5
+        ```
+
+        Wichtig: Auch den **Wert einer Variable** trennt die Shell an Leerzeichen in mehrere Wörter. Schreib Variablen darum in doppelte Anführungszeichen: `"$name"`.
+      en: |
+        In module 2 you put names with spaces in quotes, e.g. `'lost and found'`. This works for all characters that mean something to the shell, such as `$`, `*`, `&`, `'` and `"`. If they are meant as plain text, you **protect** them (*quoting*). The notations work differently:
+
+        | Notation | Effect |
+        |---|---|
+        | `'…'` | Everything stays exactly as it is, even `$`. |
+        | `"…"` | Spaces, `*` and `'` stay, but `$` is replaced. |
+        | `\` | Protects only the next character. |
+
+        ```
+        {user}@rootcamp:~$ echo 'Home: $HOME'
+        Home: $HOME
+        {user}@rootcamp:~$ echo "Home: $HOME"
+        Home: {home}
+        {user}@rootcamp:~$ echo Price: \$5
+        Price: $5
+        ```
+
+        Important: the shell also splits the **value of a variable** into several words at spaces. So write variables in double quotes: `"$name"`.
+    more:
+      de: |
+        **Was genau passiert:** Die Shell beachtet die Anführungszeichen und entfernt sie dann; das Programm bekommt den Text ohne sie. `~` und Platzhalter erweitert sie darin nicht: `echo "~ *"` gibt genau `~ *` aus.
+
+        **Wörter trennen** (englisch *word splitting*): Eingesetzte Werte trennt die Shell an Leerzeichen, Tabs und Zeilenumbrüchen in Wörter – außer in `"…"`. Nach `set -x` zeigt sie vor jedem Befehl eine Zeile mit `+` und den Wörtern, die er bekommt. Ein Wort mit Leerzeichen steht darin in `'…'`, etwa `+ cp 'holiday photo.jpg' backup/`. `set +x` schaltet das wieder ab.
+
+        **In `"…"` wirken `$` und `\` weiter.** Ein `$` oder `"` als Text schreibst du darin mit Backslash: `echo "Sie sagte \"Hallo\" und zahlte \$5"` gibt `Sie sagte "Hallo" und zahlte $5` aus.
+
+        **`#` am Wortanfang** beginnt einen Kommentar: `echo Raum #12` gibt nur `Raum` aus, `echo 'Raum #12'` die ganze Zeile.
+
+        **`&`** startet einen Befehl im Hintergrund (Modul 17). Steht es ungeschützt in einem Namen, endet der Befehl dort, und die Shell zeigt eine Zeile wie `[1] 950`.
+
+        **Tastatur:** `'` ist [[Shift+#]], `"` ist [[Shift+2]], `\` ist [[AltGr+ß]]. Die Taste rechts neben [[ß]] liefert `´` – einen Akzent, kein Anführungszeichen.
+      en: |
+        **What exactly happens:** the shell obeys the quotes and then removes them; the program gets the text without them. Inside quotes it does not expand `~` and wildcards: `echo "~ *"` prints exactly `~ *`.
+
+        **Word splitting:** the shell splits inserted values into words at spaces, tabs and line breaks – except inside `"…"`. After `set -x`, it shows a line with `+` before every command, with the words the command gets. A word with spaces appears there in `'…'`, for example `+ cp 'holiday photo.jpg' backup/`. `set +x` switches this off again.
+
+        **Inside `"…"`, `$` and `\` still work.** To write a `$` or `"` as text there, use a backslash: `echo "She said \"hello\" and paid \$5"` prints `She said "hello" and paid $5`.
+
+        **`#` at the start of a word** begins a comment: `echo Room #12` prints only `Room`, `echo 'Room #12'` the whole line.
+
+        **`&`** starts a command in the background (module 17). If it stands unprotected in a name, the command ends there, and the shell shows a line like `[1] 950`.
+
+        **Keyboard:** on a German keyboard `'` is [[Shift+#]], `"` is [[Shift+2]], `\` is [[AltGr+ß]]. The key to the right of [[ß]] gives `´` – an accent, not a quote.
+    glossary:
+      - term: single quotes
+        de: "Einfache Anführungszeichen `'…'`: Alles dazwischen bleibt genau so, auch `$`, `*` und `\\`."
+        en: "Single quotes `'…'`: everything between them stays exactly as it is, even `$`, `*` and `\\`."
+      - term: double quotes
+        de: "Doppelte Anführungszeichen `\"…\"`: Sie halten Leerzeichen zusammen und schützen `*` und `'`. `$` und `\\` wirken weiter."
+        en: "Double quotes `\"…\"`: they keep spaces together and protect `*` and `'`. `$` and `\\` still work."
+      - term: word splitting
+        de: "Die Shell trennt eine Zeile – und eingesetzte Werte von Variablen – an Leerzeichen in einzelne Wörter (Argumente). `\"…\"` verhindert das."
+        en: "The shell splits a line – and inserted values of variables – into single words (arguments) at spaces. `\"…\"` prevents this."
+    reference:
+      - { cmd: "'TEXT'", de: "alles bleibt wörtlich, auch `$`", en: "everything stays literal, even `$`" }
+      - { cmd: '"TEXT"', de: "hält Leerzeichen zusammen, `$` wird ersetzt", en: "keeps spaces together, `$` is replaced" }
+      - { cmd: '\X', de: 'schützt das eine Zeichen X, z. B. `\$`', en: 'protects the single character X, e.g. `\$`' }
+      - { cmd: '"$NAME"', de: "setzt den Wert ein, ohne ihn an Leerzeichen zu trennen", en: "inserts the value without splitting it at spaces" }
+      - { cmd: "set -x / set +x", de: "zeigt vor jedem Befehl, welche Wörter er bekommt / schaltet das ab", en: "shows before every command which words it gets / switches this off" }
+    setup: |
+      clear_dir "$LL_HOME/shell-lab/quotes"
+    tasks:
+      - id: price
+        goal:
+          de: |
+            Lege in `~/shell-lab/quotes` die Datei `price.txt` an. Sie soll genau diese eine Zeile enthalten: `Price: $25 per month`. Nimm `echo` mit einfachen Anführungszeichen und `>`.
+          en: |
+            Create the file `price.txt` in `~/shell-lab/quotes`. It should contain exactly this one line: `Price: $25 per month`. Use `echo` with single quotes and `>`.
+        setup: |
+          d="$LL_HOME/shell-lab/quotes"
+          put_dir "$d"
+          remove "$d/price.txt"
+        objectives:
+          - text: { de: "`price.txt` enthält genau `Price: $25 per month`", en: "`price.txt` contains exactly `Price: $25 per month`" }
+            check: |
+              file_lines_are "$LL_HOME/shell-lab/quotes/price.txt" 'Price: $25 per month'
+        feedback:
+          - when: |
+              file_contains "$LL_HOME/shell-lab/quotes/price.txt" 'Price: 5 per month'
+            de: "In der Datei steht `Price: 5 per month`: Die Shell hat `$2` als Variable gelesen und nichts eingesetzt – ohne Anführungszeichen und in `\"…\"` wirkt `$`."
+            en: "The file says `Price: 5 per month`: the shell read `$2` as a variable and inserted nothing – without quotes and inside `\"…\"`, `$` works."
+          - when: file_contains "$LL_HOME/shell-lab/quotes/price.txt" '\$25'
+            de: "In der Datei steht `\\$25`: In `'…'` ist auch der Backslash ein ganz normales Zeichen."
+            en: "The file says `\\$25`: inside `'…'`, the backslash is a completely normal character, too."
+          - when: made_elsewhere price.txt quotes
+            de: "`price.txt` ist entstanden, aber in deinem Arbeitsverzeichnis statt in `quotes`."
+            en: "`price.txt` was created, but in your working directory instead of in `quotes`."
+        hints:
+          - de: "Ohne Anführungszeichen oder in doppelten liest die Shell `$2` als Variable – und die ist leer. Mit `cat price.txt` siehst du, was angekommen ist."
+            en: "Without quotes or in double quotes, the shell reads `$2` as a variable – and it is empty. `cat price.txt` shows what arrived."
+          - de: "Einfache Anführungszeichen schützen alles: `echo 'TEXT' > price.txt`. Auf der deutschen Tastatur ist `'` [[Shift+#]]."
+            en: "Single quotes protect everything: `echo 'TEXT' > price.txt`. On a German keyboard `'` is [[Shift+#]]."
+        solution:
+          commands: |
+            cd ~/shell-lab/quotes
+            echo 'Price: $25 per month' > price.txt
+          note:
+            de: |-
+              Zwischen `'…'` ersetzt die Shell nichts. Andere Wege: `echo "Price: \$25 per month" > price.txt` oder `echo Price: \$25 per month > price.txt`.
+            en: |-
+              Between `'…'` the shell replaces nothing. Other ways: `echo "Price: \$25 per month" > price.txt` or `echo Price: \$25 per month > price.txt`.
+        debrief:
+          de: "Ohne Anführungszeichen oder in `\"…\"` hätte die Shell `$2` als Variable gelesen – `$` mit einer Ziffer danach ist auch eine. Sie ist leer, übrig bliebe `Price: 5 per month`. Darum gehören auch awk-Befehle wie `awk '{print $2}'` aus Modul 8 in einfache Anführungszeichen."
+          en: "Without quotes or inside `\"…\"`, the shell would have read `$2` as a variable – `$` followed by a digit is one, too. It is empty, so `Price: 5 per month` would be left. That is also why awk commands like `awk '{print $2}'` from module 8 belong in single quotes."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/quotes
+                echo 'Price: $25 per month' > price.txt
+            - run: |
+                echo "Price: \$25 per month" > ~/shell-lab/quotes/price.txt
+            - run: |
+                cd ~/shell-lab/quotes && echo Price: \$25 per month > price.txt
+            - run: |
+                printf '%s\n' 'Price: $25 per month' > ~/shell-lab/quotes/price.txt
+          fail:
+            - run: |
+                cd ~/shell-lab/quotes
+                echo "Price: $25 per month" > price.txt
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/quotes
+                echo 'Price: \$25 per month' > price.txt
+              feedback: 1
+            - run: |
+                cd "$(mktemp -d)"
+                echo 'Price: $25 per month' > price.txt
+              feedback: 2
+            - run: |
+                cd ~/shell-lab/quotes
+                echo 'Price: $25' > price.txt
+              feedback: none
+            - run: |
+                cd ~/shell-lab/quotes
+                echo 'Price: $25 per month' > price.txt
+                echo 'Price: $25 per month' >> price.txt
+              feedback: none
+
+      - id: apostrophe
+        goal:
+          de: |
+            Schreibe den Satz `It's done.` als einzige Zeile in `quotes/status.txt`. Probiere es zuerst mit einfachen Anführungszeichen, `echo 'It's done.' > status.txt`, und lies, was die Shell anzeigt.
+          en: |
+            Write the sentence `It's done.` as the only line into `quotes/status.txt`. First try it with single quotes, `echo 'It's done.' > status.txt`, and read what the shell shows.
+        setup: |
+          d="$LL_HOME/shell-lab/quotes"
+          put_dir "$d"
+          remove "$d/status.txt"
+        objectives:
+          - text: { de: "`status.txt` enthält genau `It's done.`", en: "`status.txt` contains exactly `It's done.`" }
+            check: file_lines_are "$LL_HOME/shell-lab/quotes/status.txt" "It's done."
+        feedback:
+          - when: file_has_line "$LL_HOME/shell-lab/quotes/status.txt" "Its done."
+            de: "In `status.txt` fehlt der Apostroph: Dort steht `Its done.`."
+            en: "The apostrophe is missing in `status.txt`: it says `Its done.`."
+          - when: grep -qF -e "´" -e "’" "$LL_HOME/shell-lab/quotes/status.txt" 2>/dev/null
+            de: "In `status.txt` steht statt `'` ein anderes Zeichen, zum Beispiel der Akzent `´`. Für die Shell ist nur `'` ein Apostroph."
+            en: "`status.txt` contains another character instead of `'`, for example the accent `´`. For the shell, only `'` is an apostrophe."
+          - when: file_contains "$LL_HOME/shell-lab/quotes/status.txt" "It\\'s"
+            de: "In `status.txt` steht `It\\'s`: In `\"…\"` braucht `'` keinen Schutz, der Backslash davor bleibt als Zeichen stehen."
+            en: "`status.txt` says `It\\'s`: inside `\"…\"`, `'` needs no protection, and the backslash in front of it stays as a character."
+        hints:
+          - de: "Das `>` am Zeilenanfang heißt: Die Shell wartet auf das schließende `'`. Der Apostroph in `It's` hat die Anführung schon beendet. [[Ctrl+C]] bricht ab."
+            en: "The `>` at the start of the line means: the shell is waiting for the closing `'`. The apostrophe in `It's` has already ended the quote. [[Ctrl+C]] cancels."
+          - de: "In doppelten Anführungszeichen ist `'` ein ganz normales Zeichen. `\"` tippst du mit [[Shift+2]]."
+            en: "Inside double quotes `'` is a completely normal character. On a German keyboard you type `\"` with [[Shift+2]]."
+          - de: "`echo \"…\" > status.txt` – zwischen die doppelten Anführungszeichen kommt der Satz, genau wie er ist."
+            en: "`echo \"…\" > status.txt` – the sentence goes between the double quotes, exactly as it is."
+        solution:
+          commands: |
+            cd ~/shell-lab/quotes
+            echo "It's done." > status.txt
+          note:
+            de: |-
+              In `"…"` hat `'` keine Bedeutung. Ohne Anführungszeichen geht es mit Backslash: `echo It\'s done. > status.txt`.
+            en: |-
+              In `"…"`, `'` has no meaning. Without quotes it works with a backslash: `echo It\'s done. > status.txt`.
+        debrief:
+          de: |-
+            Ein `'` kann nie innerhalb von `'…'` stehen, auch nicht mit `\`. Namen wie `O'Brien` oder Sätze wie `Don't panic` gehören deshalb in `"…"`.
+          en: |-
+            A `'` can never stand inside `'…'`, not even with `\`. Names like `O'Brien` or sentences like `Don't panic` therefore belong in `"…"`.
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/quotes
+                echo "It's done." > status.txt
+            - run: |
+                echo It\'s done. > ~/shell-lab/quotes/status.txt
+            - run: cd ~/shell-lab/quotes && printf '%s\n' "It's done." > status.txt
+          fail:
+            - run: |
+                cd ~/shell-lab/quotes
+                echo "Its done." > status.txt
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/quotes
+                echo "It´s done." > status.txt
+              feedback: 1
+            - run: |
+                cd ~/shell-lab/quotes
+                echo "It\'s done." > status.txt
+              feedback: 2
+
+      - id: split
+        goal:
+          de: |
+            In `quotes` liegt die Datei `holiday photo.jpg`. Speichere ihren Namen in der Variable `photo` und kopiere sie mit `cp` und `$photo` nach `quotes/backup`. Lies die Meldungen genau.
+          en: |
+            There is a file `holiday photo.jpg` in `quotes`. Store its name in the variable `photo` and copy it with `cp` and `$photo` to `quotes/backup`. Read the messages carefully.
+        setup: |
+          d="$LL_HOME/shell-lab/quotes"
+          put_dir "$d"
+          remove "$d/holiday photo.jpg" "$d/photo.jpg" "$d/holiday"
+          empty_dir "$d/backup"
+          head -c 3000 /dev/urandom | put_file "$d/holiday photo.jpg"
+          head -c 2000 /dev/urandom | put_file "$d/photo.jpg"
+          state_set m09-photo "$(cksum < "$d/holiday photo.jpg")"
+        objectives:
+          - text: { de: "Eine Kopie von `holiday photo.jpg` liegt in `backup`", en: "A copy of `holiday photo.jpg` is in `backup`" }
+            check: |
+              q="$LL_HOME/shell-lab/quotes"
+              f="$q/backup/holiday photo.jpg"
+              [ -f "$q/holiday photo.jpg" ] && [ -f "$f" ] && [ "$(cksum < "$f")" = "$(state_get m09-photo)" ]
+          - text: { de: "Sonst liegt nichts in `backup`", en: "Nothing else is in `backup`" }
+            check: |
+              b="$LL_HOME/shell-lab/quotes/backup"
+              [ -d "$b" ] && [ -z "$(find "$b" -mindepth 1 -maxdepth 1 ! -name 'holiday photo.jpg')" ]
+        feedback:
+          - when: test -e "$LL_HOME/shell-lab/quotes/backup/photo.jpg"
+            de: "In `backup` liegt `photo.jpg` – eine ganz andere Datei. Die Shell hat den Wert von `$photo` an der Leerstelle in zwei Wörter geteilt."
+            en: "`backup` contains `photo.jpg` – a completely different file. The shell split the value of `$photo` into two words at the space."
+          - when: |
+              last_exit_is 127 && last_cmd_matches '^[[:space:]]*photo=holiday[[:space:]]'
+            de: "Die Shell meldet `photo.jpg: command not found`: Ohne Anführungszeichen endet der Wert am Leerzeichen, und `photo.jpg` gilt als Befehl."
+            en: "The shell reports `photo.jpg: command not found`: without quotes the value ends at the space, and `photo.jpg` counts as a command."
+          - when: |
+              f="$LL_HOME/shell-lab/quotes/backup/holiday photo.jpg"
+              [ -f "$f" ] && [ "$(cksum < "$f")" != "$(state_get m09-photo)" ]
+            de: "In `backup` liegt zwar `holiday photo.jpg`, aber mit anderem Inhalt als das Original."
+            en: "There is a `holiday photo.jpg` in `backup`, but its content differs from the original."
+          - when: |
+              q="$LL_HOME/shell-lab/quotes"
+              [ -f "$q/backup/holiday photo.jpg" ] && [ ! -e "$q/holiday photo.jpg" ]
+            de: "`holiday photo.jpg` liegt nur noch in `backup`: Die Datei wurde verschoben statt kopiert. *Aufgabe → Aufgabe neu vorbereiten* legt alles wieder an."
+            en: "`holiday photo.jpg` is only in `backup` now: the file was moved instead of copied. *Task → Re-prepare task* creates everything again."
+        hints:
+          - de: "Die Meldung `cp: cannot stat 'holiday'` zeigt: `cp` hat `holiday` und `photo.jpg` als zwei Namen bekommen. Schau mit `ls backup`, was dabei kopiert wurde."
+            en: "The message `cp: cannot stat 'holiday'` shows: `cp` got `holiday` and `photo.jpg` as two names. Look with `ls backup` at what was copied."
+          - de: "Doppelte Anführungszeichen halten den Wert zusammen – beim Anlegen der Variable und beim Benutzen. Eine falsche Kopie löschst du mit `rm`."
+            en: "Double quotes keep the value together – when you create the variable and when you use it. You delete a wrong copy with `rm`."
+          - de: "Beim Anlegen: `photo=\"…\"` mit dem ganzen Namen. Beim Benutzen: `cp \"$photo\" …` mit dem Ziel dahinter."
+            en: "When you create it: `photo=\"…\"` with the whole name. When you use it: `cp \"$photo\" …` with the target after it."
+        solution:
+          commands: |
+            cd ~/shell-lab/quotes
+            photo="holiday photo.jpg"
+            cp "$photo" backup/
+          note:
+            de: "Ohne Anführungszeichen wird aus `cp $photo backup/` der Befehl `cp holiday photo.jpg backup/` – drei Argumente statt zwei. Mit `\"$photo\"` bleibt der Name ein einziges Argument."
+            en: "Without quotes, `cp $photo backup/` becomes the command `cp holiday photo.jpg backup/` – three arguments instead of two. With `\"$photo\"` the name stays one single argument."
+        debrief:
+          de: "Darum gilt: Variablen immer in `\"…\"` schreiben – sonst kann ein Leerzeichen im Wert einen Befehl auf ganz andere Dateien lenken. Welche Wörter ein Befehl bekommt, zeigt die Shell nach `set -x`, hier `+ cp 'holiday photo.jpg' backup/`. `set +x` schaltet das wieder ab."
+          en: "That is why the rule is: always write variables in `\"…\"` – otherwise a space in the value can point a command at completely different files. The shell shows which words a command gets after `set -x`, here `+ cp 'holiday photo.jpg' backup/`. `set +x` switches this off again."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/quotes
+                photo="holiday photo.jpg"
+                cp "$photo" backup/
+            - run: |
+                photo='holiday photo.jpg'; cd ~/shell-lab/quotes && cp -- "$photo" backup/"$photo"
+            - run: |
+                photo=holiday\ photo.jpg
+                cp ~/shell-lab/quotes/"$photo" ~/shell-lab/quotes/backup
+            # backup is a link to a directory outside the home
+            - before: |
+                mkdir -p {home}/shell-lab/quotes /tmp/m09-backup && echo keep > /tmp/m09-backup/photo.jpg
+                rm -rf {home}/shell-lab/quotes/backup && ln -s /tmp/m09-backup {home}/shell-lab/quotes/backup
+              run: test -e /tmp/m09-backup/photo.jpg && cd ~/shell-lab/quotes && photo="holiday photo.jpg" && cp "$photo" backup/
+          fail:
+            - run: |
+                cd ~/shell-lab/quotes
+                photo="holiday photo.jpg"
+                cp $photo backup/
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/quotes
+                photo=holiday photo.jpg
+              feedback: 1
+            - run: touch ~/shell-lab/quotes/backup/"holiday photo.jpg"
+              feedback: 2
+            - run: |
+                cd ~/shell-lab/quotes
+                photo="holiday photo.jpg"
+                mv "$photo" backup/
+              feedback: 3
+
+      - id: odd-name
+        goal:
+          de: |
+            Lege in `quotes` eine leere Datei mit genau diesem Namen an: `deal $5 & "free".txt` – mit den Leerzeichen, dem Dollarzeichen, dem `&` und den doppelten Anführungszeichen.
+          en: |
+            Create an empty file in `quotes` with exactly this name: `deal $5 & "free".txt` – with the spaces, the dollar sign, the `&` and the double quotes.
+        setup: |
+          d="$LL_HOME/shell-lab/quotes"
+          put_dir "$d"
+          remove "$d"/*free* "$d/deal"
+        objectives:
+          - text: { de: "Die Datei `deal $5 & \"free\".txt` ist da", en: "The file `deal $5 & \"free\".txt` exists" }
+            check: |
+              test -f "$LL_HOME/shell-lab/quotes/"'deal $5 & "free".txt'
+        feedback:
+          - when: |
+              [ -n "$(find "$LL_HOME/shell-lab/quotes" -maxdepth 1 -name '*free*' ! -name 'deal $5 & "free".txt' 2>/dev/null)" ]
+            de: "In `quotes` liegt eine Datei, deren Name fast stimmt: Einige Zeichen fehlen oder sind anders."
+            en: "There is a file in `quotes` whose name is almost right: some characters are missing or different."
+          - when: test -e "$LL_HOME/shell-lab/quotes/deal"
+            de: "Es gibt eine Datei `deal`: Ohne Schutz hat die Shell die Zeile an den Leerzeichen getrennt, und `&` hat den Befehl dort beendet."
+            en: "There is a file `deal`: without protection the shell split the line at the spaces, and `&` ended the command there."
+        hints:
+          - de: "Vier Dinge brauchen Schutz: die Leerzeichen, `$`, `&` und `\"`. Welche Anführungszeichen lassen auch `$` in Ruhe?"
+            en: "Four things need protection: the spaces, `$`, `&` and `\"`. Which quotes leave `$` alone, too?"
+          - de: "In `'…'` bleibt alles wörtlich, auch `$` und `\"`. Prüfe das Ergebnis mit `ls`: Es zeigt den Namen in `'…'` an – diese äußeren Anführungszeichen gehören nicht zum Namen."
+            en: "In `'…'` everything stays literal, even `$` and `\"`. Check the result with `ls`: it shows the name in `'…'` – these outer quotes are not part of the name."
+          - de: "`touch '…'` – zwischen die einfachen Anführungszeichen kommt der ganze Name, Zeichen für Zeichen wie in der Aufgabe."
+            en: "`touch '…'` – the whole name goes between the single quotes, character by character as in the task."
+        solution:
+          commands: |
+            cd ~/shell-lab/quotes
+            touch 'deal $5 & "free".txt'
+          note:
+            de: |-
+              Alles zwischen `'…'` gehört zum Namen. Mit Backslashes geht es auch: `touch deal\ \$5\ \&\ \"free\".txt`.
+            en: |-
+              Everything between `'…'` is part of the name. It also works with backslashes: `touch deal\ \$5\ \&\ \"free\".txt`.
+        debrief:
+          de: "Solche Namen sind erlaubt, aber unpraktisch – jeder Befehl braucht dann Anführungszeichen. Für eigene Dateien sind Buchstaben, Ziffern, `-`, `_` und `.` die bessere Wahl."
+          en: "Such names are allowed but impractical – every command then needs quotes. For your own files, letters, digits, `-`, `_` and `.` are the better choice."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/quotes
+                touch 'deal $5 & "free".txt'
+            - run: |
+                cd ~/shell-lab/quotes
+                touch deal\ \$5\ \&\ \"free\".txt
+            - run: |
+                touch ~/shell-lab/quotes/"deal \$5 & \"free\".txt"
+          fail:
+            - run: |
+                cd ~/shell-lab/quotes
+                touch "deal $5 & "free".txt"
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/quotes
+                touch deal $5 & "free".txt
+                wait
+              feedback: 1
+            - run: |
+                cd ~/shell-lab/quotes
+                touch 'deal $5 & free.txt'
+              feedback: 0
+
+  # ---------------------------------------------------------------- 9.4 --
+  - id: substitution
+    title:
+      de: Befehlsausgaben und Rechnungen einsetzen
+      en: Inserting command output and calculations
+    explain:
+      de: |
+        Zwei weitere Erweiterungen setzen Ergebnisse in die Zeile ein:
+
+        - `$(Befehl)` – die Shell führt den Befehl zuerst aus und setzt seine **Ausgabe** ein (englisch *command substitution*).
+        - `$((Rechnung))` – die Shell **rechnet** mit ganzen Zahlen und setzt das Ergebnis ein (englisch *arithmetic expansion*).
+
+        ```
+        {user}@rootcamp:~$ echo "Today is $(date +%A)."
+        Today is Tuesday.
+        {user}@rootcamp:~$ echo "A day has $((24 * 60)) minutes."
+        A day has 1440 minutes.
+        ```
+
+        Beides funktioniert in jedem Befehl und auch in `"…"`, aber nicht in `'…'`. `date +%A` zeigt nur den Wochentag; alle Formate für `date +FORMAT` (Modul 4) stehen in `date --help`.
+      en: |
+        Two more expansions insert results into the line:
+
+        - `$(command)` – the shell runs the command first and inserts its **output** (*command substitution*).
+        - `$((calculation))` – the shell **calculates** with whole numbers and inserts the result (*arithmetic expansion*).
+
+        ```
+        {user}@rootcamp:~$ echo "Today is $(date +%A)."
+        Today is Tuesday.
+        {user}@rootcamp:~$ echo "A day has $((24 * 60)) minutes."
+        A day has 1440 minutes.
+        ```
+
+        Both work in every command and also inside `"…"`, but not inside `'…'`. `date +%A` only shows the day of the week; `date --help` lists all formats for `date +FORMAT` (module 4).
+    more:
+      de: |
+        **Nur ganze Zahlen:** `$((7 / 2))` ergibt `3`, der Rest fällt weg. Für Kommazahlen gibt es das Programm `bc`: `echo '7 / 2' | bc -l` ergibt `3.50000000000000000000`.
+
+        **Variablen in Rechnungen:** In `$(( ))` darfst du das `$` vor Variablen weglassen: `$((price * 2))`. Welche Rechenzeichen es gibt, zeigt `help let`.
+
+        **Teilen durch 0** meldet die Shell selbst:
+
+        ```
+        {user}@rootcamp:~$ echo $((10 / 0))
+        -bash: 10 / 0: division by 0 (error token is "0")
+        ```
+
+        **Zeilenumbrüche:** Die Shell entfernt Zeilenumbrüche am Ende einer eingesetzten Ausgabe. Ohne `"…"` werden auch die Umbrüche in der Mitte zu Leerzeichen: `echo $(ls)` schreibt alle Namen in eine Zeile.
+      en: |
+        **Whole numbers only:** `$((7 / 2))` gives `3`, the remainder is dropped. For decimals there is the program `bc`: `echo '7 / 2' | bc -l` gives `3.50000000000000000000`.
+
+        **Variables in calculations:** inside `$(( ))` you may leave out the `$` in front of variables: `$((price * 2))`. `help let` shows which operators exist.
+
+        **Division by 0** is reported by the shell itself:
+
+        ```
+        {user}@rootcamp:~$ echo $((10 / 0))
+        -bash: 10 / 0: division by 0 (error token is "0")
+        ```
+
+        **Line breaks:** the shell removes line breaks at the end of inserted output. Without `"…"`, line breaks in the middle become spaces, too: `echo $(ls)` writes all names on one line.
+    glossary:
+      - term: command substitution
+        de: "`$(Befehl)`: Die Shell führt den Befehl aus und setzt seine Ausgabe in die Zeile ein."
+        en: "`$(command)`: the shell runs the command and inserts its output into the line."
+      - term: arithmetic expansion
+        de: "`$((Rechnung))`: Die Shell rechnet mit ganzen Zahlen und setzt das Ergebnis ein, z. B. `$((6 * 7))`."
+        en: "`$((calculation))`: the shell calculates with whole numbers and inserts the result, e.g. `$((6 * 7))`."
+    reference:
+      - { cmd: "$(COMMAND)", de: "setzt die Ausgabe von COMMAND ein", en: "inserts the output of COMMAND" }
+      - { cmd: "$((EXPRESSION))", de: "rechnet mit ganzen Zahlen und setzt das Ergebnis ein", en: "calculates with whole numbers and inserts the result" }
+      - { cmd: "date +FORMAT", de: "Datum im eigenen Format, z. B. `+%A` für den Wochentag; alle Formate: `date --help`", en: "the date in your own format, e.g. `+%A` for the day of the week; all formats: `date --help`" }
+      - { cmd: "help let", de: "zeigt alle Rechenzeichen, die in `$(( ))` gehen", en: "shows all operators that work in `$(( ))`" }
+    setup: |
+      clear_dir "$LL_HOME/shell-lab/subst" || exit 1
+      guest_lists
+    tasks:
+      - id: guests
+        goal:
+          de: |
+            In `~/shell-lab/subst/guests.txt` steht ein Gast pro Zeile. Schreibe mit einem einzigen `echo`-Befehl die Zeile `Guests: N` in die Datei `subst/summary.txt`. Die Zahl N soll die Shell mit `$(wc -l < guests.txt)` einsetzen.
+          en: |
+            `~/shell-lab/subst/guests.txt` contains one guest per line. With one single `echo` command, write the line `Guests: N` into the file `subst/summary.txt`. The shell should insert the number N with `$(wc -l < guests.txt)`.
+        setup: |
+          put_dir "$LL_HOME/shell-lab/subst"
+          remove "$LL_HOME/shell-lab/subst/summary.txt"
+          guest_lists
+        objectives:
+          - text: { de: "`summary.txt` enthält nur die Zeile `Guests: N` mit der richtigen Zahl", en: "`summary.txt` contains only the line `Guests: N` with the right number" }
+            check: |
+              d="$LL_HOME/shell-lab/subst"
+              [ -f "$d/guests.txt" ] && file_lines_are "$d/summary.txt" "Guests: $(wc -l < "$d/guests.txt")"
+        feedback:
+          - when: |
+              file_matches "$LL_HOME/shell-lab/subst/summary.txt" '^Guests: [0-9]+ .*guests\.txt'
+            de: "In `summary.txt` steht hinter der Zahl noch der Dateiname: `wc -l DATEI` gibt beides aus."
+            en: "In `summary.txt` the file name follows the number: `wc -l FILE` prints both."
+          - when: file_contains "$LL_HOME/shell-lab/subst/summary.txt" '$('
+            de: "In der Datei steht `$(` als Text: In `'…'` setzt die Shell nichts ein."
+            en: "The file contains `$(` as text: inside `'…'` the shell inserts nothing."
+          - when: file_contains "$LL_HOME/shell-lab/subst/summary.txt" 'wc -l'
+            de: "In der Datei steht `wc -l` als Text: Ohne `$( )` führt die Shell den Befehl nicht aus."
+            en: "The file contains `wc -l` as text: without `$( )` the shell does not run the command."
+          - when: made_elsewhere summary.txt subst
+            de: "`summary.txt` ist entstanden, aber in deinem Arbeitsverzeichnis statt in `subst`."
+            en: "`summary.txt` was created, but in your working directory instead of in `subst`."
+        hints:
+          - de: "Probiere den Teil in der Klammer zuerst allein: `wc -l < guests.txt` gibt nur eine Zahl aus."
+            en: "Try the part in the brackets on its own first: `wc -l < guests.txt` prints just a number."
+          - de: "`echo \"Guests: $(…)\" > summary.txt` im Verzeichnis `subst` – in die Klammer kommt der Befehl, der die Zahl ausgibt. Prüfe danach mit `cat summary.txt`."
+            en: "`echo \"Guests: $(…)\" > summary.txt` in the directory `subst` – the command that prints the number goes into the brackets. Check with `cat summary.txt` afterwards."
+        solution:
+          commands: |
+            cd ~/shell-lab/subst
+            echo "Guests: $(wc -l < guests.txt)" > summary.txt
+          note:
+            de: "Die Shell führt zuerst `wc -l < guests.txt` aus, setzt die Zahl ein und startet dann `echo`. `>` leitet die Ausgabe in die Datei."
+            en: "The shell first runs `wc -l < guests.txt`, inserts the number and then starts `echo`. `>` redirects the output into the file."
+        debrief:
+          de: "Befehl ausführen, Ausgabe einsetzen, Umleitung vorbereiten – das alles erledigt die Shell, bevor `echo` startet. So entstehen Berichte mit echten, aktuellen Zahlen."
+          en: "Running the command, inserting its output, preparing the redirection – the shell does all of this before `echo` starts. That is how reports with real, current numbers are made."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/subst
+                echo "Guests: $(wc -l < guests.txt)" > summary.txt
+            - run: |
+                cd ~/shell-lab/subst && n=$(cat guests.txt | wc -l) && echo Guests: $n > summary.txt
+            - run: |
+                echo Guests: $(wc -l < ~/shell-lab/subst/guests.txt) > ~/shell-lab/subst/summary.txt
+            # ~/shell-lab/subst is a file
+            - before: |
+                mkdir -p {home}/shell-lab && rm -rf {home}/shell-lab/subst && echo junk > {home}/shell-lab/subst
+              run: |
+                cd ~/shell-lab/subst && echo "Guests: $(wc -l < guests.txt)" > summary.txt
+          fail:
+            - run: |
+                cd ~/shell-lab/subst
+                echo "Guests: $(wc -l guests.txt)" > summary.txt
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/subst
+                echo 'Guests: $(wc -l < guests.txt)' > summary.txt
+              feedback: 1
+            - run: |
+                cd ~/shell-lab/subst
+                echo "Guests: wc -l < guests.txt" > summary.txt
+              feedback: 2
+            - run: |
+                cd "$(mktemp -d)"
+                echo "Guests: $(wc -l < guests.txt)" > summary.txt
+              feedback: 3
+            - run: |
+                cd ~/shell-lab/subst
+                echo "Guests: $(wc -l < late-guests.txt)" > summary.txt
+              feedback: none
+
+      - id: backup-dir
+        goal:
+          de: |
+            Lege in `subst` ein Verzeichnis an, dessen Name aus `backup-` und dem heutigen Datum in der Form `JJJJ-MM-TT` besteht, zum Beispiel `backup-2026-12-15`. Das Datum soll `$(date …)` einsetzen. Das passende Format findest du in `date --help`.
+          en: |
+            Create a directory in `subst` whose name consists of `backup-` and today's date in the form `YYYY-MM-DD`, for example `backup-2026-12-15`. The date should be inserted by `$(date …)`. You find the right format in `date --help`.
+        setup: |
+          d="$LL_HOME/shell-lab/subst"
+          put_dir "$d"
+          remove "$d"/backup-* "$d/+%F"
+        objectives:
+          - text: { de: "In `subst` gibt es `backup-` mit dem heutigen Datum (JJJJ-MM-TT)", en: "There is `backup-` with today's date (YYYY-MM-DD) in `subst`" }
+            check: test -d "$LL_HOME/shell-lab/subst/backup-$(date +%F)"
+        feedback:
+          - when: |
+              [ -n "$(find "$LL_HOME/shell-lab/subst" -maxdepth 1 -name 'backup-*$(*' 2>/dev/null)" ]
+            de: "Der Name enthält `$(` als Text: In `'…'` setzt die Shell nichts ein."
+            en: "The name contains `$(` as text: inside `'…'` the shell inserts nothing."
+          - when: |
+              [ -n "$(find "$LL_HOME/shell-lab/subst" -maxdepth 1 -name 'backup-date*' 2>/dev/null)" ]
+            de: "Es gibt ein Verzeichnis `backup-date…`: Ohne `$( )` ist `date` nur ein Wort im Namen."
+            en: "There is a directory `backup-date…`: without `$( )`, `date` is just a word in the name."
+          - when: |
+              [ -n "$(find "$LL_HOME/shell-lab/subst" -maxdepth 1 -type d -name 'backup-*' ! -name "backup-$(date +%F)" 2>/dev/null)" ]
+            de: "Es gibt ein `backup-`-Verzeichnis mit einem anderen Datumsformat. Gesucht ist `JJJJ-MM-TT`, z. B. `2026-12-15`."
+            en: "There is a `backup-` directory with a different date format. `YYYY-MM-DD` is wanted, e.g. `2026-12-15`."
+          - when: |
+              t="backup-$(date +%F)"
+              for p in "${LL_CWD:-}" "$LL_HOME" "$LL_HOME/shell-lab"; do
+                [ -n "$p" ] && [ "$(realpath -m -- "$p")" != "$LL_HOME/shell-lab/subst" ] &&
+                  [ -d "$p/$t" ] && changed_since_task "$p/$t" && exit 0
+              done
+              exit 1
+            de: "Das Verzeichnis mit dem heutigen Datum ist entstanden, aber nicht in `subst`."
+            en: "The directory with today's date was created, but not in `subst`."
+        hints:
+          - de: "Erst das Datum allein: `date +%A` zeigt den Wochentag. Du brauchst ein anderes Format – mit Jahr, Monat und Tag."
+            en: "First the date on its own: `date +%A` shows the day of the week. You need another format – with year, month and day."
+          - de: "`date --help` listet alle Formate mit `%`. In `date --help | less` suchst du mit `/full date`. Probiere das Format zuerst mit `date +…` aus."
+            en: "`date --help` lists all formats with `%`. In `date --help | less` you search with `/full date`. Try the format with `date +…` first."
+          - de: "`mkdir backup-$(date +FORMAT)` im Verzeichnis `subst` – setze dein Format ein."
+            en: "`mkdir backup-$(date +FORMAT)` in the directory `subst` – put in your format."
+        solution:
+          commands: |
+            cd ~/shell-lab/subst
+            mkdir backup-$(date +%F)
+          note:
+            de: "`%F` steht für *full date*, also Jahr-Monat-Tag. Die Shell führt `date +%F` aus und hängt das Ergebnis an `backup-` an. `+%Y-%m-%d` ergibt dasselbe."
+            en: "`%F` stands for *full date*, that is year-month-day. The shell runs `date +%F` and appends the result to `backup-`. `+%Y-%m-%d` gives the same."
+        debrief:
+          de: "Namen mit Datum in der Form `JJJJ-MM-TT` haben einen Vorteil: Alphabetisch sortiert stehen sie auch zeitlich richtig. Darum nutzen Sicherungen und Protokolle oft dieses Format (ISO 8601)."
+          en: "Names with dates in the form `YYYY-MM-DD` have an advantage: sorted alphabetically, they are also in the right order in time. That is why backups and logs often use this format (ISO 8601)."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/subst
+                mkdir backup-$(date +%F)
+            - run: mkdir ~/shell-lab/subst/backup-$(date +%Y-%m-%d)
+            - run: cd ~/shell-lab/subst && mkdir "backup-$(date +%F)"
+          fail:
+            - run: |
+                cd ~/shell-lab/subst
+                mkdir 'backup-$(date +%F)'
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/subst
+                mkdir backup-date
+              feedback: 1
+            - run: |
+                cd ~/shell-lab/subst
+                mkdir backup-$(date +%d.%m.%Y)
+              feedback: 2
+            - run: |
+                cd "$(mktemp -d)"
+                mkdir backup-$(date +%F)
+              feedback: 3
+            # forgot subst/ in the path; before: no leftover from an earlier run
+            - before: rm -rf {home}/shell-lab/backup-*
+              run: mkdir ~/shell-lab/backup-$(date +%F)
+              feedback: 3
+
+      - id: seats
+        goal:
+          de: |
+            In `subst/cinema.txt` steht, wie viele Reihen ein Kinosaal hat und wie viele Plätze in jeder Reihe. Wie viele Plätze sind es insgesamt? Lass die Shell mit `echo $(( … * … ))` rechnen.
+          en: |
+            `subst/cinema.txt` says how many rows a cinema has and how many seats are in each row. How many seats are there in total? Let the shell calculate with `echo $(( … * … ))`.
+        setup: |
+          d="$LL_HOME/shell-lab/subst"
+          put_dir "$d"
+          r=$(rand_num 12 30)
+          s=$(rand_num 14 40)
+          printf 'rows: %s\nseats per row: %s\n' "$r" "$s" | put_file "$d/cinema.txt"
+          state_set m09-seats "$((r * s))"
+          state_set m09-seats-sum "$((r + s))"
+        objectives:
+          - text: { de: "Zahl aller Plätze", en: "Number of all seats" }
+            answer: true
+            check: answer_is_number "$(state_get m09-seats)"
+        feedback:
+          - when: answer_matches '\*'
+            de: "Das ist eine Rechnung, kein Ergebnis – ausrechnen soll sie die Shell."
+            en: "That is a calculation, not a result – the shell should work it out."
+          - when: answer_is_number "$(state_get m09-seats-sum)"
+            de: "Das ist die Summe der beiden Zahlen, nicht die Zahl aller Plätze."
+            en: "That is the sum of the two numbers, not the number of all seats."
+        hints:
+          - de: "`cat cinema.txt` zeigt die beiden Zahlen."
+            en: "`cat cinema.txt` shows the two numbers."
+          - de: "`echo $((REIHEN * PLÄTZE))` mit deinen Zahlen. In `$(( ))` ist `*` ein Rechenzeichen, und Leerzeichen sind erlaubt."
+            en: "`echo $((ROWS * SEATS))` with your numbers. Inside `$(( ))`, `*` is an operator, and spaces are allowed."
+        solution:
+          commands: |
+            cd ~/shell-lab/subst
+            cat cinema.txt
+            echo $((18 * 24))    # use your numbers
+          note:
+            de: "In `$(( ))` ist `*` kein Platzhalter, sondern „mal“. Die Shell rechnet und `echo` gibt nur das Ergebnis aus."
+            en: "Inside `$(( ))`, `*` is not a wildcard but \"times\". The shell calculates and `echo` only prints the result."
+        debrief:
+          de: "Mit Variablen geht es auch: Nach `rows=18` und `seats=24` ergibt `echo $((rows * seats))` dieselbe Zahl. In `$(( ))` darfst du das `$` vor Variablen sogar weglassen."
+          en: "It works with variables, too: after `rows=18` and `seats=24`, `echo $((rows * seats))` gives the same number. Inside `$(( ))` you may even leave out the `$` in front of variables."
+        tests:
+          pass:
+            - answer_cmd: "state_get m09-seats"
+            - run: cat ~/shell-lab/subst/cinema.txt
+              answer_cmd: |
+                f={home}/shell-lab/subst/cinema.txt
+                r=$(grep -o '[0-9]*' "$f" | head -n 1); s=$(grep -o '[0-9]*' "$f" | tail -n 1)
+                echo $((r * s))
+          fail:
+            - answer_cmd: |
+                f={home}/shell-lab/subst/cinema.txt
+                echo "$(grep -o '[0-9]*' "$f" | head -n 1) * $(grep -o '[0-9]*' "$f" | tail -n 1)"
+              feedback: 0
+            - answer_cmd: "state_get m09-seats-sum"
+              feedback: 1
+
+      - id: remainder
+        goal:
+          de: |
+            In `subst/eggs.txt` steht, wie viele Eier es gibt und wie viele in einen Karton passen. Wie viele Eier bleiben übrig, wenn du nur volle Kartons packst? Das passende Rechenzeichen findest du mit `help let`.
+          en: |
+            `subst/eggs.txt` says how many eggs there are and how many fit into one box. How many eggs are left over if you only pack full boxes? You find the right operator with `help let`.
+        setup: |
+          d="$LL_HOME/shell-lab/subst"
+          put_dir "$d"
+          b=$(rand_pick 6 10 12)
+          while :; do
+            e=$(rand_num 100 999)
+            [ $((e % b)) -ne 0 ] && [ $((e % b)) -ne $((e / b)) ] && break
+          done
+          printf 'eggs: %s\nper box: %s\n' "$e" "$b" | put_file "$d/eggs.txt"
+          state_set m09-eggs-left "$((e % b))"
+          state_set m09-eggs-boxes "$((e / b))"
+        objectives:
+          - text: { de: "Zahl der übrigen Eier", en: "Number of eggs left over" }
+            answer: true
+            check: answer_is_number "$(state_get m09-eggs-left)"
+        feedback:
+          - when: answer_is_number "$(state_get m09-eggs-boxes)"
+            de: "Das ist die Zahl der vollen Kartons. Gesucht ist, was danach übrig bleibt."
+            en: "That is the number of full boxes. What is left over after that is wanted."
+        hints:
+          - de: "`cat eggs.txt` zeigt die Zahlen. `$((EIER / PRO_KARTON))` ergibt nur die vollen Kartons, denn die Shell rechnet mit ganzen Zahlen."
+            en: "`cat eggs.txt` shows the numbers. `$((EGGS / PER_BOX))` only gives the full boxes, because the shell calculates with whole numbers."
+          - de: "`help let` listet alle Rechenzeichen, die in `$(( ))` gehen. Suche das Wort `remainder` (Rest)."
+            en: "`help let` lists all operators that work in `$(( ))`. Look for the word `remainder`."
+          - de: "`echo $((EIER ? PRO_KARTON))` – statt `?` das Rechenzeichen aus der Zeile mit `remainder`."
+            en: "`echo $((EGGS ? PER_BOX))` – instead of `?`, the operator from the line with `remainder`."
+        solution:
+          commands: |
+            cd ~/shell-lab/subst
+            cat eggs.txt
+            help let
+            echo $((437 % 12))    # use your numbers
+          note:
+            de: "`%` ist der Rest einer Division (englisch *remainder*, auch *modulo*). `help let` zeigt alle Rechenzeichen der Shell."
+            en: "`%` is the remainder of a division (also called *modulo*). `help let` shows all operators of the shell."
+        debrief:
+          de: "`%` braucht man öfter, als man denkt: Ist `$((n % 2))` gleich `0`, ist `n` gerade. Und `help` funktioniert für alle eingebauten Befehle der Shell (Modul 4)."
+          en: "You need `%` more often than you think: if `$((n % 2))` is `0`, `n` is even. And `help` works for all built-in commands of the shell (module 4)."
+        tests:
+          pass:
+            - answer_cmd: "state_get m09-eggs-left"
+            - run: help let > /dev/null
+              answer_cmd: |
+                f={home}/shell-lab/subst/eggs.txt
+                e=$(grep -o '[0-9]*' "$f" | head -n 1); b=$(grep -o '[0-9]*' "$f" | tail -n 1)
+                echo $((e % b))
+          fail:
+            - answer_cmd: |
+                f={home}/shell-lab/subst/eggs.txt
+                e=$(grep -o '[0-9]*' "$f" | head -n 1); b=$(grep -o '[0-9]*' "$f" | tail -n 1)
+                echo $((e / b))
+              feedback: 0
+            - answer: "0"
+              feedback: none
+
+      - id: total
+        goal:
+          de: |
+            Schreibe in `subst/total.txt` nur eine Zahl: wie viele Gäste in `guests.txt` und `late-guests.txt` zusammen stehen (ein Gast pro Zeile).
+          en: |
+            Write just one number into `subst/total.txt`: how many guests are in `guests.txt` and `late-guests.txt` together (one guest per line).
+        setup: |
+          put_dir "$LL_HOME/shell-lab/subst"
+          remove "$LL_HOME/shell-lab/subst/total.txt"
+          guest_lists
+        objectives:
+          - text: { de: "`total.txt` enthält die richtige Gesamtzahl", en: "`total.txt` contains the right total" }
+            check: |
+              d="$LL_HOME/shell-lab/subst"
+              [ -f "$d/guests.txt" ] && [ -f "$d/late-guests.txt" ] &&
+                [ "$(tr -d '[:space:]' < "$d/total.txt" 2>/dev/null)" = "$(( $(wc -l < "$d/guests.txt") + $(wc -l < "$d/late-guests.txt") ))" ]
+        feedback:
+          - when: file_matches "$LL_HOME/shell-lab/subst/total.txt" '[A-Za-z]'
+            de: "In `total.txt` steht Text, zum Beispiel Dateinamen, Namen von Gästen oder `total`. Gesucht ist nur eine Zahl."
+            en: "`total.txt` contains text, for example file names, names of guests or `total`. Only one number is wanted."
+          - when: |
+              d="$LL_HOME/shell-lab/subst"
+              t=$(tr -d '[:space:]' < "$d/total.txt" 2>/dev/null)
+              [ -n "$t" ] && { [ "$t" = "$(wc -l < "$d/guests.txt")" ] || [ "$t" = "$(wc -l < "$d/late-guests.txt")" ]; }
+            de: "Das ist nur die Zahl aus einer der beiden Dateien."
+            en: "That is only the number from one of the two files."
+        hints:
+          - de: "Zwei Dateien, eine Summe: Wie viele Zeilen hat jede Datei? (`wc -l < DATEI`)"
+            en: "Two files, one sum: how many lines does each file have? (`wc -l < FILE`)"
+          - de: "Du kannst zwei `$( )` in eine Rechnung `$(( … + … ))` setzen. Oder du zählst beide Dateien auf einmal – `cat` gibt auch mehrere Dateien hintereinander aus."
+            en: "You can put two `$( )` into one calculation `$(( … + … ))`. Or you count both files at once – `cat` also prints several files one after the other."
+          - de: "`echo $(( $(…) + $(…) )) > total.txt` – in jede `$( )` kommt der Zählbefehl für eine der beiden Dateien."
+            en: "`echo $(( $(…) + $(…) )) > total.txt` – each `$( )` gets the counting command for one of the two files."
+        solution:
+          commands: |
+            cd ~/shell-lab/subst
+            echo $(( $(wc -l < guests.txt) + $(wc -l < late-guests.txt) )) > total.txt
+          note:
+            de: "Die Shell setzt erst die beiden Zahlen ein und rechnet dann. Genauso richtig: `cat guests.txt late-guests.txt | wc -l > total.txt`."
+            en: "The shell first inserts the two numbers and then calculates. Just as correct: `cat guests.txt late-guests.txt | wc -l > total.txt`."
+        debrief:
+          de: "Zwei Wege, ein Ergebnis: rechnen in der Shell oder zusammenzählen mit einer Pipe. Bei vielen Dateien ist die Pipe einfacher; die Rechnung lohnt sich, wenn du mit den Zahlen weiterrechnest."
+          en: "Two ways, one result: calculating in the shell or counting together with a pipe. With many files the pipe is easier; the calculation pays off when you go on calculating with the numbers."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/subst
+                echo $(( $(wc -l < guests.txt) + $(wc -l < late-guests.txt) )) > total.txt
+            - run: |
+                cd ~/shell-lab/subst
+                cat guests.txt late-guests.txt | wc -l > total.txt
+            - run: |
+                a=$(cat ~/shell-lab/subst/guests.txt | wc -l)
+                b=$(cat ~/shell-lab/subst/late-guests.txt | wc -l)
+                echo $((a + b)) > ~/shell-lab/subst/total.txt
+          fail:
+            - run: |
+                cd ~/shell-lab/subst
+                wc -l guests.txt late-guests.txt > total.txt
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/subst
+                wc -l < guests.txt > total.txt
+              feedback: 1
+            - run: |
+                cd ~/shell-lab/subst
+                wc -l guests.txt late-guests.txt | tail -n 1 > total.txt
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/subst
+                cat guests.txt late-guests.txt > total.txt
+              feedback: 0
+
+  # ---------------------------------------------------------------- 9.5 --
+  - id: tricky-names
+    title:
+      de: Schwierige Dateinamen sicher behandeln
+      en: Handling tricky file names safely
+    explain:
+      de: |
+        Aus Modul 4 kennst du das Problem: Beginnt ein Dateiname mit `-`, hält das Programm ihn für Optionen. Für die Shell ist `-n` ein Wort wie jedes andere. Darum nützen auch Anführungszeichen nichts: Die Shell entfernt sie, und `cat "-n"` ist für `cat` dasselbe wie `cat -n`.
+
+        Tückisch wird es mit Platzhaltern. Auch `*` setzt solche Namen ein, ohne dass du sie tippst:
+
+        ```
+        {user}@rootcamp:~/shell-lab/names$ ls
+        -n  notes.txt  todo.txt
+        {user}@rootcamp:~/shell-lab/names$ echo cat *
+        cat -n notes.txt todo.txt
+        ```
+
+        Zwei Auswege funktionieren bei fast jedem Befehl, auch mit Platzhaltern:
+
+        - `--` beendet die Optionen: `cat -- *`
+        - `./` davor – dann beginnt kein Wort mehr mit `-`: `cat ./*`
+
+        Heißt eine Datei wirklich `*`, schützt du den Namen mit Anführungszeichen: `rm '*'` löscht nur sie, `rm *` alle Dateien.
+      en: |
+        You know the problem from module 4: if a file name starts with `-`, the program takes it for options. To the shell, `-n` is a word like any other. So quotes do not help either: the shell removes them, and `cat "-n"` is just `cat -n`.
+
+        It gets tricky with wildcards. `*` inserts such names, too, without you typing them:
+
+        ```
+        {user}@rootcamp:~/shell-lab/names$ ls
+        -n  notes.txt  todo.txt
+        {user}@rootcamp:~/shell-lab/names$ echo cat *
+        cat -n notes.txt todo.txt
+        ```
+
+        Two ways out work with almost every command, also with wildcards:
+
+        - `--` ends the options: `cat -- *`
+        - `./` in front – then no word starts with `-` any more: `cat ./*`
+
+        If a file is really called `*`, protect the name with quotes: `rm '*'` deletes only that file, `rm *` all files.
+    more:
+      de: |
+        **Warum hilft die Shell nicht?** Ob ein Wort eine Option ist, entscheidet erst das Programm – und das sieht nur Wörter, keine Dateien. Die Shell weiß nicht, welche Wörter ein Programm als Optionen liest.
+
+        **Auch `ls` fällt darauf herein:** `ls *` liest einen Namen wie `-rf` selbst als Optionen und zeigt diese Datei nicht an. Die ehrlichere Vorschau ist `echo`: Es gibt jedes Wort einfach aus.
+
+        **`rm *` und eine Datei `-rf`:** Die Shell macht aus `*` alle Namen, also auch `-rf`. `rm` liest das als Optionen und löscht auch Verzeichnisse samt Inhalt – ohne Rückfrage. Sicherer sind `rm ./*` oder `rm -- *`.
+
+        **Versteckte Dateien:** `*` passt nicht auf Namen mit `.` am Anfang, `.*` nur auf sie (Modul 5). Die Einträge `.` und `..` lässt bash dabei aus (seit Version 5.2). Mit `shopt -s dotglob` trifft `*` in dieser Shell auch versteckte Namen; `shopt -u dotglob` schaltet das wieder ab.
+      en: |
+        **Why doesn't the shell help?** Whether a word is an option is only decided by the program – and the program sees only words, not files. The shell does not know which words a program reads as options.
+
+        **`ls` falls for it, too:** `ls *` itself reads a name like `-rf` as options and does not show this file. The more honest preview is `echo`: it simply prints every word.
+
+        **`rm *` and a file `-rf`:** the shell turns `*` into all names, including `-rf`. `rm` reads it as options and also deletes directories with their contents – without asking. `rm ./*` or `rm -- *` are safer.
+
+        **Hidden files:** `*` does not match names that start with `.`, `.*` matches only them (module 5). bash leaves out the entries `.` and `..` (since version 5.2). With `shopt -s dotglob`, `*` also matches hidden names in this shell; `shopt -u dotglob` switches that off again.
+    reference:
+      - { cmd: "COMMAND ./*", de: "jeder eingesetzte Name beginnt mit `./` – keiner sieht wie eine Option aus", en: "every inserted name starts with `./` – none looks like an option" }
+      - { cmd: "COMMAND -- *", de: "`--` beendet die Optionen, auch vor einem Platzhalter", en: "`--` ends the options, also in front of a wildcard" }
+      - { cmd: "rm ./-NAME", de: "löscht eine Datei, deren Name mit `-` beginnt (auch `rm -- -NAME`)", en: "deletes a file whose name starts with `-` (also `rm -- -NAME`)" }
+      - { cmd: "rm '*'", de: "löscht nur die Datei, die wirklich `*` heißt", en: "deletes only the file that is really called `*`" }
+    setup: |
+      clear_dir "$LL_HOME/shell-lab/names"
+    tasks:
+      - id: star-dash
+        goal:
+          de: |
+            In `~/shell-lab/names/notes` liegen kurze Notizen. Zeige sie dort mit `cat *` alle hintereinander an. Zwei Dinge sind seltsam: Vor jeder Zeile steht eine Nummer, und eine Notiz fehlt. Welcher Code steht in der fehlenden Notiz?
+          en: |
+            There are short notes in `~/shell-lab/names/notes`. Show them all one after the other with `cat *` there. Two things are odd: there is a number in front of every line, and one note is missing. Which code is in the missing note?
+        setup: |
+          d="$LL_HOME/shell-lab/names/notes"
+          empty_dir "$d" || exit 1
+          others=""
+          for day in $(shuf -n 3 -e monday tuesday wednesday thursday friday); do
+            c=$(rand_code 6)
+            printf 'Note from %s\ncode: %s\n' "$day" "$c" | put_file "$d/$day.txt"
+            others="$others $c"
+          done
+          c=$(rand_code 6)
+          printf 'Saved under a strange name\ncode: %s\n' "$c" | put_file "$d/-n"
+          state_set m09-dash-code "$c"
+          state_set m09-dash-other "$others"
+        objectives:
+          - text: { de: "Code aus der fehlenden Notiz", en: "Code from the missing note" }
+            answer: true
+            check: |
+              c=$(state_get m09-dash-code)
+              [ -n "$c" ] && answer_is_i "$c" "code: $c"
+        feedback:
+          - when: |
+              for o in $(state_get m09-dash-other); do answer_is_i "$o" "code: $o" && exit 0; done
+              exit 1
+            de: "Diesen Code hat `cat *` angezeigt. Gesucht ist der Code aus der Notiz, die gefehlt hat."
+            en: "`cat *` showed this code. The code from the note that was missing is wanted."
+          - when: answer_is -n n "'-n'"
+            de: "Das ist der Name der fehlenden Notiz. Gesucht ist der Code, der darin steht."
+            en: "That is the name of the missing note. The code written in it is wanted."
+        hints:
+          - de: "Setz `echo` vor die Zeile: `echo cat *` zeigt, welche Wörter `cat` von der Shell bekommt. Eines davon sieht aus wie eine Option."
+            en: "Put `echo` in front of the line: `echo cat *` shows which words `cat` gets from the shell. One of them looks like an option."
+          - de: "Die Datei heißt `-n`. `cat` liest den Namen als Option `-n` (Zeilennummern, siehe `cat --help`) und zeigt die Datei darum nicht an. Aus Modul 4 kennst du zwei Wege, damit `cat` den Namen nicht als Option liest."
+            en: "The file is called `-n`. `cat` reads the name as the option `-n` (line numbers, see `cat --help`) and therefore does not show the file. You know two ways from module 4 to stop `cat` from reading the name as an option."
+          - de: "`cat <Muster>` – nimm das Muster aus der Erklärung, bei dem jeder Name mit `./` beginnt. `--` vor dem `*` geht auch."
+            en: "`cat <pattern>` – use the pattern from the explanation where every name starts with `./`. `--` in front of the `*` works, too."
+        solution:
+          commands: |
+            cd ~/shell-lab/names/notes
+            echo cat *
+            cat ./*
+          note:
+            de: "`echo cat *` zeigt: `cat` bekommt auch das Wort `-n` und liest es als Option (Zeilennummern). Mit `./*` beginnt jedes Wort mit `./`, also sieht keines wie eine Option aus. `cat -- *` und `cat ./-n` gehen genauso."
+            en: "`echo cat *` shows that `cat` also gets the word `-n` and reads it as an option (line numbers). With `./*` every word starts with `./`, so none looks like an option. `cat -- *` and `cat ./-n` work the same way."
+        debrief:
+          de: "Die Shell setzt für `*` jeden Namen ein, auch einen, der wie eine Option aussieht – und das Programm kann den Unterschied nicht erkennen. Gewöhne dir darum `./*` an, wenn du nicht weißt, welche Namen in einem Verzeichnis liegen. Bei `rm` ist das besonders wichtig."
+          en: "The shell inserts every name for `*`, even one that looks like an option – and the program cannot tell the difference. So get used to `./*` when you do not know which names are in a directory. With `rm` this is especially important."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/names/notes
+                cat ./*
+              answer_cmd: "state_get m09-dash-code"
+            - answer_cmd: "sed -n 's/^code: //p' {home}/shell-lab/names/notes/-n | tr 'A-Z' 'a-z'"
+            - run: cd ~/shell-lab/names/notes && cat -- -n
+              answer_cmd: "cd {home}/shell-lab/names/notes && cat -- -n | tail -n 1"
+          fail:
+            - run: |
+                cd ~/shell-lab/names/notes
+                cat *
+              answer_cmd: "state_get m09-dash-other | awk '{print $1}'"
+              feedback: 0
+            - answer: "-n"
+              feedback: 1
+            - answer: "1"
+              feedback: none
+
+      - id: remove-dash
+        goal:
+          de: |
+            Lösche die Datei `-draft.txt` in `~/shell-lab/names`. Probiere zuerst `rm "-draft.txt"` – mit Anführungszeichen – und lies die ganze Meldung.
+          en: |
+            Delete the file `-draft.txt` in `~/shell-lab/names`. First try `rm "-draft.txt"` – with quotes – and read the whole message.
+        setup: |
+          d="$LL_HOME/shell-lab/names"
+          put_dir "$d"
+          printf 'first draft\n' | put_file "$d/-draft.txt"
+          printf 'meeting on Friday\n' | ensure_file "$d/notes.txt"
+        objectives:
+          - text: { de: "`-draft.txt` ist gelöscht", en: "`-draft.txt` is deleted" }
+            check: |
+              [ -d "$LL_HOME/shell-lab/names" ] && [ ! -e "$LL_HOME/shell-lab/names/-draft.txt" ]
+          - text: { de: "`notes.txt` ist noch da", en: "`notes.txt` is still there" }
+            check: test -f "$LL_HOME/shell-lab/names/notes.txt"
+        feedback:
+          - when: |
+              [ ! -e "$LL_HOME/shell-lab/names/notes.txt" ]
+            de: "`notes.txt` fehlt – sie sollte bleiben. *Aufgabe → Aufgabe neu vorbereiten* legt die Dateien wieder an."
+            en: "`notes.txt` is missing – it should have stayed. *Task → Re-prepare task* creates the files again."
+        hints:
+          - de: "Die Meldung ist dieselbe wie ohne Anführungszeichen: Die Shell entfernt sie, bevor `rm` startet. Lies die zweite Zeile – sie beginnt mit `Try`."
+            en: "The message is the same as without quotes: the shell removes them before `rm` starts. Read the second line – it starts with `Try`."
+          - de: "`rm` schlägt selbst einen Befehl vor. `./` bedeutet „im aktuellen Verzeichnis“ – so beginnt der Name nicht mehr mit `-`. Mit `--` davor geht es auch (Modul 4)."
+            en: "`rm` suggests a command itself. `./` means \"in the current directory\" – that way the name no longer starts with `-`. It also works with `--` in front (module 4)."
+        solution:
+          commands: |
+            cd ~/shell-lab/names
+            rm "-draft.txt"
+            rm ./-draft.txt
+          note:
+            de: |-
+              `rm "-draft.txt"` meldet `rm: invalid option -- 'a'` – `-d` und `-r` kennt `rm` als Optionen, erst `a` nicht. Darunter steht `Try 'rm ./-draft.txt' to remove the file '-draft.txt'.` `rm -- -draft.txt` und `rm ~/shell-lab/names/-draft.txt` wirken genauso.
+            en: |-
+              `rm "-draft.txt"` reports `rm: invalid option -- 'a'` – `rm` knows `-d` and `-r` as options, only `a` is unknown. Below it is `Try 'rm ./-draft.txt' to remove the file '-draft.txt'.` `rm -- -draft.txt` and `rm ~/shell-lab/names/-draft.txt` have the same effect.
+        debrief:
+          de: "Anführungszeichen schützen Zeichen vor der Shell, nicht vor dem Programm: `rm` hat beide Male dasselbe Wort bekommen. Nicht jedes Programm ist so hilfsbereit wie `rm` – aber `--` und `./` funktionieren fast überall."
+          en: "Quotes protect characters from the shell, not from the program: `rm` got the same word both times. Not every program is as helpful as `rm` – but `--` and `./` work almost everywhere."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/names
+                rm ./-draft.txt
+            - run: |
+                cd ~/shell-lab/names && rm -- -draft.txt
+            - run: rm ~/shell-lab/names/-draft.txt
+            - run: cd ~/shell-lab/names && rm -v -- "-draft.txt"
+          fail:
+            - run: |
+                cd ~/shell-lab/names
+                rm "-draft.txt"
+              feedback: none
+            - run: |
+                cd ~/shell-lab/names
+                rm -- *
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/names
+                rm \-draft.txt
+              feedback: none
+
+      - id: star-file
+        goal:
+          de: |
+            In `names/stars` hat jemand aus Versehen eine Datei angelegt, die nur `*` heißt. Lösche genau diese Datei – die anderen müssen bleiben. Prüfe vorher mit `ls`, was deine Zeile trifft.
+          en: |
+            In `names/stars`, someone accidentally created a file that is just called `*`. Delete exactly this file – the others must stay. Check with `ls` first what your line matches.
+        setup: |
+          d="$LL_HOME/shell-lab/names/stars"
+          empty_dir "$d" || exit 1
+          for f in report.txt summary.txt data.csv '*'; do
+            printf 'some content\n' | put_file "$d/$f"
+          done
+        objectives:
+          - text: { de: "Die Datei `*` ist gelöscht", en: "The file `*` is deleted" }
+            check: |
+              [ -d "$LL_HOME/shell-lab/names/stars" ] && [ ! -e "$LL_HOME/shell-lab/names/stars/*" ]
+          - text: { de: "Die anderen Dateien sind noch da", en: "The other files are still there" }
+            check: |
+              s="$LL_HOME/shell-lab/names/stars"
+              test -f "$s/report.txt" && test -f "$s/summary.txt" && test -f "$s/data.csv"
+        feedback:
+          - when: |
+              s="$LL_HOME/shell-lab/names/stars"
+              ! { test -f "$s/report.txt" && test -f "$s/summary.txt" && test -f "$s/data.csv"; }
+            de: "Es fehlen Dateien, die bleiben sollten: Ohne Schutz passt `*` auf alle Namen. *Aufgabe → Aufgabe neu vorbereiten* legt sie wieder an."
+            en: "Files that should have stayed are missing: without protection, `*` matches all names. *Task → Re-prepare task* creates them again."
+        hints:
+          - de: "`ls -l *` zeigt alle Dateien – genau die würde `rm *` löschen. Wie verhinderst du, dass die Shell den Stern erweitert?"
+            en: "`ls -l *` shows all files – exactly those that `rm *` would delete. How do you stop the shell from expanding the star?"
+          - de: "In Anführungszeichen bleibt `*` ein normales Zeichen (Lektion 3). Zeigt `ls -l` mit deiner Schreibweise nur noch eine Datei, stimmt die Zeile."
+            en: "Inside quotes, `*` stays a normal character (lesson 3). If `ls -l` with your notation shows only one file, the line is right."
+          - de: "`ls -l '*'` zeigt nur die eine Datei. Dann dieselbe Schreibweise mit `rm`."
+            en: "`ls -l '*'` shows only that one file. Then use the same notation with `rm`."
+        solution:
+          commands: |
+            cd ~/shell-lab/names/stars
+            ls -l '*'
+            rm '*'
+          note:
+            de: |-
+              `'*'` schützt den Stern: `rm` bekommt den Namen `*` und löscht nur diese Datei. `rm \*` oder `rm "*"` wirken genauso.
+            en: |-
+              `'*'` protects the star: `rm` gets the name `*` and deletes only this file. `rm \*` or `rm "*"` have the same effect.
+        debrief:
+          de: "Hier entscheidet ein Paar Anführungszeichen zwischen einer Datei und allen Dateien. Darum vor jedem `rm` mit Sonderzeichen erst `ls` oder `echo` mit derselben Zeile."
+          en: "Here one pair of quotes decides between one file and all files. That is why, before every `rm` with special characters, you first run `ls` or `echo` with the same line."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/names/stars
+                rm '*'
+            - run: |
+                rm ~/shell-lab/names/stars/\*
+            - run: cd ~/shell-lab/names/stars && rm "*"
+            # stars is a link to a directory outside the home
+            - before: |
+                mkdir -p {home}/shell-lab/names /tmp/m09-stars && echo keep > /tmp/m09-stars/report.txt
+                rm -rf {home}/shell-lab/names/stars && ln -s /tmp/m09-stars {home}/shell-lab/names/stars
+              run: test -e /tmp/m09-stars/report.txt && cd ~/shell-lab/names/stars && rm -- '*'
+          fail:
+            - run: |
+                cd ~/shell-lab/names/stars
+                rm *
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/names/stars
+                ls -l '*'
+              feedback: none
+
+      - id: move-all
+        goal:
+          de: |
+            Wechsle nach `~/shell-lab/names/import`. Verschiebe von dort alle Dateien nach `names/sorted`. Am Ende soll `import` leer sein.
+          en: |
+            Change to `~/shell-lab/names/import`. From there, move all files to `names/sorted`. In the end `import` should be empty.
+        setup: |
+          d="$LL_HOME/shell-lab/names"
+          empty_dir "$d/import" || exit 1
+          empty_dir "$d/sorted" || exit 1
+          photos=$(shuf -n "$(rand_num 3 5)" -e beach.jpg city.jpg forest.jpg harbour.jpg lake.jpg market.jpg)
+          for f in $photos; do head -c 2000 /dev/urandom | put_file "$d/import/$f"; done
+          printf 'created by mistake\n' | put_file "$d/import/-f"
+          state_set m09-move "$(printf '%s\n' $photos -f)"
+        objectives:
+          - text: { de: "`import` ist leer", en: "`import` is empty" }
+            check: dir_entries_are "$LL_HOME/shell-lab/names/import"
+          - text: { de: "Alle Dateien liegen in `sorted`", en: "All files are in `sorted`" }
+            check: |
+              n="$LL_HOME/shell-lab/names/sorted"
+              while IFS= read -r f; do
+                [ -z "$f" ] || [ -f "$n/$f" ] || exit 1
+              done <<< "$(state_get m09-move)"
+        feedback:
+          - when: dir_entries_are "$LL_HOME/shell-lab/names/import" -f
+            de: "In `import` liegt noch die Datei `-f`: Die Shell hat sie mit `*` eingesetzt, und `mv` hat sie als Option gelesen."
+            en: "The file `-f` is still in `import`: the shell inserted it with `*`, and `mv` read it as an option."
+          - when: |
+              [ ! -e "$LL_HOME/shell-lab/names/import" ]
+            de: "`import` selbst ist weg. Nur die Dateien darin sollten umziehen."
+            en: "`import` itself is gone. Only the files inside it should have moved."
+        hints:
+          - de: "Prüfe nach dem Verschieben mit `ls -A`, ob `import` wirklich leer ist. Was zeigt `echo mv * ../sorted/`?"
+            en: "After moving, check with `ls -A` whether `import` is really empty. What does `echo mv * ../sorted/` show?"
+          - de: "Die Shell setzt für `*` auch den Namen `-f` ein. `mv` hält ihn für die Option `-f` (*force*) und verschiebt diese Datei nicht – ohne Meldung. Die Erklärung dieser Lektion zeigt zwei Wege, das zu verhindern."
+            en: "The shell also inserts the name `-f` for `*`. `mv` takes it for the option `-f` (*force*) and does not move this file – without any message. The explanation of this lesson shows two ways to prevent that."
+          - de: "`mv <Muster> ../sorted/` – nimm das Muster aus der Erklärung, bei dem jeder Name mit `./` beginnt. Prüfe danach mit `ls -A`."
+            en: "`mv <pattern> ../sorted/` – use the pattern from the explanation where every name starts with `./`. Check with `ls -A` afterwards."
+        solution:
+          commands: |
+            cd ~/shell-lab/names/import
+            echo mv ./* ../sorted/
+            mv ./* ../sorted/
+            ls -A
+          note:
+            de: "Mit `./*` beginnt jeder Name mit `./`, auch `./-f`. `mv -- * ../sorted/` geht genauso. Ohne beides steht in der Zeile auch das Wort `-f`, zum Beispiel `mv beach.jpg city.jpg -f forest.jpg ../sorted/`. `mv` liest es als Option, egal an welcher Stelle, und verschiebt nur die Fotos."
+            en: "With `./*` every name starts with `./`, including `./-f`. `mv -- * ../sorted/` works the same way. Without either, the line also contains the word `-f`, for example `mv beach.jpg city.jpg -f forest.jpg ../sorted/`. `mv` reads it as an option, no matter where it stands, and only moves the photos."
+        debrief:
+          de: "Das Gefährliche daran: Es gibt keine Fehlermeldung. Prüfe darum mit `ls -A`, ob `mv`, `cp` oder `rm` mit Platzhaltern wirklich alles erledigt haben. Von außen hätte auch `mv import/* sorted/` geklappt – dort beginnt jedes Wort mit `import/`."
+          en: "The dangerous part: there is no error message. So after `mv`, `cp` or `rm` with a wildcard, check with `ls -A` whether everything is really done. From outside, `mv import/* sorted/` would have worked, too – there every word starts with `import/`."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/names/import
+                mv ./* ../sorted/
+            - run: |
+                cd ~/shell-lab/names/import && mv -- * ../sorted/
+            - run: mv ~/shell-lab/names/import/* ~/shell-lab/names/sorted/
+            - run: |
+                cd ~/shell-lab/names/import
+                mv * ../sorted/
+                mv -- -f ~/shell-lab/names/sorted
+          fail:
+            - run: |
+                cd ~/shell-lab/names/import
+                mv * ../sorted/
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/names
+                mv import sorted/
+              feedback: 1
+            - run: |
+                cd ~/shell-lab/names/import
+                cp ./* ../sorted/
+              feedback: none
+
+  # ---------------------------------------------------------------- 9.6 --
+  - id: review
+    title:
+      de: "Wiederholung: Wie die Shell eine Zeile liest"
+      en: "Review: how the shell reads a line"
+    explain:
+      de: |
+        Hier mischst du dieses Modul mit früheren – mit weniger Anleitung. So bearbeitet die Shell eine Zeile, bevor der Befehl startet:
+
+        | Schritt | Beispiel |
+        |---|---|
+        | 1. Klammern | `{1..3}` wird zu `1 2 3` |
+        | 2. `~`, Variablen, Befehle, Rechnungen | `~`, `$USER`, `$(date +%F)`, `$((6 * 7))` |
+        | 3. Wörter trennen | eingesetzte Werte an Leerzeichen – nicht in `"…"` |
+        | 4. Platzhalter | `*.txt` wird zu passenden Namen |
+        | 5. Anführungszeichen entfernen | `"a b"` wird zu einem Argument `a b` |
+
+        Deine Werkzeuge: `echo` oder `ls` als Vorschau, `"$name"` statt `$name`, `--` oder `./` vor Namen mit `-`. Wenn du nicht weiterkommst: `--help`, `man` und `help`.
+      en: |
+        Here you mix this module with earlier ones – with less guidance. This is how the shell processes a line before the command starts:
+
+        | Step | Example |
+        |---|---|
+        | 1. Braces | `{1..3}` becomes `1 2 3` |
+        | 2. `~`, variables, commands, calculations | `~`, `$USER`, `$(date +%F)`, `$((6 * 7))` |
+        | 3. Word splitting | inserted values at spaces – not inside `"…"` |
+        | 4. Wildcards | `*.txt` becomes the matching names |
+        | 5. Quote removal | `"a b"` becomes one argument `a b` |
+
+        Your tools: `echo` or `ls` as a preview, `"$name"` instead of `$name`, `--` or `./` in front of names with `-`. If you get stuck: `--help`, `man` and `help`.
+    setup: |
+      clear_dir "$LL_HOME/shell-lab/review"
+    tasks:
+      - id: months
+        goal:
+          de: |
+            In `~/shell-lab/review/months` sollen genau zwölf Verzeichnisse liegen: `2026-01`, `2026-02` … `2026-12`. Schaffst du es mit einem einzigen Befehl?
+          en: |
+            There should be exactly twelve directories in `~/shell-lab/review/months`: `2026-01`, `2026-02` … `2026-12`. Can you do it with one single command?
+        setup: |
+          m="$LL_HOME/shell-lab/review/months"
+          put_dir "$LL_HOME/shell-lab/review"
+          # keep an existing months directory (a shell may be inside it), but empty it
+          if [ -d "$m" ] && [ ! -L "$m" ]; then empty_dir "$m"; else remove "$m"; fi
+        objectives:
+          - text: { de: "Genau die zwölf Verzeichnisse `2026-01` bis `2026-12`", en: "Exactly the twelve directories `2026-01` to `2026-12`" }
+            check: |
+              m="$LL_HOME/shell-lab/review/months"
+              dir_entries_are "$m" 2026-{01..12} || exit 1
+              for x in "$m"/2026-*; do [ -d "$x" ] && [ ! -L "$x" ] || exit 1; done
+        feedback:
+          - when: test -d "$LL_HOME/shell-lab/review/months/2026-1"
+            de: "Es gibt `2026-1` – gesucht sind zweistellige Monate wie `2026-01`."
+            en: "There is `2026-1` – two-digit months like `2026-01` are wanted."
+          - when: |
+              [ -n "$(find "$LL_HOME/shell-lab/review/months" -maxdepth 1 -name '*{*' 2>/dev/null)" ]
+            de: "Es gibt ein Verzeichnis mit `{` im Namen: In Anführungszeichen erweitert die Shell keine Klammern."
+            en: "There is a directory with `{` in its name: inside quotes the shell does not expand braces."
+        hints:
+          - de: "Klammern erzeugen Namensreihen (Modul 5). Prüfe mit `echo`, was herauskommt, bevor du `mkdir` nimmst. Fehlt ein Elternverzeichnis, hilft eine Option von `mkdir`."
+            en: "Braces produce series of names (module 5). Check with `echo` what comes out before you use `mkdir`. If a parent directory is missing, an option of `mkdir` helps."
+          - de: "Schreibst du die erste Zahl zweistellig, füllt bash alle Zahlen mit Nullen auf: `{01..12}`. `mkdir -p` legt auch `months` an. `{` und `}` tippst du mit [[AltGr+7]] und [[AltGr+0]]."
+            en: "If you write the first number with two digits, bash pads all numbers with zeros: `{01..12}`. `mkdir -p` creates `months` as well. On a German keyboard you type `{` and `}` with [[AltGr+7]] and [[AltGr+0]]."
+          - de: "`mkdir -p ~/shell-lab/review/months/2026-{<von>..<bis>}` – mit zweistelligen Zahlen."
+            en: "`mkdir -p ~/shell-lab/review/months/2026-{<from>..<to>}` – with two-digit numbers."
+        solution:
+          commands: |
+            mkdir -p ~/shell-lab/review/months/2026-{01..12}
+          note:
+            de: "`{01..12}` liefert `01 02 … 12`. Die Shell erweitert zuerst die Klammern, dann `~`; `mkdir` bekommt zwölf fertige Pfade. `-p` legt auch `months` an. Zwei Schritte gehen genauso: erst `mkdir ~/shell-lab/review/months`, dann die zwölf Verzeichnisse darin."
+            en: "`{01..12}` gives `01 02 … 12`. The shell expands the braces first, then `~`; `mkdir` gets twelve finished paths. `-p` also creates `months`. Two steps work just as well: first `mkdir ~/shell-lab/review/months`, then the twelve directories inside it."
+        debrief:
+          de: "Ohne die führende Null stünde `2026-10` alphabetisch vor `2026-2`. Mit zweistelligen Monaten stimmt die Reihenfolge – wie beim Datum `JJJJ-MM-TT`."
+          en: "Without the leading zero, `2026-10` would come before `2026-2` alphabetically. With two-digit months the order is right – as with the date `YYYY-MM-DD`."
+        tests:
+          pass:
+            - run: mkdir -p ~/shell-lab/review/months/2026-{01..12}
+            - run: |
+                mkdir -p ~/shell-lab/review/months
+                cd ~/shell-lab/review/months && mkdir 2026-0{1..9} 2026-1{0..2}
+            - run: for m in $(seq -w 1 12); do mkdir -p ~/shell-lab/review/months/2026-$m; done
+            # a file stands where the directory months belongs
+            - before: |
+                mkdir -p {home}/shell-lab/review && rm -rf {home}/shell-lab/review/months
+                echo junk > {home}/shell-lab/review/months
+              run: mkdir -p ~/shell-lab/review/months/2026-{01..12}
+          fail:
+            - run: mkdir -p ~/shell-lab/review/months/2026-{1..12}
+              feedback: 0
+            - run: mkdir -p ~/shell-lab/review/months/'2026-{01..12}'
+              feedback: 1
+            - run: mkdir -p ~/shell-lab/review/months/2026-{01..11}
+              feedback: none
+            - run: |
+                mkdir -p ~/shell-lab/review/months
+                touch ~/shell-lab/review/months/2026-{01..12}
+              feedback: none
+
+      - id: info-line
+        goal:
+          de: |
+            Schreibe in `review/info.txt` genau eine Zeile: `I am NAME, my home is HOME, today is DATE.` – mit deinem Benutzernamen, deinem Home-Verzeichnis und dem heutigen Datum als `JJJJ-MM-TT`. Die Shell soll die Werte einsetzen.
+          en: |
+            Write exactly one line into `review/info.txt`: `I am NAME, my home is HOME, today is DATE.` – with your user name, your home directory and today's date as `YYYY-MM-DD`. The shell should insert the values.
+        setup: |
+          put_dir "$LL_HOME/shell-lab/review"
+          remove "$LL_HOME/shell-lab/review/info.txt"
+        objectives:
+          - text: { de: "`info.txt` enthält die Zeile mit den echten Werten", en: "`info.txt` contains the line with the real values" }
+            check: |
+              file_lines_are "$LL_HOME/shell-lab/review/info.txt" "I am $LL_USER, my home is $LL_HOME, today is $(date +%F)."
+        feedback:
+          - when: grep -qF -e '$USER' -e '$HOME' -e '$(' "$LL_HOME/shell-lab/review/info.txt" 2>/dev/null
+            de: "In `info.txt` steht `$…` als Text: In `'…'` setzt die Shell nichts ein."
+            en: "`info.txt` contains `$…` as text: inside `'…'` the shell inserts nothing."
+          - when: file_contains "$LL_HOME/shell-lab/review/info.txt" '~'
+            de: "In `info.txt` steht `~` statt des Pfads: In Anführungszeichen ersetzt die Shell `~` nicht."
+            en: "`info.txt` contains `~` instead of the path: inside quotes the shell does not replace `~`."
+          - when: test -s "$LL_HOME/shell-lab/review/info.txt"
+            de: "Die Zeile in `info.txt` weicht noch ab – zum Beispiel bei einem Komma, dem Punkt am Ende oder dem Datumsformat."
+            en: "The line in `info.txt` is still different – for example in a comma, the full stop at the end or the date format."
+          - when: made_elsewhere info.txt review
+            de: "`info.txt` ist entstanden, aber in deinem Arbeitsverzeichnis statt in `review`."
+            en: "`info.txt` was created, but in your working directory instead of in `review`."
+        hints:
+          - de: "Drei Werte, drei Quellen: zwei Variablen, die die Shell schon kennt, und ein Befehl, dessen Ausgabe du einsetzt."
+            en: "Three values, three sources: two variables the shell already knows and a command whose output you insert."
+          - de: "`$USER`, `$HOME` und `$(date +%F)` – alles in `\"…\"`, denn in `'…'` setzt die Shell nichts ein. `>` schreibt in die Datei."
+            en: "`$USER`, `$HOME` and `$(date +%F)` – all inside `\"…\"`, because inside `'…'` the shell inserts nothing. `>` writes into the file."
+          - de: "`echo \"I am $USER, my home is …, today is ….\" > info.txt` – ergänze die beiden anderen Werte."
+            en: "`echo \"I am $USER, my home is …, today is ….\" > info.txt` – fill in the other two values."
+        solution:
+          commands: |
+            cd ~/shell-lab/review
+            echo "I am $USER, my home is $HOME, today is $(date +%F)." > info.txt
+          note:
+            de: "In doppelten Anführungszeichen setzt die Shell alle drei Werte ein und hält den Satz als ein Argument zusammen. Statt `$USER` ginge auch `$(whoami)` aus Modul 1."
+            en: "Inside double quotes the shell inserts all three values and keeps the sentence together as one argument. Instead of `$USER`, `$(whoami)` from module 1 would work, too."
+        debrief:
+          de: "Morgen ergibt derselbe Befehl eine andere Zeile – genau das ist der Sinn: Die Shell setzt die Werte erst beim Ausführen ein."
+          en: "Tomorrow the same command produces a different line – that is exactly the point: the shell inserts the values only when the line runs."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/review
+                echo "I am $USER, my home is $HOME, today is $(date +%F)." > info.txt
+            - run: |
+                printf 'I am %s, my home is %s, today is %s.\n' "$(whoami)" ~ "$(date +%Y-%m-%d)" > ~/shell-lab/review/info.txt
+            - run: echo I am $USER, my home is $HOME, today is $(date +%F). > ~/shell-lab/review/info.txt
+          fail:
+            - run: |
+                cd ~/shell-lab/review
+                echo 'I am $USER, my home is $HOME, today is $(date +%F).' > info.txt
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/review
+                echo "I am $USER, my home is ~, today is $(date +%F)." > info.txt
+              feedback: 1
+            - run: |
+                cd ~/shell-lab/review
+                echo "I am $USER, my home is $HOME, today is $(date)." > info.txt
+              feedback: 2
+            - run: |
+                cd ~/shell-lab
+                echo "I am $USER, my home is $HOME, today is $(date +%F)." > info.txt
+              feedback: 3
+
+      - id: cleanup
+        goal:
+          de: |
+            In `review/cleanup` liegen drei Dateien, die weg sollen: `-rf`, `*` und `old notes.txt`. Lösche genau diese drei. Alles andere muss bleiben – auch das Verzeichnis `keep` mit seinem Inhalt.
+          en: |
+            There are three files in `review/cleanup` that have to go: `-rf`, `*` and `old notes.txt`. Delete exactly these three. Everything else must stay – including the directory `keep` with its contents.
+        setup: |
+          c="$LL_HOME/shell-lab/review/cleanup"
+          empty_dir "$c" || exit 1
+          put_dir "$c/keep"
+          for f in -rf '*' 'old notes.txt' notes.txt old.txt plan.txt budget.csv; do
+            printf 'file %s\n' "$f" | put_file "$c/$f"
+          done
+          for f in contract.pdf photo.jpg; do
+            printf 'important\n' | put_file "$c/keep/$f"
+          done
+        objectives:
+          - text: { de: "`-rf`, `*` und `old notes.txt` sind gelöscht", en: "`-rf`, `*` and `old notes.txt` are deleted" }
+            check: |
+              c="$LL_HOME/shell-lab/review/cleanup"
+              [ -d "$c" ] && [ ! -e "$c/-rf" ] && [ ! -e "$c/*" ] && [ ! -e "$c/old notes.txt" ]
+          - text: { de: "Alles andere ist noch da, auch `keep` mit Inhalt", en: "Everything else is still there, including `keep` with its contents" }
+            check: |
+              c="$LL_HOME/shell-lab/review/cleanup"
+              for f in notes.txt old.txt plan.txt budget.csv keep/contract.pdf keep/photo.jpg; do
+                [ -f "$c/$f" ] || exit 1
+              done
+        feedback:
+          - when: |
+              c="$LL_HOME/shell-lab/review/cleanup"
+              [ ! -e "$c/notes.txt" ] || exit 1
+              for f in old.txt plan.txt budget.csv keep/contract.pdf keep/photo.jpg; do
+                [ -f "$c/$f" ] || exit 1
+              done
+            de: "`notes.txt` fehlt: Ohne Anführungszeichen ist `old notes.txt` für die Shell zwei Namen, `old` und `notes.txt`. *Aufgabe → Aufgabe neu vorbereiten* legt die Dateien wieder an."
+            en: "`notes.txt` is missing: without quotes, `old notes.txt` is two names for the shell, `old` and `notes.txt`. *Task → Re-prepare task* creates the files again."
+          - when: |
+              c="$LL_HOME/shell-lab/review/cleanup"
+              ! { [ -f "$c/keep/contract.pdf" ] && [ -f "$c/keep/photo.jpg" ]; }
+            de: "`keep` oder sein Inhalt fehlt: Ein `*` ohne Schutz hat auch `-rf` eingesetzt, und `rm` hat es als Optionen gelesen – dann löscht es auch Verzeichnisse. *Aufgabe → Aufgabe neu vorbereiten* legt alles wieder an."
+            en: "`keep` or its contents are missing: an unprotected `*` also inserted `-rf`, and `rm` read it as options – then it deletes directories, too. *Task → Re-prepare task* creates everything again."
+          - when: |
+              c="$LL_HOME/shell-lab/review/cleanup"
+              for f in notes.txt old.txt plan.txt budget.csv; do
+                [ -f "$c/$f" ] || exit 0
+              done
+              exit 1
+            de: "Es fehlen Dateien, die bleiben sollten: Ein `*` ohne Anführungszeichen trifft alle Namen. *Aufgabe → Aufgabe neu vorbereiten* legt die Dateien wieder an."
+            en: "Files that should have stayed are missing: a `*` without quotes matches all names. *Task → Re-prepare task* creates the files again."
+        hints:
+          - de: "Probiere deine Zeile zuerst mit `ls -l` statt `rm`. Zeigt `ls -l` genau diese drei Dateien und sonst nichts, stimmt die Schreibweise."
+            en: "Try your line with `ls -l` instead of `rm` first. If `ls -l` shows exactly these three files and nothing else, the notation is right."
+          - de: "Drei Fallen: ein Name mit `-` am Anfang (`--` oder `./`), ein `*` und ein Leerzeichen (beide: Anführungszeichen)."
+            en: "Three traps: a name with `-` at the start (`--` or `./`), a `*` and a space (both: quotes)."
+          - de: "`rm -- <Name1> <Name2> <Name3>` – `*` und `old notes.txt` jeweils in `'…'`."
+            en: "`rm -- <name1> <name2> <name3>` – `*` and `old notes.txt` each in `'…'`."
+        solution:
+          commands: |
+            cd ~/shell-lab/review/cleanup
+            ls -l -- -rf '*' 'old notes.txt'
+            rm -- -rf '*' 'old notes.txt'
+          note:
+            de: "`--` schützt `-rf`, die Anführungszeichen schützen `*` und das Leerzeichen. Genauso geht `rm ./-rf './*' './old notes.txt'`."
+            en: "`--` protects `-rf`, the quotes protect `*` and the space. `rm ./-rf './*' './old notes.txt'` works the same way."
+        debrief:
+          de: "Am gefährlichsten wäre `rm *` gewesen: Die Shell setzt dann auch `-rf` ein, und `rm` löscht `keep` samt Inhalt – ohne Rückfrage. `echo rm *` zeigt das vorher; `ls *` dagegen liest `-rf` selbst als Optionen und verschweigt die Datei."
+          en: "`rm *` would have been the most dangerous: the shell then also inserts `-rf`, and `rm` deletes `keep` with its contents – without asking. `echo rm *` shows this beforehand; `ls *`, on the other hand, reads `-rf` as options itself and hides the file."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/review/cleanup
+                rm -- -rf '*' 'old notes.txt'
+            - run: |
+                cd ~/shell-lab/review/cleanup
+                rm ./-rf ./\* ./old\ notes.txt
+            - run: |
+                rm ~/shell-lab/review/cleanup/-rf
+                rm ~/shell-lab/review/cleanup/"*" ~/shell-lab/review/cleanup/"old notes.txt"
+            # keep is a link to a directory outside the home
+            - before: |
+                mkdir -p {home}/shell-lab/review/cleanup /tmp/m09-keep && echo keep > /tmp/m09-keep/contract.pdf
+                rm -rf {home}/shell-lab/review/cleanup/keep && ln -s /tmp/m09-keep {home}/shell-lab/review/cleanup/keep
+              run: test -e /tmp/m09-keep/contract.pdf && cd ~/shell-lab/review/cleanup && rm -- -rf '*' 'old notes.txt'
+          fail:
+            - run: |
+                cd ~/shell-lab/review/cleanup
+                rm -- -rf '*' old notes.txt
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/review/cleanup
+                rm *
+              feedback: 1
+            - run: |
+                cd ~/shell-lab/review/cleanup
+                rm ./-rf ./* './old notes.txt'
+              feedback: 2
+            - run: |
+                cd ~/shell-lab/review/cleanup
+                rm -- '*' 'old notes.txt'
+              feedback: none
+
+      - id: best-score
+        goal:
+          de: |
+            In `review/scores.txt` steht eine Punktzahl pro Zeile. Schreibe in `review/best.txt` die Zeile `Best: N` mit der höchsten Punktzahl. Die Zahl soll die Shell aus der Datei ermitteln und einsetzen.
+          en: |
+            `review/scores.txt` contains one score per line. Write the line `Best: N` with the highest score into `review/best.txt`. The shell should work out the number from the file and insert it.
+        setup: |
+          d="$LL_HOME/shell-lab/review"
+          put_dir "$d"
+          remove "$d/best.txt"
+          { for i in $(seq 1 6); do rand_num 10 89; done; rand_num 90 99; rand_num 100 199; } | shuf | put_file "$d/scores.txt"
+        objectives:
+          - text: { de: "`best.txt` enthält `Best: N` mit der höchsten Zahl", en: "`best.txt` contains `Best: N` with the highest number" }
+            check: |
+              d="$LL_HOME/shell-lab/review"
+              [ -f "$d/scores.txt" ] && file_lines_are "$d/best.txt" "Best: $(sort -n "$d/scores.txt" | tail -n 1)"
+        feedback:
+          - when: |
+              d="$LL_HOME/shell-lab/review"
+              file_lines_are "$d/best.txt" "Best: $(sort "$d/scores.txt" | tail -n 1)"
+            de: "Das ist nicht die höchste Zahl: `sort` ohne `-n` sortiert wie Text, dann kommt `95` nach `150`."
+            en: "That is not the highest number: `sort` without `-n` sorts like text, so `95` comes after `150`."
+          - when: file_contains "$LL_HOME/shell-lab/review/best.txt" '$('
+            de: "In `best.txt` steht `$(` als Text: In `'…'` setzt die Shell nichts ein."
+            en: "`best.txt` contains `$(` as text: inside `'…'` the shell inserts nothing."
+        hints:
+          - de: "Zwei Teile: die höchste Zahl finden (Modul 8) und sie in eine Zeile einsetzen (Lektion 4). Löse zuerst den ersten Teil allein."
+            en: "Two parts: finding the highest number (module 8) and inserting it into a line (lesson 4). Solve the first part on its own first."
+          - de: "`sort -n` sortiert nach Zahlenwert, `tail -n 1` nimmt die letzte Zeile. Diese Pipe kommt in `$( )`. Das `|` tippst du mit [[AltGr+<]]."
+            en: "`sort -n` sorts by numeric value, `tail -n 1` takes the last line. This pipe goes into `$( )`. On a German keyboard, `|` is [[AltGr+<]]."
+          - de: "`echo \"Best: $(<deine Pipe>)\" > best.txt`"
+            en: "`echo \"Best: $(<your pipe>)\" > best.txt`"
+        solution:
+          commands: |
+            cd ~/shell-lab/review
+            echo "Best: $(sort -n scores.txt | tail -n 1)" > best.txt
+          note:
+            de: "In `$( )` darf eine ganze Pipe stehen. `sort -nr scores.txt | head -n 1` liefert dieselbe Zahl."
+            en: "A whole pipe may stand inside `$( )`. `sort -nr scores.txt | head -n 1` gives the same number."
+        debrief:
+          de: "Erst die Teile einzeln testen, dann zusammensetzen – so baust du auch lange Befehle sicher auf. `$( )` übernimmt die fertige Ausgabe der Pipe."
+          en: "Test the parts one by one first, then put them together – that is how you build long commands safely, too. `$( )` takes over the finished output of the pipe."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/review
+                echo "Best: $(sort -n scores.txt | tail -n 1)" > best.txt
+            - run: |
+                cd ~/shell-lab/review && best=$(sort -nr scores.txt | head -n 1) && echo "Best: $best" > best.txt
+            - run: |
+                echo Best: $(sort -n ~/shell-lab/review/scores.txt | tail -n 1) > ~/shell-lab/review/best.txt
+          fail:
+            - run: |
+                cd ~/shell-lab/review
+                echo "Best: $(sort scores.txt | tail -n 1)" > best.txt
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/review
+                echo 'Best: $(sort -n scores.txt | tail -n 1)' > best.txt
+              feedback: 1
+            - run: |
+                cd ~/shell-lab/review
+                echo "Best: $(sort -n scores.txt | head -n 1)" > best.txt
+              feedback: none
+
+      - id: delete-listed
+        goal:
+          de: |
+            In `review/delete.txt` steht der Name einer Datei, die weg soll. Lösche genau diese Datei aus `review/files`. Die Shell soll den Namen aus `delete.txt` einsetzen – tippe ihn nicht ab.
+          en: |
+            `review/delete.txt` contains the name of a file that has to go. Delete exactly this file from `review/files`. The shell should insert the name from `delete.txt` – do not type it yourself.
+        setup: |
+          d="$LL_HOME/shell-lab/review"
+          remove "$d/delete.txt"
+          empty_dir "$d/files" || exit 1
+          target=$(rand_pick "old report.txt" "draft plan.txt" "copy invoice.pdf" "final budget.csv")
+          for f in "$target" "${target%% *}" "${target#* }" notes.txt photo.jpg; do
+            printf 'file %s\n' "$f" | put_file "$d/files/$f"
+          done
+          printf '%s\n' "$target" | put_file "$d/delete.txt"
+          state_set m09-delete "$target"
+        objectives:
+          - text: { de: "Die Datei aus `delete.txt` ist gelöscht", en: "The file from `delete.txt` is deleted" }
+            check: |
+              t=$(state_get m09-delete)
+              f="$LL_HOME/shell-lab/review/files"
+              [ -n "$t" ] && [ -d "$f" ] && [ ! -e "$f/$t" ]
+          - text: { de: "Alle anderen Dateien in `files` sind noch da", en: "All other files in `files` are still there" }
+            check: |
+              t=$(state_get m09-delete)
+              for f in "${t%% *}" "${t#* }" notes.txt photo.jpg; do
+                [ -f "$LL_HOME/shell-lab/review/files/$f" ] || exit 1
+              done
+        feedback:
+          - when: |
+              t=$(state_get m09-delete)
+              f="$LL_HOME/shell-lab/review/files"
+              [ -n "$t" ] && [ -e "$f/$t" ] && { [ ! -e "$f/${t%% *}" ] || [ ! -e "$f/${t#* }" ]; }
+            de: "Die Datei aus `delete.txt` ist noch da, dafür fehlt eine andere: Die Shell hat den eingesetzten Namen am Leerzeichen in zwei Wörter geteilt. *Aufgabe → Aufgabe neu vorbereiten* legt die Dateien wieder an."
+            en: "The file from `delete.txt` is still there, but another one is missing: the shell split the inserted name into two words at the space. *Task → Re-prepare task* creates the files again."
+          - when: |
+              t=$(state_get m09-delete)
+              for f in "${t%% *}" "${t#* }" notes.txt photo.jpg; do
+                [ -f "$LL_HOME/shell-lab/review/files/$f" ] || exit 0
+              done
+              exit 1
+            de: "Es fehlen Dateien, die bleiben sollten. *Aufgabe → Aufgabe neu vorbereiten* legt sie wieder an."
+            en: "Files that should have stayed are missing. *Task → Re-prepare task* creates them again."
+        hints:
+          - de: "`cat delete.txt` zeigt den Namen, `$( )` setzt die Ausgabe eines Befehls ein. Probiere die Zeile zuerst mit `ls -l` statt `rm`: Zeigt `ls -l` genau eine Datei, stimmt sie."
+            en: "`cat delete.txt` shows the name, `$( )` inserts the output of a command. Try the line with `ls -l` instead of `rm` first: if `ls -l` shows exactly one file, it is right."
+          - de: "Der Name enthält ein Leerzeichen. Eingesetzte Werte trennt die Shell an Leerzeichen in Wörter – außer in `\"…\"` (Lektion 3)."
+            en: "The name contains a space. The shell splits inserted values into words at spaces – except inside `\"…\"` (lesson 3)."
+          - de: "Im Verzeichnis `review`: `rm \"files/$(…)\"` – in die Klammer gehört der Befehl, der den Namen ausgibt."
+            en: "In the directory `review`: `rm \"files/$(…)\"` – the command that prints the name goes into the brackets."
+        solution:
+          commands: |
+            cd ~/shell-lab/review
+            ls -l "files/$(cat delete.txt)"
+            rm "files/$(cat delete.txt)"
+          note:
+            de: "Die Shell führt `cat delete.txt` aus und setzt den Namen ein. Die Anführungszeichen halten ihn als ein Argument zusammen. Mit einer Variable geht es genauso: `name=$(cat delete.txt)` und dann `rm \"files/$name\"`."
+            en: "The shell runs `cat delete.txt` and inserts the name. The quotes keep it together as one argument. It works the same way with a variable: `name=$(cat delete.txt)` and then `rm \"files/$name\"`."
+        debrief:
+          de: "Ohne Anführungszeichen wäre der Name zu zwei Wörtern geworden – und `rm` hätte andere Dateien gelöscht, je nach Verzeichnis sogar ohne Fehlermeldung. Für `$( )` gilt darum dasselbe wie für Variablen: immer in `\"…\"`."
+          en: "Without quotes the name would have become two words – and `rm` would have deleted other files, depending on the directory even without an error message. So the same rule applies to `$( )` as to variables: always inside `\"…\"`."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/review
+                rm "files/$(cat delete.txt)"
+            - run: |
+                cd ~/shell-lab/review/files && name=$(cat ../delete.txt) && rm -- "$name"
+            - run: |
+                cd ~/shell-lab/review/files && xargs -d '\n' rm < ../delete.txt
+          fail:
+            - run: |
+                cd ~/shell-lab/review/files
+                rm $(cat ../delete.txt)
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/review
+                rm files/$(cat delete.txt)
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/review
+                rm files/*
+              feedback: 1
+
+      - id: backup-log
+        goal:
+          de: |
+            In `review/backup.log` steht für jede Sicherung eine Zeile. Hänge eine neue Zeile an: das heutige Datum als `JJJJ-MM-TT`, dann ` backup done`. Die alten Zeilen müssen bleiben.
+          en: |
+            `review/backup.log` has one line for every backup. Append a new line: today's date as `YYYY-MM-DD`, then ` backup done`. The old lines must stay.
+        setup: |
+          d="$LL_HOME/shell-lab/review"
+          put_dir "$d"
+          remove "$d/backup.log"
+          for i in 3 2 1; do
+            printf '%s backup done\n' "$(date -d "-$((i * 7)) days" +%F)"
+          done | put_file "$d/backup.log"
+          state_set m09-log-old "$(cat "$d/backup.log")"
+        objectives:
+          - text: { de: "Die alten Zeilen sind noch da", en: "The old lines are still there" }
+            check: |
+              [ "$(head -n 3 "$LL_HOME/shell-lab/review/backup.log" 2>/dev/null)" = "$(state_get m09-log-old)" ]
+          - text: { de: "Die letzte Zeile ist `JJJJ-MM-TT backup done` mit dem heutigen Datum", en: "The last line is `YYYY-MM-DD backup done` with today's date" }
+            check: |
+              f="$LL_HOME/shell-lab/review/backup.log"
+              [ "$(tail -n 1 "$f" 2>/dev/null)" = "$(date +%F) backup done" ] && [ "$(wc -l < "$f")" -ge 4 ]
+        feedback:
+          - when: |
+              [ "$(cat "$LL_HOME/shell-lab/review/backup.log" 2>/dev/null)" = "$(date +%F) backup done" ]
+            de: "In `backup.log` steht nur noch die neue Zeile: `>` hat die Datei überschrieben. *Aufgabe → Aufgabe neu vorbereiten* stellt sie wieder her."
+            en: "`backup.log` now contains only the new line: `>` has overwritten the file. *Task → Re-prepare task* restores it."
+          - when: |
+              f="$LL_HOME/shell-lab/review/backup.log"
+              l=$(tail -n 1 "$f" 2>/dev/null)
+              [ "$(wc -l < "$f")" -ge 4 ] && [ "${l% backup done}" != "$l" ] && [ "$l" != "$(date +%F) backup done" ]
+            de: "Die letzte Zeile endet mit `backup done`, aber der Anfang stimmt noch nicht: Gesucht ist das heutige Datum als `JJJJ-MM-TT`, dann ein Leerzeichen."
+            en: "The last line ends with `backup done`, but its beginning is not right yet: today's date as `YYYY-MM-DD` is wanted, then one space."
+        hints:
+          - de: "Welches Umleitungszeichen hängt an, statt zu überschreiben? (Modul 7)"
+            en: "Which redirection symbol appends instead of overwriting? (module 7)"
+          - de: "`>>` hängt an. Das Datum setzt `$(date +%F)` ein – probiere die Zeile zuerst ohne Umleitung aus."
+            en: "`>>` appends. `$(date +%F)` inserts the date – try the line without the redirection first."
+          - de: "`echo \"… backup done\" >> backup.log` – vorne setzt `$( )` das Datum ein."
+            en: "`echo \"… backup done\" >> backup.log` – at the front, `$( )` inserts the date."
+        solution:
+          commands: |
+            cd ~/shell-lab/review
+            echo "$(date +%F) backup done" >> backup.log
+          note:
+            de: "`>>` hängt die Zeile ans Ende an. Mit `>` wären die alten Zeilen weg. `… | tee -a backup.log` hängt ebenfalls an."
+            en: "`>>` appends the line at the end. With `>` the old lines would be gone. `… | tee -a backup.log` appends as well."
+        debrief:
+          de: "Genau so schreiben Sicherungsskripte ihr Protokoll: eine Zeile pro Lauf, mit dem Datum vorne. In den Modulen 16 und 22 baust du so etwas selbst."
+          en: "This is exactly how backup scripts write their log: one line per run, with the date at the front. In modules 16 and 22 you build something like this yourself."
+        tests:
+          pass:
+            - run: |
+                cd ~/shell-lab/review
+                echo "$(date +%F) backup done" >> backup.log
+            - run: |
+                echo $(date +%Y-%m-%d) backup done | tee -a ~/shell-lab/review/backup.log
+            - run: date '+%F backup done' >> ~/shell-lab/review/backup.log
+          fail:
+            - run: |
+                cd ~/shell-lab/review
+                echo "$(date +%F) backup done" > backup.log
+              feedback: 0
+            - run: |
+                cd ~/shell-lab/review
+                echo "$(date) backup done" >> backup.log
+              feedback: 1
+            - run: |
+                cd ~/shell-lab/review
+                echo "$(date +%F) backup" >> backup.log
+              feedback: none

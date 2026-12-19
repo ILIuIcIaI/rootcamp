@@ -1,0 +1,2479 @@
+id: navigation
+title:
+  de: Im Dateisystem bewegen
+  en: Finding your way around
+description:
+  de: Den Verzeichnisbaum verstehen, mit absoluten und relativen Pfaden überallhin gelangen, versteckte Dateien und Einzelheiten zu Dateien anzeigen und Namen mit Leerzeichen benutzen.
+  en: Understand the directory tree, get anywhere with absolute and relative paths, show hidden files and details of files, and use names with spaces.
+
+functions: |
+  # The campus, the practice tree of this module. Every lesson setup calls
+  # campus_tree, because a learner may start with any lesson. What is
+  # already right stays as it is (files keep their times); a file or link
+  # where a directory belongs is moved aside, a changed file is written anew.
+  campus_tree() {
+    local c="$LL_HOME/campus" x
+    ensure_dir "$c" "$c/administration" "$c/administration/examination-office" \
+      "$c/administration/examination-office/certificates" "$c/administration/student-office" \
+      "$c/cafeteria" "$c/cafeteria/kitchen" "$c/dorms" "$c"/dorms/room-10{1,2,3,4} \
+      "$c/lecture-halls" "$c"/lecture-halls/hall-{a,b,c,d,e} \
+      "$c/library" "$c"/library/{archive,books,reading-room} \
+      "$c/sports" "$c"/sports/{field,gym,gym/storage,pool,pool/changing-room} || return 1
+    printf 'Monday: lentil soup\nTuesday: pasta\nWednesday: vegetable curry\nThursday: fish and chips\nFriday: pizza\n' |
+      ensure_file "$c/cafeteria/menu.txt" || return 1
+    printf 'Monday to Friday: 11:30 to 14:30\n' | ensure_file "$c/cafeteria/opening-hours.txt" || return 1
+    for x in a b c d e; do
+      printf 'Lectures in hall %s: Monday to Friday, 08:00 to 18:00\n' "$x" |
+        ensure_file "$c/lecture-halls/hall-$x/timetable.txt" || return 1
+    done
+    for x in databases linux-basics networking operating-systems security shell-scripts; do
+      printf 'Library book: %s\n' "$x" | ensure_file "$c/library/books/$x.txt" || return 1
+    done
+    printf 'Gym: Monday to Saturday, 07:00 to 22:00\n' | ensure_file "$c/sports/gym/opening-hours.txt" || return 1
+    printf 'No running. No diving in the shallow end.\n' | ensure_file "$c/sports/pool/rules.txt"
+  }
+
+  # remove_all DIR NAME...   moves everything called NAME below DIR aside
+  # (for practice files that a setup puts in a new place each time)
+  remove_all() {
+    local d=$1 n x expr=(); shift
+    for n in "$@"; do expr+=(-o -name "$n"); done
+    while IFS= read -r -d '' x; do remove "$x" || return 1
+    done < <(find "$d" -mindepth 1 \( "${expr[@]:1}" \) -prune -print0 2>/dev/null)
+  }
+
+  # rand_day FROM TO   a random day between the years FROM and TO, 10:00
+  # (for touch -d; never near the turn of a year)
+  rand_day() { printf '%04d-%02d-%02d 10:00' "$(rand_num "$1" "$2")" "$(rand_num 1 12)" "$(rand_num 2 28)"; }
+
+  # cd_target   prints the path that the learner's last command gave to cd,
+  # as far as it can be read without running anything (cd a\ b, cd "a b",
+  # cd 'a b', cd ~/x; relative to LL_CWD). Fails if the last command was no
+  # cd with an argument.
+  cd_target() {
+    local a q=
+    [[ "${LL_LAST_CMD:-}" =~ ^[[:space:]]*cd[[:space:]]+(.*[^[:space:]])[[:space:]]*$ ]] || return 1
+    a=${BASH_REMATCH[1]}
+    if [[ ${#a} -ge 2 && ( "$a" == \"*\" || "$a" == \'*\' ) ]]; then a=${a:1:${#a}-2}; q=1
+    else a=${a//\\ / }; fi
+    if [ -z "$q" ] && [[ "$a" == '~' || "$a" == '~/'* ]]; then a=$LL_HOME${a#'~'}; fi
+    [[ "$a" == /* ]] || a=${LL_CWD:-/}/$a
+    while [[ "$a" == */ && "$a" != / ]]; do a=${a%/}; done
+    printf '%s\n' "$a"
+  }
+
+  # cd_into_file   the learner's last cd failed because its target is a file
+  cd_into_file() { local t; last_exit_is 1 && t=$(cd_target) && [ -f "$t" ]; }
+
+  # cd_wrong_case PATH   the learner's last cd failed, and its target differs
+  # from PATH only in upper and lower case (cd Campus instead of cd campus)
+  cd_wrong_case() {
+    local t; last_exit_is 1 && t=$(cd_target) && [ "$t" != "$1" ] && [ "${t,,}" = "${1,,}" ]
+  }
+
+  # newest_in DIR / oldest_in DIR   the name of the newest / oldest entry
+  # of DIR, by the time of the last change (as ls -t sorts)
+  newest_in() { ls -t -- "$1" | head -n 1; }
+  oldest_in() { ls -tr -- "$1" | head -n 1; }
+
+  # answer_is_name NAME   the answer is NAME, with or without its extension
+  # ("exam-law.pdf" or "exam-law")
+  answer_is_name() { [ -n "$1" ] && answer_is "$1" "${1%.*}"; }
+
+  # size_answer   the answer as a size in the form ls -lh writes it
+  # ("1,6 GB" -> "1.6G")
+  size_answer() { answer | tr -d ' ' | tr ',' '.' | tr '[:lower:]' '[:upper:]' | sed 's/I\?B$//'; }
+
+  # lh_size FILE   the size of FILE as ls -lh shows it ("1.6G")
+  lh_size() { ls -lh -- "$1" | awk '{print $5}'; }
+
+  # hidden_count DIR   the number of hidden entries in DIR, without . and ..
+  hidden_count() { ls -A -- "$1" | grep -c '^\.'; }
+
+  # answer_is_count N   the answer is the number N, maybe with one word
+  # after it ("7", "7 Dateien", "101 Byte")
+  answer_is_count() {
+    local a; a=$(answer)
+    [[ "$a" =~ ^([0-9]+)[[:space:]]*([[:alpha:]]+)?$ ]] && [ "$((10#${BASH_REMATCH[1]}))" -eq "$((10#$1))" ]
+  }
+
+  # year_of PATH   the year of the last change of PATH (as ls -l shows it)
+  year_of() { stat -c %y -- "$1" | cut -c1-4; }
+
+  # answer_is_year PATH   the answer is the year of the last change of PATH,
+  # alone or with the date in front as ls -l shows it ("May 9 2013")
+  answer_is_year() {
+    local y; y=$(year_of "$1")
+    answer_is_number "$y" || answer_matches_i "^[a-z]{3} [0-9]{1,2} $y$"
+  }
+
+  # answer_is_inner_year DIR   the answer is the year of an entry in DIR,
+  # but not the year of DIR itself (ls -l DIR instead of ls -ld DIR)
+  answer_is_inner_year() {
+    local y x; y=$(answer)
+    [[ "$y" =~ ^[0-9]{4}$ ]] && [ "$y" != "$(year_of "$1")" ] || return 1
+    for x in "$1"/* "$1"/.[!.]*; do
+      [ -e "$x" ] && [ "$(year_of "$x")" = "$y" ] && return 0
+    done
+    return 1
+  }
+
+lessons:
+  # ---------------------------------------------------------------- 2.1 --
+  - id: where
+    title:
+      de: Von Verzeichnis zu Verzeichnis gehen
+      en: Going from directory to directory
+    explain:
+      de: |
+        Unter Linux liegen alle Dateien in **einem** großen Baum aus Verzeichnissen. Ganz oben steht das **Wurzelverzeichnis** (englisch *root directory*). Es heißt einfach `/`. Laufwerksbuchstaben wie `C:` gibt es nicht.
+
+        Deine Shell ist immer in genau einem Verzeichnis: dem **Arbeitsverzeichnis** (englisch *working directory*). Nach dem Start ist das dein persönliches **Home-Verzeichnis** `/home/{user}`. Die Eingabeaufforderung zeigt es kurz als `~`.
+
+        | Befehl | Wirkung |
+        |---|---|
+        | `pwd` | zeigt den **Pfad** (englisch *path*) deines Arbeitsverzeichnisses: den Weg von `/` bis dorthin |
+        | `cd NAME` | wechselt in das Verzeichnis NAME (*change directory*) |
+        | `cd ..` | geht eine Ebene nach oben |
+        | `cd` | bringt dich von überall zurück in dein Home-Verzeichnis |
+
+        ```
+        {user}@rootcamp:~$ pwd
+        /home/{user}
+        {user}@rootcamp:~$ cd ..
+        {user}@rootcamp:/home$ pwd
+        /home
+        {user}@rootcamp:/home$ cd {user}
+        {user}@rootcamp:~$
+        ```
+
+        `cd` gibt nichts aus, wenn es klappt. Dein Home-Verzeichnis liegt also in `/home`, und `/home` liegt in `/`. Achte auf Groß- und Kleinschreibung: `campus` und `Campus` wären zwei verschiedene Verzeichnisse.
+      en: |
+        On Linux, all files are in **one** big tree of directories. At the very top is the **root directory**. Its name is simply `/`. There are no drive letters like `C:`.
+
+        Your shell is always in exactly one directory: the **working directory**. After the start, this is your personal **home directory** `/home/{user}`. The prompt shows it as `~` for short.
+
+        | Command | Effect |
+        |---|---|
+        | `pwd` | shows the **path** of your working directory: the way from `/` to it |
+        | `cd NAME` | changes into the directory NAME (*change directory*) |
+        | `cd ..` | goes one level up |
+        | `cd` | takes you back to your home directory from anywhere |
+
+        ```
+        {user}@rootcamp:~$ pwd
+        /home/{user}
+        {user}@rootcamp:~$ cd ..
+        {user}@rootcamp:/home$ pwd
+        /home
+        {user}@rootcamp:/home$ cd {user}
+        {user}@rootcamp:~$
+        ```
+
+        `cd` prints nothing when it works. So your home directory is in `/home`, and `/home` is in `/`. Mind upper and lower case: `campus` and `Campus` would be two different directories.
+    more:
+      de: |
+        **Windows und Linux im Vergleich:** Unter Windows heißt dein persönlicher Ordner zum Beispiel `C:\Users\Anna`, unter Linux `/home/anna`. Linux trennt die Namen mit `/`, Windows mit `\`. Weitere Laufwerke hängt Linux als Verzeichnisse in den Baum ein, etwa unter `/mnt` oder `/media`.
+
+        **Und deine Windows-Laufwerke?** Dieses Linux läuft in einer virtuellen Maschine mit einer eigenen, virtuellen Festplatte. Deine Windows-Laufwerke sieht es nicht: `C:` gibt es hier nirgends. So kann beim Üben auf der Windows-Seite nichts passieren.
+
+        **Abkürzungen:** `pwd` steht für *print working directory* (Arbeitsverzeichnis ausgeben), `cd` für *change directory* (Verzeichnis wechseln).
+      en: |
+        **Windows and Linux compared:** on Windows your personal folder is called something like `C:\Users\Anna`, on Linux `/home/anna`. Linux separates the names with `/`, Windows with `\`. Linux attaches further drives as directories in the tree, for example under `/mnt` or `/media`.
+
+        **And your Windows drives?** This Linux runs in a virtual machine with a virtual disk of its own. It does not see your Windows drives: there is no `C:` anywhere here. So nothing can happen on the Windows side while you practise.
+
+        **Abbreviations:** `pwd` stands for *print working directory*, `cd` for *change directory*.
+    glossary:
+      - term: root directory
+        de: "Wurzelverzeichnis `/` – das oberste Verzeichnis, in dem der ganze Verzeichnisbaum beginnt. Nicht zu verwechseln mit `/root`, dem Home-Verzeichnis des Administrators root."
+        en: "The directory `/` at the very top, where the whole directory tree begins. Not to be confused with `/root`, the home directory of the administrator root."
+      - term: working directory
+        de: "Arbeitsverzeichnis – das Verzeichnis, in dem deine Shell gerade ist. `pwd` zeigt es."
+        en: "The directory your shell is in right now. `pwd` shows it."
+      - term: home directory
+        de: "Home-Verzeichnis – dein persönliches Verzeichnis, meist `/home/BENUTZERNAME`. Kurz: `~`."
+        en: "Your personal directory, usually `/home/USERNAME`. Short form: `~`."
+      - term: path
+        de: "Pfad – der Weg zu einer Datei oder einem Verzeichnis: Namen, getrennt durch `/`, z. B. `/home/anna/campus`."
+        en: "The way to a file or directory: names separated by `/`, e.g. `/home/anna/campus`."
+      - term: parent directory
+        de: "Übergeordnetes Verzeichnis – das Verzeichnis eine Ebene höher. Kurzname `..`."
+        en: "The directory one level up. Short name `..`."
+    reference:
+      - { cmd: "pwd", de: "zeigt den Pfad des Arbeitsverzeichnisses (print working directory)", en: "shows the path of the working directory (print working directory)" }
+      - { cmd: "cd DIR", de: "wechselt in das Verzeichnis DIR (change directory)", en: "changes into the directory DIR" }
+      - { cmd: "cd ..", de: "geht eine Ebene nach oben", en: "goes one level up" }
+      - { cmd: "cd", de: "wechselt in dein Home-Verzeichnis", en: "changes into your home directory" }
+    setup: |
+      campus_tree || exit 1
+      # the exam takes place in a random hall
+      remove_all "$LL_HOME/campus/lecture-halls" exam.txt || exit 1
+      hall=$(rand_pick hall-a hall-b hall-c hall-d hall-e)
+      printf 'Exam: Linux basics\nFriday, 09:00\nBring your student ID.\n' | put_file "$LL_HOME/campus/lecture-halls/$hall/exam.txt" || exit 1
+      state_set nav-exam "$hall"
+    tasks:
+      - id: enter
+        goal:
+          de: |
+            Wechsle mit `cd campus` in das Verzeichnis `campus` in deinem Home-Verzeichnis. Lass dir danach mit `pwd` zeigen, wo du jetzt bist.
+          en: |
+            Change into the directory `campus` in your home directory with `cd campus`. Then let `pwd` show you where you are now.
+        objectives:
+          - text: { de: "Deine Shell ist in `~/campus`", en: "Your shell is in `~/campus`" }
+            check: cwd_is "$LL_HOME/campus"
+        feedback:
+          - when: cd_wrong_case "$LL_HOME/campus"
+            de: "So geschrieben gibt es das Verzeichnis nicht. Linux unterscheidet Groß- und Kleinschreibung, und `campus` ist kleingeschrieben."
+            en: "There is no directory spelled like that. Linux is case-sensitive, and `campus` is all lower case."
+          - when: |
+              ! cwd_is "$LL_HOME" && last_exit_is 1 && last_cmd_matches '^[[:space:]]*cd[[:space:]]+campus/?[[:space:]]*$'
+            de: "`cd campus` sucht `campus` in deinem Arbeitsverzeichnis – und das ist gerade nicht dein Home-Verzeichnis."
+            en: "`cd campus` looks for `campus` in your working directory – and right now that is not your home directory."
+        hints:
+          - de: "Achte auf die Schreibweise: Zwischen `cd` und `campus` steht ein Leerzeichen, und `campus` ist kleingeschrieben. Nach [[Enter]] zeigt die Eingabeaufforderung `~/campus`."
+            en: "Mind the spelling: there is a space between `cd` and `campus`, and `campus` is all lower case. After [[Enter]] the prompt shows `~/campus`."
+          - de: "Meldet `cd` einen Fehler? Dann bist du vielleicht nicht in deinem Home-Verzeichnis. `cd` ohne Argument bringt dich dorthin, danach klappt `cd campus`."
+            en: "Does `cd` report an error? Then you may not be in your home directory. `cd` without an argument takes you there; after that, `cd campus` works."
+        solution:
+          commands: |
+            cd campus
+            pwd
+          note:
+            de: "`cd campus` wechselt in das Verzeichnis `campus`. `pwd` zeigt den ganzen Weg dorthin: `/home/{user}/campus`."
+            en: "`cd campus` changes into the directory `campus`. `pwd` shows the whole way there: `/home/{user}/campus`."
+        debrief:
+          de: "Die Eingabeaufforderung zeigt dein Arbeitsverzeichnis immer mit an, `pwd` zeigt den ganzen Pfad. `pwd` hilft dir, wenn eine Eingabeaufforderung einmal anders aussieht – zum Beispiel auf einem fremden Server."
+          en: "The prompt always shows your working directory, `pwd` shows the whole path. `pwd` helps you when a prompt looks different – on someone else's server, for example."
+        tests:
+          pass:
+            - run: cd campus
+            - run: |
+                cd campus
+                pwd
+            - run: cd {home}/campus/
+            - run: cd ./campus
+            - before: rm -rf {home}/campus && ln -s /etc {home}/campus
+              run: test ! -L ~/campus && test ! -e /etc/cafeteria && cd campus
+          fail:
+            - run: cd /home
+            - run: cd Campus
+              feedback: 0
+            - run: cd {home}/CAMPUS/
+              feedback: 0
+            - cwd: /tmp
+              run: cd campus
+              feedback: 1
+            - run: cd campus/library
+              feedback: none
+
+      - id: library
+        goal:
+          de: |
+            Schau dich in `campus` mit `ls` um. Wechsle dann in die Bibliothek: das Verzeichnis `library`.
+          en: |
+            Look around in `campus` with `ls`. Then change into the library: the directory `library`.
+        objectives:
+          - text: { de: "Deine Shell ist in `~/campus/library`", en: "Your shell is in `~/campus/library`" }
+            check: cwd_is "$LL_HOME/campus/library"
+        feedback:
+          - when: cwd_is "$LL_HOME" && last_exit_is 1 && last_cmd_matches '^[[:space:]]*cd[[:space:]]+library'
+            de: "`cd library` sucht in deinem Arbeitsverzeichnis – und das ist gerade dein Home-Verzeichnis. Dort gibt es kein `library`."
+            en: "`cd library` looks in your working directory – and right now that is your home directory. There is no `library` there."
+          - when: cd_wrong_case "$LL_HOME/campus/library"
+            de: "So geschrieben gibt es das Verzeichnis nicht. Linux unterscheidet Groß- und Kleinschreibung, und `library` ist kleingeschrieben."
+            en: "There is no directory spelled like that. Linux is case-sensitive, and `library` is all lower case."
+        hints:
+          - de: "Schau auf die Eingabeaufforderung: Steht dort `~/campus`? `cd NAME` findet nur Verzeichnisse, die in deinem Arbeitsverzeichnis liegen."
+            en: "Look at the prompt: does it show `~/campus`? `cd NAME` only finds directories that are in your working directory."
+          - de: "Falls nötig erst `cd campus`, dann `cd library`."
+            en: "If needed, first `cd campus`, then `cd library`."
+        solution:
+          commands: |
+            ls
+            cd library
+          note:
+            de: "Von `~/campus` aus genügt `cd library`. Von deinem Home-Verzeichnis aus brauchst du vorher `cd campus`."
+            en: "From `~/campus`, `cd library` is enough. From your home directory you need `cd campus` first."
+        debrief:
+          de: "`cd` und `ls` suchen Namen in deinem Arbeitsverzeichnis, wenn du nichts anderes angibst. Darum lohnt sich vor jedem Befehl ein Blick auf die Eingabeaufforderung."
+          en: "`cd` and `ls` look for names in your working directory unless you say otherwise. That is why a look at the prompt before each command pays off."
+        tests:
+          pass:
+            - run: |
+                cd campus
+                cd library
+            - run: |
+                cd campus
+                ls
+                cd library
+            - run: cd ~/campus/library/
+          fail:
+            - run: cd campus
+            - run: cd library
+              feedback: 0
+            - run: |
+                cd campus
+                cd Library
+              feedback: 1
+            - run: cd campus/LIBRARY
+              feedback: 1
+            - run: cd campus/library/books
+              feedback: none
+
+      - id: up
+        goal:
+          de: |
+            Unter Windows tippt man `cd..` ohne Leerzeichen. Probiere das in der Bibliothek `~/campus/library` aus und lies die Meldung. Geh dann richtig eine Ebene nach oben, zurück nach `campus`.
+          en: |
+            On Windows people type `cd..` without a space. Try that in the library `~/campus/library` and read the message. Then go one level up correctly, back to `campus`.
+        objectives:
+          - text: { de: "Die Shell hat `cd..: command not found` gemeldet", en: "The shell reported `cd..: command not found`" }
+            sticky: true
+            check: last_exit_is 127 && last_cmd_matches '^[[:space:]]*cd\.\.'
+          - text: { de: "Deine Shell ist in `~/campus`", en: "Your shell is in `~/campus`" }
+            check: cwd_is "$LL_HOME/campus"
+        hints:
+          - de: "Tippe genau `cd..` – ohne Leerzeichen – und drücke [[Enter]]. Die Meldung beginnt mit `-bash:`, sie kommt also von der Shell."
+            en: "Type exactly `cd..` – without a space – and press [[Enter]]. The message starts with `-bash:`, so it comes from the shell."
+          - de: "Für die Shell ist `cd..` ein einziges Wort, also der Name eines Befehls. Zwischen Befehl und Argument gehört ein Leerzeichen: `cd ..`."
+            en: "To the shell, `cd..` is one single word, so it is the name of a command. A space belongs between a command and its argument: `cd ..`."
+        solution:
+          commands: |
+            cd..
+            cd ..
+          note:
+            de: "`-bash: cd..: command not found` – die Shell sucht einen Befehl namens `cd..`; `echo $?` zeigt danach `127` wie bei jedem unbekannten Befehl. Mit Leerzeichen ist `..` das Argument von `cd`: eine Ebene nach oben."
+            en: "`-bash: cd..: command not found` – the shell looks for a command called `cd..`; `echo $?` then shows `127`, as for any unknown command. With a space, `..` is the argument of `cd`: one level up."
+        debrief:
+          de: "`..` steht immer für das Verzeichnis eine Ebene höher, das **übergeordnete Verzeichnis** (englisch *parent directory*). Von `/home/{user}/campus/library` führt `cd ..` nach `/home/{user}/campus`."
+          en: "`..` always stands for the directory one level up, the **parent directory**. From `/home/{user}/campus/library`, `cd ..` leads to `/home/{user}/campus`."
+        tests:
+          pass:
+            - steps:
+                - run: cd..
+                - run: |
+                    cd campus/library
+                    cd ..
+            - steps:
+                - run: |
+                    cd campus/library
+                    cd..
+                - run: cd {home}/campus/
+            - steps:
+                - run: |
+                    cd campus/library
+                    cd..
+                  last_cmd: "   cd.."
+                - run: |
+                    cd campus/library
+                    cd ../
+          fail:
+            - run: |
+                cd campus/library
+                cd ..
+            - steps:
+                - run: cd..
+                - run: cd campus/library
+            - steps:
+                - run: |
+                    cd campus/library
+                    cd..
+                - run: |
+                    cd campus/library
+                    cd ../..
+
+      - id: home
+        goal:
+          de: |
+            Geh über `sports` in das Schwimmbad `pool` (`~/campus/sports/pool`). Komm von dort mit `cd` ohne Argument direkt zurück in dein Home-Verzeichnis.
+          en: |
+            Go through `sports` into the swimming pool `pool` (`~/campus/sports/pool`). From there, come straight back to your home directory with `cd` without an argument.
+        objectives:
+          - text: { de: "Du warst in `~/campus/sports/pool`", en: "You were in `~/campus/sports/pool`" }
+            sticky: true
+            check: cwd_is "$LL_HOME/campus/sports/pool"
+          - text: { de: "Du bist wieder in deinem Home-Verzeichnis", en: "You are back in your home directory" }
+            check: cwd_is "$LL_HOME"
+        hints:
+          - de: "Erst Schritt für Schritt nach unten: von `~/campus` aus `cd sports`, dann `cd pool`. Die Eingabeaufforderung zeigt jeden Schritt."
+            en: "First go down step by step: from `~/campus`, `cd sports`, then `cd pool`. The prompt shows each step."
+          - de: "Im Schwimmbad tippst du nur `cd`, ohne etwas dahinter, und drückst [[Enter]]."
+            en: "In the pool, type just `cd`, with nothing after it, and press [[Enter]]."
+        solution:
+          commands: |
+            cd sports
+            cd pool
+            cd
+          note:
+            de: "Von `~/campus` aus führen `cd sports` und `cd pool` ins Schwimmbad. `cd` allein bringt dich von jedem Ort nach Hause, egal wie tief du bist."
+            en: "From `~/campus`, `cd sports` and `cd pool` lead into the pool. `cd` on its own takes you home from anywhere, no matter how deep you are."
+        debrief:
+          de: "`cd` ohne Argument ist dein Notausgang: Wenn du dich verlaufen hast, kommst du damit immer nach Hause. Dreimal `cd ..` hätte hier auch gereicht – aber nur, weil du genau drei Ebenen tief warst."
+          en: "`cd` without an argument is your emergency exit: when you are lost, it always takes you home. Three times `cd ..` would have worked here, too – but only because you were exactly three levels deep."
+        tests:
+          pass:
+            - steps:
+                - run: cd campus/sports/pool
+                - run: |
+                    cd campus/sports/pool
+                    cd
+            - steps:
+                - run: |
+                    cd campus
+                    cd sports
+                    cd pool
+                - run: |
+                    cd campus/sports/pool
+                    cd ..
+                    cd ..
+                    cd ..
+            - steps:
+                - run: cd ~/campus/sports/pool/
+                - run: |
+                    cd /tmp
+                    cd ~
+          fail:
+            - run: cd campus/sports/pool
+            - run: |
+                cd campus/sports
+                cd
+            - steps:
+                - run: cd campus/sports/pool/changing-room
+                - run: cd
+
+      - id: exam
+        goal:
+          de: |
+            In einem der Hörsäle in `~/campus/lecture-halls` liegt die Datei `exam.txt`: Dort findet die Prüfung statt. Geh in diesen Hörsaal und trage den Pfad ein, den `pwd` dort anzeigt.
+          en: |
+            In one of the lecture halls in `~/campus/lecture-halls` there is a file `exam.txt`: that is where the exam takes place. Go into this hall and enter the path that `pwd` shows there.
+        objectives:
+          - text: { de: "Du bist im Hörsaal mit `exam.txt`", en: "You are in the hall with `exam.txt`" }
+            check: cwd_is "$LL_HOME/campus/lecture-halls/$(state_get nav-exam)"
+          - text: { de: "Pfad dieses Hörsaals", en: "Path of this hall" }
+            answer: true
+            check: answer_is_path "$LL_HOME/campus/lecture-halls/$(state_get nav-exam)"
+        feedback:
+          - when: cd_into_file
+            de: "Das Ziel deines `cd` ist eine Datei. `cd` wechselt nur in Verzeichnisse."
+            en: "The target of your `cd` is a file. `cd` only changes into directories."
+          - when: answer_matches '/exam\.txt/?$'
+            de: "Das ist der Pfad der Datei `exam.txt`. Gesucht ist der Pfad des Hörsaals, also des Verzeichnisses."
+            en: "That is the path of the file `exam.txt`. The task asks for the path of the hall, that is, of the directory."
+          - when: answer_matches '^[^/~]'
+            de: "Das ist nur ein Teil des Pfades. `pwd` zeigt den ganzen Weg, beginnend bei `/`."
+            en: "That is only part of the path. `pwd` shows the whole way, starting at `/`."
+          - when: |
+              [[ "$LL_CWD" == "$LL_HOME"/campus/lecture-halls/hall-* ]] && ! cwd_is "$LL_HOME/campus/lecture-halls/$(state_get nav-exam)"
+            de: "In diesem Hörsaal liegt keine `exam.txt`."
+            en: "There is no `exam.txt` in this hall."
+        hints:
+          - de: "Geh nach `~/campus/lecture-halls` und schau mit `ls` nach, welche Hörsäle es gibt. Mit `ls hall-a` siehst du in einen Hörsaal hinein, ohne hineinzugehen."
+            en: "Go to `~/campus/lecture-halls` and use `ls` to see which halls there are. `ls hall-a` lets you look into a hall without going in."
+          - de: "Wechsle mit `cd` in den Hörsaal mit `exam.txt` und tippe `pwd`. Die Ausgabe beginnt mit `/home/` – das ist die Antwort."
+            en: "Change into the hall with `exam.txt` with `cd` and type `pwd`. The output starts with `/home/` – that is the answer."
+        solution:
+          commands: |
+            cd
+            cd campus
+            cd lecture-halls
+            ls hall-a hall-b hall-c hall-d hall-e
+            cd hall-c
+            pwd
+          note:
+            de: "`ls` darf mehrere Verzeichnisse auf einmal bekommen. Der richtige Hörsaal ist bei jedem anders, `hall-c` ist nur ein Beispiel. Die Antwort sieht dann so aus: `/home/{user}/campus/lecture-halls/hall-c`."
+            en: "`ls` may get several directories at once. The right hall is different for everyone; `hall-c` is just an example. The answer then looks like this: `/home/{user}/campus/lecture-halls/hall-c`."
+        debrief:
+          de: "Der Pfad von `pwd` beginnt immer bei `/` und nennt jedes Verzeichnis auf dem Weg. Ab der nächsten Lektion gibst du Pfade direkt bei `cd` und `ls` an und sparst dir so die einzelnen Schritte."
+          en: "The path from `pwd` always starts at `/` and names every directory on the way. From the next lesson on, you give paths directly to `cd` and `ls` and save yourself the single steps."
+        tests:
+          pass:
+            - run: cd "$(dirname ~/campus/lecture-halls/*/exam.txt)"
+              answer_cmd: echo "{home}/campus/lecture-halls/$(state_get nav-exam)"
+            - run: |
+                cd campus
+                cd lecture-halls
+                for h in hall-*; do if [ -e "$h/exam.txt" ]; then cd "$h"; break; fi; done
+              answer_cmd: echo "~/campus/lecture-halls/$(state_get nav-exam)/"
+            - before: |
+                mkdir -p {home}/campus/lecture-halls/hall-a
+                printf 'Exam: last year\n' > {home}/campus/lecture-halls/hall-a/exam.txt
+                rm -rf {home}/campus/lecture-halls/hall-b
+                printf 'not a hall\n' > {home}/campus/lecture-halls/hall-b
+              run: test -d ~/campus/lecture-halls/hall-b && cd "$(dirname ~/campus/lecture-halls/*/exam.txt)"
+              answer_cmd: echo "{home}/campus/lecture-halls/$(state_get nav-exam)"
+          fail:
+            - run: |
+                cd campus/lecture-halls
+                cd hall-a/timetable.txt
+              feedback: 0
+            - run: cd "$(dirname ~/campus/lecture-halls/*/exam.txt)"
+              answer_cmd: echo "{home}/campus/lecture-halls/$(state_get nav-exam)/exam.txt"
+              feedback: 1
+            - run: cd "$(dirname ~/campus/lecture-halls/*/exam.txt)"
+              answer_cmd: state_get nav-exam
+              feedback: 2
+            - run: |
+                cd campus/lecture-halls
+                for h in hall-*; do if [ ! -e "$h/exam.txt" ]; then cd "$h"; break; fi; done
+              answer_cmd: echo "{home}/campus/lecture-halls/$(state_get nav-exam)"
+              feedback: 3
+            - run: cd campus/lecture-halls
+              answer: "{home}/campus/lecture-halls"
+            - run: |
+                cd campus/lecture-halls
+                ls hall-a hall-b hall-c hall-d hall-e
+              answer_cmd: echo "{home}/campus/lecture-halls/$(state_get nav-exam)"
+              feedback: none
+            - run: cd "$(dirname ~/campus/lecture-halls/*/exam.txt)"
+              answer_cmd: for h in hall-a hall-b; do [ "$h" != "$(state_get nav-exam)" ] && echo "{home}/campus/lecture-halls/$h" && break; done
+              feedback: none
+
+  # ---------------------------------------------------------------- 2.2 --
+  - id: paths
+    title:
+      de: Mehrere Schritte auf einmal
+      en: Several steps at once
+    explain:
+      de: |
+        Statt Schritt für Schritt kannst du den ganzen Weg auf einmal angeben: als Pfad aus Verzeichnisnamen, getrennt durch `/`.
+
+        ```
+        {user}@rootcamp:~$ cd campus/sports/gym
+        {user}@rootcamp:~/campus/sports/gym$ cd ../../library
+        {user}@rootcamp:~/campus/library$
+        ```
+
+        Ein Pfad, der nicht mit `/` beginnt, ist **relativ** (englisch *relative path*): Er beginnt in deinem Arbeitsverzeichnis. `..` darf überall im Pfad stehen und heißt jedes Mal „eine Ebene höher“. `../../library` heißt also: zwei Ebenen hoch, dann hinein in `library`.
+
+        Pfade funktionieren auch mit `ls`: `ls campus/library` zeigt den Inhalt von `library`, ohne dass du hineingehst. `ls -R` (*recursive*) zeigt zusätzlich den Inhalt aller **Unterverzeichnisse** (englisch *subdirectories*). Über jedem Block steht der Pfad des Verzeichnisses:
+
+        ```
+        {user}@rootcamp:~$ ls -R campus/cafeteria
+        campus/cafeteria:
+        kitchen  menu.txt  opening-hours.txt
+
+        campus/cafeteria/kitchen:
+        ```
+
+        [[Tab]] ergänzt jeden Teil eines Pfades einzeln. Den `/` tippst du auf der deutschen Tastatur mit [[Shift+7]].
+      en: |
+        Instead of step by step, you can give the whole way at once: as a path of directory names separated by `/`.
+
+        ```
+        {user}@rootcamp:~$ cd campus/sports/gym
+        {user}@rootcamp:~/campus/sports/gym$ cd ../../library
+        {user}@rootcamp:~/campus/library$
+        ```
+
+        A path that does not start with `/` is **relative**: it starts in your working directory. `..` may appear anywhere in a path and means "one level up" every time. So `../../library` means: two levels up, then into `library`.
+
+        Paths work with `ls`, too: `ls campus/library` shows the contents of `library` without going there. `ls -R` (*recursive*) also shows the contents of all **subdirectories**. Above each block is the path of the directory:
+
+        ```
+        {user}@rootcamp:~$ ls -R campus/cafeteria
+        campus/cafeteria:
+        kitchen  menu.txt  opening-hours.txt
+
+        campus/cafeteria/kitchen:
+        ```
+
+        [[Tab]] completes each part of a path separately. On a German keyboard you type `/` with [[Shift+7]].
+    more:
+      de: |
+        Ein relativer Pfad hängt davon ab, wo du gerade bist: `cd library` klappt in `~/campus`, aber nicht in `~`. Meldet `cd` dann `No such file or directory`, prüfe zuerst mit `pwd`, wo du bist.
+
+        `ls -R` geht in jedes Unterverzeichnis, dann in dessen Unterverzeichnisse und so weiter. Bei großen Verzeichnissen wie `/usr` wird die Ausgabe sehr lang – [[Ctrl+C]] bricht ab.
+
+        Das Programm `tree` zeichnet den Verzeichnisbaum als Grafik: Probiere in deinem Home-Verzeichnis `tree campus`. Nicht jedes Linux bringt `tree` mit; wie du Programme installierst, lernst du in Modul 18.
+      en: |
+        A relative path depends on where you are: `cd library` works in `~/campus`, but not in `~`. If `cd` then reports `No such file or directory`, first check with `pwd` where you are.
+
+        `ls -R` goes into every subdirectory, then into their subdirectories, and so on. For big directories such as `/usr` the output gets very long – [[Ctrl+C]] stops it.
+
+        The program `tree` draws the directory tree as a picture: try `tree campus` in your home directory. Not every Linux comes with `tree`; you will learn how to install programs in module 18.
+    glossary:
+      - term: relative path
+        de: "Relativer Pfad – beginnt nicht mit `/` und gilt ab dem Arbeitsverzeichnis, z. B. `../cafeteria`."
+        en: "A path that does not start with `/`; it starts in the working directory, e.g. `../cafeteria`."
+      - term: subdirectory
+        de: "Unterverzeichnis – ein Verzeichnis, das in einem anderen Verzeichnis liegt, z. B. `library` in `campus`."
+        en: "A directory inside another directory, e.g. `library` in `campus`."
+      - term: recursive
+        de: "Rekursiv – betrifft auch alle Unterverzeichnisse und deren Unterverzeichnisse, z. B. `ls -R`."
+        en: "Also covering all subdirectories and their subdirectories, e.g. `ls -R`."
+    reference:
+      - { cmd: "cd A/B/C", de: "wechselt mit einem Befehl mehrere Ebenen tiefer", en: "changes several levels down with one command" }
+      - { cmd: "cd ../DIR", de: "geht eine Ebene hoch und dann in DIR", en: "goes one level up and then into DIR" }
+      - { cmd: "ls -R DIR", de: "zeigt DIR mit allen Unterverzeichnissen (recursive)", en: "lists DIR with all its subdirectories (recursive)" }
+    setup: |
+      campus_tree || exit 1
+      c="$LL_HOME/campus"
+      # a certificate with a random code in its name
+      empty_dir "$c/administration/examination-office/certificates" || exit 1
+      code=$(rand_code 6)
+      printf 'Certificate of attendance\nCourse: Linux basics\n' | put_file "$c/administration/examination-office/certificates/certificate-$code.pdf" || exit 1
+      state_set nav-cert "$code"
+      # a whistle somewhere below sports
+      remove_all "$c/sports" whistle.txt || exit 1
+      w=$(rand_pick field gym gym/storage pool pool/changing-room)
+      printf 'A silver whistle.\n' | put_file "$c/sports/$w/whistle.txt" || exit 1
+      state_set nav-whistle "$w"
+    tasks:
+      - id: down
+        goal:
+          de: |
+            Geh nach Hause und wechsle von dort mit **einem** `cd`-Befehl in die Bücherabteilung der Bibliothek. Ihr Pfad ist `campus/library/books`.
+          en: |
+            Go home and from there change into the library's book section with **one** `cd` command. Its path is `campus/library/books`.
+        objectives:
+          - text: { de: "Deine Shell ist in `~/campus/library/books`", en: "Your shell is in `~/campus/library/books`" }
+            check: cwd_is "$LL_HOME/campus/library/books"
+        feedback:
+          - when: |
+              ! cwd_is "$LL_HOME" && last_exit_is 1 && last_cmd_matches '^[[:space:]]*cd[[:space:]]+campus/'
+            de: "Der Pfad `campus/…` beginnt in deinem Arbeitsverzeichnis – und das ist gerade nicht dein Home-Verzeichnis."
+            en: "The path `campus/…` starts in your working directory – and right now that is not your home directory."
+        hints:
+          - de: "`cd` allein bringt dich nach Hause. Danach brauchst du nur einen Befehl: `cd`, ein Leerzeichen und den ganzen Pfad."
+            en: "`cd` on its own takes you home. After that you need just one command: `cd`, a space and the whole path."
+          - de: "Tippe `cd campus/library/books`. Mit [[Tab]] geht es schneller: `cd cam` [[Tab]] `li` [[Tab]] `bo` [[Tab]]."
+            en: "Type `cd campus/library/books`. [[Tab]] makes it faster: `cd cam` [[Tab]] `li` [[Tab]] `bo` [[Tab]]."
+        solution:
+          commands: |
+            cd
+            cd campus/library/books
+          note:
+            de: "Der Pfad ist relativ: Er beginnt in deinem Arbeitsverzeichnis `~`. Jeder `/` führt eine Ebene tiefer."
+            en: "The path is relative: it starts in your working directory `~`. Every `/` leads one level deeper."
+        debrief:
+          de: "Mit [[Tab]] tippst du lange Pfade schnell und ohne Tippfehler: Die Shell ergänzt jeden Teil und hängt gleich den `/` an."
+          en: "With [[Tab]] you type long paths quickly and without typos: the shell completes each part and adds the `/` right away."
+        tests:
+          pass:
+            - run: cd campus/library/books
+            - run: |
+                cd campus
+                cd library/books
+            - run: cd {home}/campus/library/books/
+          fail:
+            - run: cd campus/library
+            - run: |
+                cd campus
+                cd campus/library/books
+              feedback: 0
+
+      - id: across
+        goal:
+          de: |
+            Wechsle von `books` aus mit **einem** Befehl in die Mensa: `~/campus/cafeteria`. Benutze dafür `..` im Pfad.
+          en: |
+            From `books`, change into the cafeteria `~/campus/cafeteria` with **one** command. Use `..` in the path for it.
+        objectives:
+          - text: { de: "Deine Shell ist in `~/campus/cafeteria`", en: "Your shell is in `~/campus/cafeteria`" }
+            check: cwd_is "$LL_HOME/campus/cafeteria"
+        feedback:
+          - when: cwd_is "$LL_HOME/campus/library/books" && last_exit_is 1 && last_cmd_matches '^[[:space:]]*cd[[:space:]]+\.\./cafeteria'
+            de: "`../cafeteria` führt nur eine Ebene hoch, nach `library`. Dort gibt es keine `cafeteria`."
+            en: "`../cafeteria` only goes one level up, to `library`. There is no `cafeteria` there."
+        hints:
+          - de: "Geh den Weg im Kopf durch: von `books` hoch nach `library`, weiter hoch nach `campus`, dann hinunter in `cafeteria`."
+            en: "Picture the way: from `books` up to `library`, further up to `campus`, then down into `cafeteria`."
+          - de: "Jedes `..` ist eine Ebene nach oben. Die Form ist `cd ../../NAME`."
+            en: "Every `..` is one level up. The form is `cd ../../NAME`."
+        solution:
+          commands: cd ../../cafeteria
+          note:
+            de: "Das erste `..` führt von `books` nach `library`, das zweite nach `campus`. Von dort geht es hinein in `cafeteria`."
+            en: "The first `..` leads from `books` to `library`, the second to `campus`. From there it goes into `cafeteria`."
+        debrief:
+          de: "Du hättest auch `cd ..`, `cd ..` und `cd cafeteria` tippen können. Ein Pfad mit `..` spart die Zwischenschritte. Am Ziel zeigt dir die Eingabeaufforderung, ob du richtig gelandet bist."
+          en: "You could also have typed `cd ..`, `cd ..` and `cd cafeteria`. A path with `..` saves the steps in between. At the end, the prompt shows you whether you landed in the right place."
+        tests:
+          pass:
+            - cwd: "{home}/campus/library/books"
+              run: cd ../../cafeteria
+            - run: |
+                cd campus/library/books
+                cd ..
+                cd ..
+                cd cafeteria
+            - cwd: "{home}/campus/library/books"
+              run: cd ../../cafeteria/
+            - cwd: "{home}/campus/library/books"
+              run: cd ~/campus/cafeteria
+          fail:
+            - cwd: "{home}/campus/library/books"
+              run: cd ../cafeteria
+              feedback: 0
+            - cwd: "{home}/campus/library/books"
+              run: cd ../..
+            - cwd: "{home}/campus/library/books"
+              run: cd ../../cafeteria/kitchen
+
+      - id: tab
+        goal:
+          de: |
+            Im Prüfungsamt liegt ein Zeugnis, in dessen Namen ein Code steht. Geh nach Hause und zeig mit `ls` den Inhalt von `campus/administration/examination-office/certificates` an – tippe den Pfad mit [[Tab]], Teil für Teil. Wie lautet der Code?
+          en: |
+            In the examination office there is a certificate with a code in its name. Go home and show the contents of `campus/administration/examination-office/certificates` with `ls` – type the path with [[Tab]], part by part. What is the code?
+        objectives:
+          - text: { de: "Code im Namen des Zeugnisses", en: "Code in the name of the certificate" }
+            answer: true
+            check: c=$(state_get nav-cert); answer_is_i "$c" "certificate-$c" "certificate-$c.pdf"
+        feedback:
+          - when: answer_is_i certificates certificates/
+            de: "`certificates` ist der Name des Verzeichnisses. Der Code steht im Namen der Datei darin."
+            en: "`certificates` is the name of the directory. The code is in the name of the file inside it."
+        hints:
+          - de: "Von deinem Home-Verzeichnis aus: `ls cam` [[Tab]] `ad` [[Tab]] `ex` [[Tab]] `ce` [[Tab]], dann [[Enter]]."
+            en: "From your home directory: `ls cam` [[Tab]] `ad` [[Tab]] `ex` [[Tab]] `ce` [[Tab]], then [[Enter]]."
+          - de: "Der Dateiname sieht so aus: `certificate-CODE.pdf`. Gesucht ist nur der Teil zwischen `-` und `.pdf`."
+            en: "The file name looks like this: `certificate-CODE.pdf`. The task asks only for the part between `-` and `.pdf`."
+        solution:
+          commands: ls campus/administration/examination-office/certificates
+          note:
+            de: "Mit [[Tab]] genügen wenige Buchstaben pro Teil. Der Code ist bei jedem anders."
+            en: "With [[Tab]], a few letters per part are enough. The code is different for everyone."
+        debrief:
+          de: "Passiert bei [[Tab]] nichts, passen mehrere Namen oder gar keiner. Drücke [[Tab]] dann ein zweites Mal: Die Shell zeigt alle passenden Namen. Erscheint keiner, hast du dich vertippt."
+          en: "If nothing happens on [[Tab]], several names match or none at all. Then press [[Tab]] a second time: the shell shows all matching names. If none appears, you have made a typo."
+        tests:
+          pass:
+            - run: ls campus/administration/examination-office/certificates
+              answer_cmd: state_get nav-cert
+            - answer_cmd: ls {home}/campus/administration/examination-office/certificates
+            - answer_cmd: state_get nav-cert | tr 'A-Z' 'a-z'
+            - answer_cmd: echo "certificate-$(state_get nav-cert)"
+            - before: |
+                mkdir -p {home}/campus/administration/examination-office/certificates
+                touch {home}/campus/administration/examination-office/certificates/certificate-OLD234.pdf
+              run: ls campus/administration/examination-office/certificates
+              answer_cmd: ls {home}/campus/administration/examination-office/certificates | sed -n 's/^certificate-\(.*\)\.pdf$/\1/p'
+          fail:
+            - answer: certificates
+              feedback: 0
+            - answer: "123456"
+            - answer: certificate.pdf
+
+      - id: whistle
+        goal:
+          de: |
+            Irgendwo unter `~/campus/sports` hat jemand eine Trillerpfeife verloren: die Datei `whistle.txt`. Wechsle in das Verzeichnis, in dem sie liegt. `ls -R` zeigt dir alle Verzeichnisse unter `sports` auf einmal.
+          en: |
+            Somewhere below `~/campus/sports` someone lost a whistle: the file `whistle.txt`. Change into the directory that contains it. `ls -R` shows you all directories below `sports` at once.
+        objectives:
+          - text: { de: "Du bist im Verzeichnis mit `whistle.txt`", en: "You are in the directory with `whistle.txt`" }
+            check: cwd_is "$LL_HOME/campus/sports/$(state_get nav-whistle)"
+        feedback:
+          - when: cd_into_file
+            de: "Das Ziel deines `cd` ist eine Datei. `cd` wechselt nur in Verzeichnisse."
+            en: "The target of your `cd` is a file. `cd` only changes into directories."
+          - when: |
+              [[ "$LL_CWD" == "$LL_HOME"/campus/sports/* ]] && ! cwd_is "$LL_HOME/campus/sports/$(state_get nav-whistle)"
+            de: "In diesem Verzeichnis liegt keine `whistle.txt`."
+            en: "There is no `whistle.txt` in this directory."
+        hints:
+          - de: "Von deinem Home-Verzeichnis aus zeigt `ls -R campus/sports` alle Verzeichnisse unter `sports`. Suche den Block, in dem `whistle.txt` steht."
+            en: "From your home directory, `ls -R campus/sports` shows all directories below `sports`. Look for the block that lists `whistle.txt`."
+          - de: "Über dem Block steht sein Pfad mit einem Doppelpunkt, zum Beispiel `campus/sports/gym:`. Tippe `cd` und diesen Pfad ohne den Doppelpunkt."
+            en: "Above the block is its path with a colon, for example `campus/sports/gym:`. Type `cd` and this path without the colon."
+        solution:
+          commands: |
+            cd
+            ls -R campus/sports
+            cd campus/sports/gym/storage
+          note:
+            de: "`ls -R` zeigt für jedes Verzeichnis einen Block mit dem Pfad als Überschrift. Der Fundort ist bei jedem anders, `gym/storage` ist nur ein Beispiel."
+            en: "`ls -R` shows a block for each directory, with its path as the heading. The place is different for everyone; `gym/storage` is just an example."
+        debrief:
+          de: "`ls -R` eignet sich, um einen kleinen Baum zu überblicken. Für große Bäume gibt es den Befehl `find` – den lernst du in Modul 11."
+          en: "`ls -R` is good for getting an overview of a small tree. For big trees there is the command `find` – you will learn it in module 11."
+        tests:
+          pass:
+            - run: cd "$(dirname "$(find ~/campus/sports -name whistle.txt)")"
+            - run: |
+                cd campus/sports
+                for x in * */*; do if [ -e "$x/whistle.txt" ]; then cd "$x"; break; fi; done
+            - before: |
+                mkdir -p {home}/campus/sports/field {home}/campus/sports/gym
+                printf 'An old whistle.\n' > {home}/campus/sports/field/whistle.txt
+                rm -rf {home}/campus/sports/gym/storage
+                ln -s /etc {home}/campus/sports/gym/storage
+              run: test ! -e /etc/whistle.txt && cd "$(dirname "$(find ~/campus/sports -name whistle.txt)")"
+          fail:
+            - run: |
+                cd campus/sports
+                cd gym/opening-hours.txt
+              feedback: 0
+            - run: |
+                cd campus/sports
+                for x in * */*; do if [ -d "$x" ] && [ ! -e "$x/whistle.txt" ]; then cd "$x"; break; fi; done
+              feedback: 1
+            - run: cd campus/sports
+              feedback: none
+
+      - id: kitchen
+        goal:
+          de: |
+            Die Pfeife gehört dem Küchenteam. Geh vom Fundort der Pfeife mit **einem** `cd`-Befehl in die Küche der Mensa: `~/campus/cafeteria/kitchen`. Benutze dafür `..` im Pfad – wie viele Ebenen musst du hinauf?
+          en: |
+            The whistle belongs to the kitchen team. From where the whistle is, go into the cafeteria's kitchen `~/campus/cafeteria/kitchen` with **one** `cd` command. Use `..` in the path – how many levels do you have to go up?
+        objectives:
+          - text: { de: "Deine Shell ist in `~/campus/cafeteria/kitchen`", en: "Your shell is in `~/campus/cafeteria/kitchen`" }
+            check: cwd_is "$LL_HOME/campus/cafeteria/kitchen"
+        feedback:
+          - when: last_exit_is 1 && last_cmd_matches '^[[:space:]]*cd[[:space:]]+(\.\./)+cafeteria'
+            de: "Die Zahl der `..` stimmt nicht. Jedes `..` führt genau eine Ebene hinauf, und `cafeteria` liegt direkt in `~/campus`."
+            en: "The number of `..` is not right. Every `..` leads exactly one level up, and `cafeteria` is directly in `~/campus`."
+        hints:
+          - de: "Schau auf die Eingabeaufforderung: Wo bist du gerade, und wo liegt `cafeteria`? Weißt du nicht mehr, wo die Pfeife liegt, zeigt dir `ls -R campus/sports` von deinem Home-Verzeichnis aus den Fundort."
+            en: "Look at the prompt: where are you right now, and where is `cafeteria`? If you no longer know where the whistle is, `ls -R campus/sports` from your home directory shows you the place."
+          - de: "`cafeteria` liegt direkt in `~/campus`. Du musst also erst bis `campus` hinauf: ein `..` für jedes Verzeichnis, das in der Eingabeaufforderung nach `~/campus/` steht."
+            en: "`cafeteria` is directly in `~/campus`. So you first have to go up to `campus`: one `..` for every directory that comes after `~/campus/` in the prompt."
+          - de: "Die Form ist `cd ../../cafeteria/kitchen`, mit so vielen `..`, wie du Ebenen hinauf musst. Aus `sports/field` sind es zwei, aus `sports/gym/storage` drei."
+            en: "The form is `cd ../../cafeteria/kitchen`, with as many `..` as you have levels to go up. From `sports/field` it is two, from `sports/gym/storage` three."
+        solution:
+          commands: cd ../../../cafeteria/kitchen
+          note:
+            de: "Im Beispiel liegt die Pfeife in `sports/gym/storage`: drei Ebenen hinauf bis `campus`, dann hinunter in `cafeteria/kitchen`. Der Fundort ist bei jedem anders."
+            en: "In the example the whistle is in `sports/gym/storage`: three levels up to `campus`, then down into `cafeteria/kitchen`. The place is different for everyone."
+        debrief:
+          de: "Ein relativer Pfad stimmt nur am richtigen Ausgangsort: Von einem anderen Fundort aus bräuchtest du eine andere Zahl von `..`. In der nächsten Lektion lernst du Pfade, die von überall funktionieren."
+          en: "A relative path is only right at the right starting point: from another place you would need a different number of `..`. In the next lesson you will learn paths that work from anywhere."
+        tests:
+          pass:
+            - run: |
+                cd "$(dirname "$(find ~/campus/sports -name whistle.txt)")"
+                cd "$(realpath -m --relative-to=. ~/campus/cafeteria/kitchen)"
+            - run: cd campus/cafeteria/kitchen/
+            - before: |
+                mkdir -p {home}/campus/cafeteria
+                rm -rf {home}/campus/cafeteria/kitchen
+                printf 'not a directory\n' > {home}/campus/cafeteria/kitchen
+              run: |
+                cd "$(dirname "$(find ~/campus/sports -name whistle.txt)")"
+                cd "$(realpath -m --relative-to=. ~/campus/cafeteria/kitchen)"
+          fail:
+            - run: |
+                cd "$(dirname "$(find ~/campus/sports -name whistle.txt)")"
+                cd ../cafeteria/kitchen
+              feedback: 0
+            - run: |
+                cd "$(dirname "$(find ~/campus/sports -name whistle.txt)")"
+                cd ../../../../cafeteria/kitchen
+              feedback: 0
+            - run: cd campus/cafeteria
+              feedback: none
+
+  # ---------------------------------------------------------------- 2.3 --
+  - id: absolute
+    title:
+      de: Von überall ans Ziel
+      en: Getting there from anywhere
+    explain:
+      de: |
+        Ein Pfad, der mit `/` beginnt, ist **absolut** (englisch *absolute path*): Er beginnt immer im Wurzelverzeichnis. Darum funktioniert er von überall, egal wo du gerade bist. `pwd` zeigt immer einen absoluten Pfad.
+
+        Zwei Abkürzungen helfen dabei:
+
+        - `~` am Anfang eines Pfades steht für dein Home-Verzeichnis: `~/campus` ist dasselbe wie `/home/{user}/campus`.
+        - `cd -` bringt dich zurück in das Verzeichnis, in dem du vorher warst, und zeigt dessen Pfad an.
+
+        ```
+        {user}@rootcamp:~/campus$ cd /etc
+        {user}@rootcamp:/etc$ cd -
+        /home/{user}/campus
+        {user}@rootcamp:~/campus$
+        ```
+
+        Die Tilde `~` tippst du auf der deutschen Tastatur mit [[AltGr++]].
+      en: |
+        A path that starts with `/` is **absolute**: it always starts in the root directory. That is why it works from anywhere, no matter where you are. `pwd` always shows an absolute path.
+
+        Two shortcuts help with this:
+
+        - `~` at the start of a path stands for your home directory: `~/campus` is the same as `/home/{user}/campus`.
+        - `cd -` takes you back to the directory you were in before and prints its path.
+
+        ```
+        {user}@rootcamp:~/campus$ cd /etc
+        {user}@rootcamp:/etc$ cd -
+        /home/{user}/campus
+        {user}@rootcamp:~/campus$
+        ```
+
+        On a German keyboard you type the tilde `~` with [[AltGr++]].
+    more:
+      de: |
+        **Absolut oder relativ?** Das erste Zeichen entscheidet: Beginnt ein Pfad mit `/`, ist er absolut. Steht `~` am Anfang, setzt die Shell dafür den absoluten Pfad deines Home-Verzeichnisses ein. Alles andere ist relativ und beginnt in deinem Arbeitsverzeichnis. Darum klappt `cd home` nur in `/`, `cd /home` dagegen überall.
+
+        `cd ~` macht dasselbe wie `cd` allein. Mit einem Benutzernamen dahinter steht `~` für das Home-Verzeichnis dieses Benutzers: `~root` ist `/root`.
+
+        Wer oft zwischen mehreren Verzeichnissen springt, kann sich `pushd` und `popd` ansehen: Diese Befehle merken sich eine ganze Liste von Verzeichnissen.
+      en: |
+        **Absolute or relative?** The first character decides: if a path starts with `/`, it is absolute. The shell replaces a `~` at the start with the absolute path of your home directory. Everything else is relative and starts in your working directory. That is why `cd home` only works in `/`, while `cd /home` works everywhere.
+
+        `cd ~` does the same as `cd` on its own. With a user name after it, `~` stands for the home directory of that user: `~root` is `/root`.
+
+        If you often jump between several directories, have a look at `pushd` and `popd`: these commands remember a whole list of directories.
+    glossary:
+      - term: absolute path
+        de: "Absoluter Pfad – beginnt mit `/` und gilt von überall, z. B. `/usr/share/doc`."
+        en: "A path that starts with `/`; it works from anywhere, e.g. `/usr/share/doc`."
+      - term: tilde
+        de: "Das Zeichen `~`. Am Anfang eines Pfades steht es für dein Home-Verzeichnis. Deutsche Tastatur: [[AltGr++]]."
+        en: "The character `~`. At the start of a path it stands for your home directory. German keyboard: [[AltGr++]]."
+    reference:
+      - { cmd: "cd /usr/share/doc", de: "wechselt mit einem absoluten Pfad (beginnt mit /)", en: "changes directory with an absolute path (starts with /)" }
+      - { cmd: "cd ~/DIR", de: "wechselt in DIR in deinem Home-Verzeichnis", en: "changes into DIR in your home directory" }
+      - { cmd: "cd -", de: "wechselt zurück ins vorherige Verzeichnis", en: "changes back to the previous directory" }
+    setup: campus_tree
+    tasks:
+      - id: system
+        goal:
+          de: |
+            In `/usr/share/doc` liegt die Dokumentation der installierten Programme. Tippe zuerst `cd usr/share/doc/bash` – **ohne** `/` am Anfang – und lies die Meldung. Wechsle dann mit dem absoluten Pfad `/usr/share/doc/bash` hinein.
+          en: |
+            `/usr/share/doc` holds the documentation of the installed programs. First type `cd usr/share/doc/bash` – **without** `/` at the start – and read the message. Then change into it with the absolute path `/usr/share/doc/bash`.
+        objectives:
+          - text: { de: "`cd` hat `No such file or directory` gemeldet", en: "`cd` reported `No such file or directory`" }
+            sticky: true
+            check: last_exit_is 1 && last_cmd_matches '^[[:space:]]*cd[[:space:]]+usr/share/doc'
+          - text: { de: "Deine Shell ist in `/usr/share/doc/bash`", en: "Your shell is in `/usr/share/doc/bash`" }
+            check: cwd_is /usr/share/doc/bash
+        feedback:
+          - when: |
+              cwd_is /usr/share/doc/bash && last_exit_is 0 && last_cmd_matches '^[[:space:]]*cd[[:space:]]+usr/share/doc/bash/?[[:space:]]*$'
+            de: "Du warst im Wurzelverzeichnis `/`. Von dort führt auch der relative Pfad `usr/share/doc/bash` ans Ziel – darum kam keine Meldung."
+            en: "You were in the root directory `/`. From there, the relative path `usr/share/doc/bash` leads to the target, too – that is why no message came."
+        hints:
+          - de: "Tippe `cd usr/share/doc/bash` zum Beispiel in deinem Home-Verzeichnis. Die Meldung `No such file or directory` ist hier gewollt. Lies sie von links nach rechts: Shell, Befehl, Objekt, Grund."
+            en: "Type `cd usr/share/doc/bash`, for example in your home directory. The message `No such file or directory` is intended here. Read it from left to right: shell, command, object, reason."
+          - de: "Ohne `/` am Anfang sucht `cd` das Verzeichnis `usr` in deinem Arbeitsverzeichnis. Mit `/` beginnt der Weg im Wurzelverzeichnis: `cd /usr/share/doc/bash`."
+            en: "Without `/` at the start, `cd` looks for the directory `usr` in your working directory. With `/` the way starts in the root directory: `cd /usr/share/doc/bash`."
+        solution:
+          commands: |
+            cd usr/share/doc/bash
+            cd /usr/share/doc/bash
+          note:
+            de: "`-bash: cd: usr/share/doc/bash: No such file or directory` – `cd` gehört zur Shell, darum steht `-bash:` davor. Der relative Pfad beginnt in deinem Arbeitsverzeichnis, und dort gibt es kein `usr`. Der `/` am Anfang macht den Pfad absolut; dann klappt er überall."
+            en: "`-bash: cd: usr/share/doc/bash: No such file or directory` – `cd` is part of the shell, that is why `-bash:` comes first. The relative path starts in your working directory, and there is no `usr` there. The `/` at the start makes the path absolute; then it works everywhere."
+        debrief:
+          de: "Die Eingabeaufforderung zeigt jetzt `/usr/share/doc/bash` statt `~`, weil du außerhalb deines Home-Verzeichnisses bist. In `/usr/share/doc` hat fast jedes Programm ein eigenes Verzeichnis, meist mit seiner Lizenz in der Datei `copyright`. Darauf verweist auch der Text beim Start des Terminals."
+          en: "The prompt now shows `/usr/share/doc/bash` instead of `~`, because you are outside your home directory. In `/usr/share/doc`, almost every program has its own directory, usually with its licence in the file `copyright`. The text shown when the terminal starts points there, too."
+        tests:
+          pass:
+            - steps:
+                - run: cd usr/share/doc/bash
+                - run: cd /usr/share/doc/bash
+            - steps:
+                - cwd: /etc
+                  run: cd usr/share/doc/bash
+                - cwd: /etc
+                  run: cd ../usr/share/doc/bash
+            - steps:
+                - run: cd usr/share/doc/bash
+                - run: |
+                    cd /usr
+                    cd share/doc/bash
+            - steps:
+                - run: cd usr/share/doc/bash/
+                  last_cmd: "  cd usr/share/doc/bash/"
+                - run: cd /usr/share/doc/bash/
+          fail:
+            - run: cd /usr/share/doc/bash
+            - run: cd usr/share/doc/bash
+            - steps:
+                - run: cd usr/share/doc/bash
+                - run: cd /usr/share/doc
+            - cwd: /
+              run: cd usr/share/doc/bash
+              feedback: 0
+
+      - id: tilde
+        goal:
+          de: |
+            Wechsle von `/usr/share/doc/bash` aus mit **einem** Befehl in das Archiv der Bibliothek: `~/campus/library/archive`. Benutze einen Pfad, der mit `~` beginnt.
+          en: |
+            From `/usr/share/doc/bash`, change into the library's archive `~/campus/library/archive` with **one** command. Use a path that starts with `~`.
+        objectives:
+          - text: { de: "Deine Shell ist in `~/campus/library/archive`", en: "Your shell is in `~/campus/library/archive`" }
+            check: cwd_is "$LL_HOME/campus/library/archive"
+        feedback:
+          - when: last_exit_is 1 && last_cmd_matches '^[[:space:]]*cd[[:space:]]+campus/'
+            de: "`campus/…` ist ein relativer Pfad. Er beginnt in deinem Arbeitsverzeichnis, nicht in deinem Home-Verzeichnis."
+            en: "`campus/…` is a relative path. It starts in your working directory, not in your home directory."
+        hints:
+          - de: "`~` steht für `/home/{user}`. Ein Pfad mit `~` am Anfang funktioniert deshalb von überall."
+            en: "`~` stands for `/home/{user}`. That is why a path with `~` at the start works from anywhere."
+          - de: "Tippe `cd ~/campus/library/archive`. Die Tilde tippst du mit [[AltGr++]]."
+            en: "Type `cd ~/campus/library/archive`. On a German keyboard the tilde is [[AltGr++]]."
+        solution:
+          commands: cd ~/campus/library/archive
+          note:
+            de: "Die Shell ersetzt `~` durch `/home/{user}`. Der absolute Pfad `/home/{user}/campus/library/archive` funktioniert genauso."
+            en: "The shell replaces `~` with `/home/{user}`. The absolute path `/home/{user}/campus/library/archive` works just as well."
+        debrief:
+          de: "`~` erspart dir, den Pfad zu deinem Home-Verzeichnis auszuschreiben. Die Tilde passt sich dem Benutzer an: Für den Administrator root steht `~` für `/root`."
+          en: "`~` saves you from writing out the path to your home directory. The tilde adapts to the user: for the administrator root, `~` stands for `/root`."
+        tests:
+          pass:
+            - cwd: /usr/share/doc/bash
+              run: cd ~/campus/library/archive
+            - cwd: /usr/share/doc/bash
+              run: cd {home}/campus/library/archive/
+            - cwd: /usr/share/doc/bash
+              run: cd ../../../..{home}/campus/library/archive
+            - before: |
+                mkdir -p {home}/campus/library
+                rm -rf {home}/campus/library/archive
+                printf 'not a directory\n' > {home}/campus/library/archive
+              cwd: /usr/share/doc/bash
+              run: cd ~/campus/library/archive
+          fail:
+            - cwd: /usr/share/doc/bash
+              run: cd ~/campus/library
+            - cwd: /usr/share/doc/bash
+              run: cd campus/library/archive
+              feedback: 0
+
+      - id: back
+        goal:
+          de: |
+            Spring mit `cd -` zurück nach `/usr/share/doc/bash` und mit einem zweiten `cd -` wieder ins Archiv.
+          en: |
+            Jump back to `/usr/share/doc/bash` with `cd -`, and with a second `cd -` back to the archive.
+        objectives:
+          - text: { de: "Du warst wieder in `/usr/share/doc/bash`", en: "You were in `/usr/share/doc/bash` again" }
+            sticky: true
+            check: cwd_is /usr/share/doc/bash
+          - text: { de: "Du bist wieder im Archiv `~/campus/library/archive`", en: "You are back in the archive `~/campus/library/archive`" }
+            check: cwd_is "$LL_HOME/campus/library/archive"
+        hints:
+          - de: "`cd -` merkt sich genau ein Verzeichnis: das, in dem du direkt vorher warst. Es zeigt jedes Mal den Pfad an, in den es wechselt."
+            en: "`cd -` remembers exactly one directory: the one you were in just before. Each time it prints the path it changes to."
+          - de: "Tippe zweimal hintereinander `cd -`. Landest du woanders? Dann warst du zwischendurch in einem anderen Verzeichnis. Wechsle dann einmal von Hand nach `/usr/share/doc/bash`, danach ins Archiv, und probiere es noch einmal."
+            en: "Type `cd -` twice in a row. Do you end up somewhere else? Then you were in another directory in between. In that case change to `/usr/share/doc/bash` by hand once, then into the archive, and try again."
+        solution:
+          commands: |
+            cd -
+            cd -
+          note:
+            de: "Das erste `cd -` springt zurück nach `/usr/share/doc/bash`, das zweite wieder ins Archiv. So wechselst du schnell zwischen zwei Orten."
+            en: "The first `cd -` jumps back to `/usr/share/doc/bash`, the second one back to the archive. That is how you switch quickly between two places."
+        debrief:
+          de: "Verwechsle `cd -` nicht mit `cd ..`: `cd ..` geht eine Ebene nach oben, egal wo du vorher warst. `cd -` springt dorthin zurück, wo du zuletzt warst – auch quer durch den Baum."
+          en: "Do not confuse `cd -` with `cd ..`: `cd ..` goes one level up, no matter where you were before. `cd -` jumps back to where you were last – even right across the tree."
+        review: false
+        tests:
+          pass:
+            - steps:
+                - run: |
+                    cd /usr/share/doc/bash
+                    cd ~/campus/library/archive
+                    cd -
+                - run: |
+                    cd ~/campus/library/archive
+                    cd /usr/share/doc/bash
+                    cd -
+            - steps:
+                - run: cd /usr/share/doc/bash
+                - run: cd campus/library/archive
+          fail:
+            - run: cd ~/campus/library/archive
+            - steps:
+                - run: cd /usr/share/doc/bash
+                - run: cd ~/campus/library
+            - steps:
+                - run: |
+                    cd ~/campus/library/archive
+                    cd ..
+                - run: cd /usr/share/doc
+
+      - id: relative
+        goal:
+          de: |
+            Stell dir vor, du bist in `/usr/share/doc/bash`. Welcher **relative** Pfad führt von dort nach `/usr/share/man/man1`? Dort liegen die Handbuchseiten der Befehle. Probiere deinen Pfad mit `cd` aus und trage ihn ein.
+          en: |
+            Imagine you are in `/usr/share/doc/bash`. Which **relative** path leads from there to `/usr/share/man/man1`? That is where the manual pages of the commands are. Try your path with `cd` and enter it.
+        objectives:
+          - text: { de: "Relativer Pfad von `/usr/share/doc/bash` nach `/usr/share/man/man1`", en: "Relative path from `/usr/share/doc/bash` to `/usr/share/man/man1`" }
+            answer: true
+            check: answer_is_relpath /usr/share/doc/bash /usr/share/man/man1
+        feedback:
+          - when: answer_matches '^cd[[:space:]]'
+            de: "Das ist ein ganzer Befehl. Gesucht ist nur der Pfad, ohne `cd` davor."
+            en: "That is a whole command. The task asks only for the path, without `cd` in front."
+          - when: answer_matches '^(/|~)'
+            de: "Ein Pfad mit `/` oder `~` am Anfang gilt von überall, er ist nicht relativ. Gesucht ist ein Pfad, der in `/usr/share/doc/bash` beginnt."
+            en: "A path with `/` or `~` at the start works from anywhere; it is not relative. The task asks for a path that starts in `/usr/share/doc/bash`."
+          - when: answer_is_relpath /usr/share/doc /usr/share/man/man1
+            de: "Dieser Pfad führt nur von `/usr/share/doc` aus nach `man1` – eine Ebene über `bash`."
+            en: "This path only leads to `man1` from `/usr/share/doc` – one level above `bash`."
+          - when: answer_matches '\\'
+            de: 'Unter Linux trennt `/` die Namen in einem Pfad, nicht `\` wie unter Windows.'
+            en: 'On Linux, `/` separates the names in a path, not `\` as on Windows.'
+        hints:
+          - de: "Beide Pfade beginnen mit `/usr/share/`. Von `bash` aus musst du also erst bis `share` hinauf."
+            en: "Both paths start with `/usr/share/`. So from `bash` you first have to go up to `share`."
+          - de: "Von `bash` nach `doc` ist ein `..`, von `doc` nach `share` noch eins. Danach geht es hinunter nach `man/man1`."
+            en: "From `bash` to `doc` is one `..`, from `doc` to `share` another one. After that it goes down into `man/man1`."
+          - de: "Teste deinen Pfad: `cd /usr/share/doc/bash`, dann `cd` mit deinem Pfad und zur Kontrolle `pwd`."
+            en: "Test your path: `cd /usr/share/doc/bash`, then `cd` with your path and `pwd` to check."
+        solution:
+          commands: |
+            cd /usr/share/doc/bash
+            cd ../../man/man1
+            pwd
+          note:
+            de: "Die Antwort ist `../../man/man1`: zwei Ebenen hoch bis `/usr/share`, dann hinunter in `man/man1`. Jeder andere relative Pfad zum selben Ziel zählt auch."
+            en: "The answer is `../../man/man1`: two levels up to `/usr/share`, then down into `man/man1`. Any other relative path to the same place counts, too."
+        debrief:
+          de: "Relative Pfade sind kurz, aber sie stimmen nur am richtigen Ausgangsort. Absolute Pfade sind länger, funktionieren aber überall. Darum stehen in Anleitungen meist absolute Pfade."
+          en: "Relative paths are short, but they are only right at the right starting point. Absolute paths are longer, but they work everywhere. That is why guides mostly use absolute paths."
+        tests:
+          pass:
+            - answer: ../../man/man1
+            - run: |
+                cd /usr/share/doc/bash
+                cd ../../../share/man/man1/
+              answer: ../../../share/man/man1/
+            - answer: " ./../../man/man1 "
+          fail:
+            - answer: cd ../../man/man1
+              feedback: 0
+            - answer: /usr/share/man/man1
+              feedback: 1
+            - answer: ../man/man1
+              feedback: 2
+            - answer: '..\..\man\man1'
+              feedback: 3
+            - answer: ../../man
+              feedback: none
+            - answer: ../../../man/man1
+              feedback: none
+
+  # ---------------------------------------------------------------- 2.4 --
+  - id: hidden
+    title:
+      de: Versteckte Dateien finden
+      en: Finding hidden files
+    explain:
+      de: |
+        Namen, die mit einem Punkt beginnen, sind **versteckt** (englisch *hidden*): `ls` zeigt sie nicht an. Meist sind es Dateien mit Einstellungen, zum Beispiel `.bashrc` in deinem Home-Verzeichnis. Man nennt sie auch *Dotfiles* (englisch *dot* = Punkt).
+
+        - `ls -a` (*all*) zeigt alles, auch versteckte Einträge.
+        - `ls -A` (*almost all*) zeigt fast alles: alles außer `.` und `..`.
+
+        ```
+        {user}@rootcamp:~$ ls /etc/skel
+        {user}@rootcamp:~$ ls -a /etc/skel
+        .  ..  .bash_logout  .bashrc  .profile
+        ```
+
+        `.` und `..` gibt es in jedem Verzeichnis: `.` ist das Verzeichnis selbst, `..` das Verzeichnis darüber. `ls .` zeigt also dasselbe wie `ls`.
+      en: |
+        Names that start with a dot are **hidden**: `ls` does not show them. Most of them are files with settings, for example `.bashrc` in your home directory. They are also called *dotfiles*.
+
+        - `ls -a` (*all*) shows everything, hidden entries too.
+        - `ls -A` (*almost all*) shows almost everything: everything except `.` and `..`.
+
+        ```
+        {user}@rootcamp:~$ ls /etc/skel
+        {user}@rootcamp:~$ ls -a /etc/skel
+        .  ..  .bash_logout  .bashrc  .profile
+        ```
+
+        `.` and `..` exist in every directory: `.` is the directory itself, `..` the directory above it. So `ls .` shows the same as `ls`.
+    more:
+      de: |
+        Versteckt heißt nur: Der Name beginnt mit einem Punkt. Ein besonderes Merkmal wie unter Windows gibt es dafür nicht.
+
+        `/etc/skel` ist die Vorlage für neue Home-Verzeichnisse: Wer ein neues Benutzerkonto bekommt, erhält eine Kopie dieser Dateien. Mehr dazu in Modul 13.
+
+        Zweimal [[Tab]] zeigt übrigens auch versteckte Namen an.
+      en: |
+        Hidden only means: the name starts with a dot. There is no special attribute for it as on Windows.
+
+        `/etc/skel` is the template for new home directories: whoever gets a new user account receives a copy of these files. More about this in module 13.
+
+        By the way, pressing [[Tab]] twice also shows hidden names.
+    glossary:
+      - term: hidden file
+        de: "Versteckte Datei – ihr Name beginnt mit einem Punkt. `ls` zeigt sie nur mit `-a` oder `-A`."
+        en: "A file whose name starts with a dot. `ls` only shows it with `-a` or `-A`."
+      - term: dotfile
+        de: "Andere Bezeichnung für eine versteckte Datei (Name beginnt mit einem Punkt), meist mit Einstellungen, z. B. `.bashrc`."
+        en: "Another word for a hidden file (its name starts with a dot), usually containing settings, e.g. `.bashrc`."
+      - term: current directory
+        de: "Aktuelles Verzeichnis – das Verzeichnis, in dem du gerade bist (das Arbeitsverzeichnis). Kurzname `.`."
+        en: "The directory you are in right now (the working directory). Short name `.`."
+    reference:
+      - { cmd: "ls -a", de: "zeigt auch versteckte Einträge, dazu . und .. (all)", en: "also shows hidden entries, plus . and .. (all)" }
+      - { cmd: "ls -A", de: "zeigt versteckte Einträge, aber ohne . und .. (almost all)", en: "shows hidden entries, but without . and .. (almost all)" }
+    setup: |
+      campus_tree || exit 1
+      d="$LL_HOME/campus/dorms"
+      # a hidden roof terrace
+      ensure_dir "$d/.roof-terrace" || exit 1
+      printf 'Two deckchairs and a table. Open from May to September.\n' | ensure_file "$d/.roof-terrace/notice.txt" || exit 1
+      # room 101: exactly one hidden file with a random name
+      r="$d/room-101"
+      empty_dir "$r" || exit 1
+      h=$(rand_pick .bashrc .profile .nanorc .lesshst .selected_editor .wget-hsts)
+      printf '# settings\n' | put_file "$r/$h" || exit 1
+      state_set nav-hidden1 "$h"
+      printf 'Mon 08:15 Linux basics\nTue 10:00 Networking\n' | put_file "$r/timetable.txt" || exit 1
+      printf 'Milk, bread, coffee\n' | put_file "$r/shopping-list.txt" || exit 1
+      # student office: a door code in a hidden file
+      s="$LL_HOME/campus/administration/student-office"
+      empty_dir "$s" || exit 1
+      code=$(rand_num 1000 9999)
+      printf 'Door code for the archive room: %s\n' "$code" | put_file "$s/.door-code" || exit 1
+      state_set nav-door "$code"
+      printf 'Monday to Thursday: 09:00 to 12:00\n' | put_file "$s/opening-hours.txt" || exit 1
+      printf 'Enrolment form\nName:\nStudent number:\n' | put_file "$s/enrolment-form.txt" || exit 1
+      # room 103: a random number of hidden entries and three visible files
+      r="$d/room-103"
+      empty_dir "$r" || exit 1
+      for x in $(shuf -n "$(rand_num 3 7)" -e .bash_history .bashrc .cache .config .lesshst .local .nanorc .profile .selected_editor .wget-hsts); do
+        case "$x" in
+          .cache|.config|.local) put_dir "$r/$x" || exit 1 ;;
+          *) put_file "$r/$x" < /dev/null || exit 1 ;;
+        esac
+      done
+      printf 'Notes for the networking exam\n' | put_file "$r/notes.txt" || exit 1
+      printf 'Mon 10:00 Networking\n' | put_file "$r/timetable.txt" || exit 1
+      printf 'Rent is due on the 1st.\n' | put_file "$r/rent.txt" || exit 1
+    tasks:
+      - id: show-all
+        goal:
+          de: |
+            Zeig den Inhalt von `~/campus/dorms/room-101` erst mit `ls` an, dann mit `ls -a`. Eine Datei ist versteckt. Wie heißt sie?
+          en: |
+            Show the contents of `~/campus/dorms/room-101`, first with `ls`, then with `ls -a`. One file is hidden. What is its name?
+        objectives:
+          - text: { de: "Name der versteckten Datei", en: "Name of the hidden file" }
+            answer: true
+            check: answer_is "$(state_get nav-hidden1)"
+        feedback:
+          - when: h=$(state_get nav-hidden1); answer_is "${h#.}"
+            de: "Fast: Der Punkt am Anfang gehört zum Namen – erst er versteckt die Datei."
+            en: "Almost: the dot at the start is part of the name – it is what makes the file hidden."
+          - when: answer_is . ..
+            de: "`.` und `..` sind keine Dateien, sondern Kurznamen: `.` ist das Verzeichnis selbst, `..` das darüber."
+            en: "`.` and `..` are not files but short names: `.` is the directory itself, `..` the one above it."
+        hints:
+          - de: "`ls ~/campus/dorms/room-101`, danach dasselbe mit `ls -a`. Vergleiche die beiden Ausgaben."
+            en: "`ls ~/campus/dorms/room-101`, then the same with `ls -a`. Compare the two outputs."
+          - de: "Gesucht ist der Name, der nur bei `ls -a` auftaucht – nicht `.` und nicht `..`. Der Punkt am Anfang gehört dazu."
+            en: "You are looking for the name that only appears with `ls -a` – not `.` and not `..`. The dot at the start is part of it."
+        solution:
+          commands: |
+            ls ~/campus/dorms/room-101
+            ls -a ~/campus/dorms/room-101
+          note:
+            de: "`ls -a` zeigt zusätzlich `.`, `..` und die versteckte Datei. Ihr Name ist bei jedem anders."
+            en: "`ls -a` also shows `.`, `..` and the hidden file. Its name is different for everyone."
+        debrief:
+          de: "Versteckte Dateien sind nicht geheim: Jeder, der `ls -a` tippt, sieht sie. Der Punkt sorgt nur dafür, dass sie im Alltag nicht stören."
+          en: "Hidden files are not secret: anyone who types `ls -a` sees them. The dot only makes sure that they do not get in the way in everyday work."
+        tests:
+          pass:
+            - run: ls -a campus/dorms/room-101
+              answer_cmd: state_get nav-hidden1
+            - answer_cmd: ls -A {home}/campus/dorms/room-101 | grep '^\.'
+            - before: |
+                mkdir -p /var/tmp/nav-guard {home}/campus/dorms
+                printf 'keep\n' > /var/tmp/nav-guard/keep.txt
+                rm -rf {home}/campus/dorms/room-101
+                ln -s /var/tmp/nav-guard {home}/campus/dorms/room-101
+              answer_cmd: test -e /var/tmp/nav-guard/keep.txt && test ! -L {home}/campus/dorms/room-101 && ls -A {home}/campus/dorms/room-101 | grep '^\.'
+          fail:
+            - answer: timetable.txt
+            - answer_cmd: state_get nav-hidden1 | cut -c2-
+              feedback: 0
+            - answer: ".."
+              feedback: 1
+
+      - id: door-code
+        goal:
+          de: |
+            Im Studierendensekretariat `~/campus/administration/student-office` hat jemand den Türcode für das Archiv in einer versteckten Datei notiert. Finde die Datei, lies sie mit `less` und trage den Code ein.
+          en: |
+            In the student office `~/campus/administration/student-office` someone wrote down the door code for the archive in a hidden file. Find the file, read it with `less` and enter the code.
+        objectives:
+          - text: { de: "Türcode aus der versteckten Datei", en: "Door code from the hidden file" }
+            answer: true
+            check: |
+              c=$(state_get nav-door)
+              answer_is_number "$c" || answer_is_i "Door code for the archive room: $c"
+        feedback:
+          - when: answer_is_i door-code .door-code
+            de: "Das ist der Name der Datei. Gesucht ist der Türcode, der darin steht."
+            en: "That is the name of the file. The task asks for the door code written in it."
+        hints:
+          - de: "Wechsle in das Verzeichnis und schau mit `ls -a` nach. Der versteckte Name beginnt mit einem Punkt."
+            en: "Change into the directory and look with `ls -a`. The hidden name starts with a dot."
+          - de: "Öffne die Datei mit `less` und dem Namen samt Punkt, zum Beispiel `less .NAME`. Beenden mit [[q]]."
+            en: "Open the file with `less` and its name including the dot, for example `less .NAME`. Quit with [[q]]."
+        solution:
+          commands: |
+            cd ~/campus/administration/student-office
+            ls -a
+            less .door-code
+          note:
+            de: "Die Datei heißt `.door-code`. Den Namen musst du mit dem Punkt tippen. Der Code ist bei jedem anders."
+            en: "The file is called `.door-code`. You have to type the name with the dot. The code is different for everyone."
+        debrief:
+          de: "Ohne Argument zeigt `ls -a` den Inhalt des Arbeitsverzeichnisses. Mit einem Pfad geht es auch ohne `cd`: `ls -a ~/campus/administration/student-office`."
+          en: "Without an argument, `ls -a` shows the contents of the working directory. With a path it also works without `cd`: `ls -a ~/campus/administration/student-office`."
+        tests:
+          pass:
+            - run: |
+                cd campus/administration/student-office
+                less .door-code < /dev/null
+              answer_cmd: state_get nav-door
+            - answer_cmd: grep -o '[0-9]\{4\}' {home}/campus/administration/student-office/.door-code
+            - answer_cmd: cat {home}/campus/administration/student-office/.door-code
+            - before: |
+                mkdir -p /var/tmp/nav-guard4 {home}/campus/administration
+                printf 'Door code for the archive room: 0000\n' > /var/tmp/nav-guard4/.door-code
+                rm -rf {home}/campus/administration/student-office
+                ln -s /var/tmp/nav-guard4 {home}/campus/administration/student-office
+              answer_cmd: grep -q ' 0000$' /var/tmp/nav-guard4/.door-code && test ! -L {home}/campus/administration/student-office && grep -o '[0-9]\{4\}' {home}/campus/administration/student-office/.door-code
+          fail:
+            - answer: "0000"
+            - answer: door-code
+              feedback: 0
+            - answer: .door-code
+              feedback: 0
+
+      - id: roof
+        goal:
+          de: |
+            Im Wohnheim `~/campus/dorms` gibt es ein verstecktes Verzeichnis. Wechsle hinein.
+          en: |
+            In the dorms, `~/campus/dorms`, there is a hidden directory. Change into it.
+        objectives:
+          - text: { de: "Du bist im versteckten Verzeichnis des Wohnheims", en: "You are in the hidden directory of the dorms" }
+            check: cwd_is "$LL_HOME/campus/dorms/.roof-terrace"
+        feedback:
+          - when: last_exit_is 1 && last_cmd_matches '^[[:space:]]*cd[[:space:]]+(.*/)?roof-terrace'
+            de: "Der Name beginnt mit einem Punkt. Ohne ihn findet `cd` das Verzeichnis nicht."
+            en: "The name starts with a dot. Without it, `cd` does not find the directory."
+        hints:
+          - de: "`ls -a ~/campus/dorms` zeigt auch versteckte Einträge. Welcher Name beginnt mit einem Punkt und ist nicht `.` oder `..`?"
+            en: "`ls -a ~/campus/dorms` also shows hidden entries. Which name starts with a dot and is not `.` or `..`?"
+          - de: "Wechsle mit `cd` und dem Namen samt Punkt hinein, zum Beispiel `cd ~/campus/dorms/.NAME`."
+            en: "Change into it with `cd` and the name including the dot, for example `cd ~/campus/dorms/.NAME`."
+        solution:
+          commands: |
+            ls -a ~/campus/dorms
+            cd ~/campus/dorms/.roof-terrace
+          note:
+            de: "Das versteckte Verzeichnis heißt `.roof-terrace` (Dachterrasse). Für `cd` ist das ein ganz normaler Name – mit Punkt."
+            en: "The hidden directory is called `.roof-terrace`. For `cd` this is a perfectly normal name – with a dot."
+        debrief:
+          de: "Auch Verzeichnisse können versteckt sein. Viele Programme legen ihre Einstellungen in versteckten Verzeichnissen ab, etwa in `~/.config`."
+          en: "Directories can be hidden, too. Many programs keep their settings in hidden directories, for example in `~/.config`."
+        tests:
+          pass:
+            - run: cd campus/dorms/.roof-terrace
+            - run: |
+                cd ~/campus/dorms
+                cd .roof-terrace/
+            - before: |
+                mkdir -p {home}/campus/dorms
+                rm -rf {home}/campus/dorms/.roof-terrace
+                printf 'not a directory\n' > {home}/campus/dorms/.roof-terrace
+              run: cd campus/dorms/.roof-terrace
+          fail:
+            - run: cd campus/dorms
+            - run: |
+                cd campus/dorms
+                cd roof-terrace
+              feedback: 0
+
+      - id: count
+        goal:
+          de: |
+            Wie viele versteckte Einträge – Dateien und Verzeichnisse – gibt es in `~/campus/dorms/room-103`? `.` und `..` zählen nicht mit.
+          en: |
+            How many hidden entries – files and directories – are there in `~/campus/dorms/room-103`? `.` and `..` do not count.
+        objectives:
+          - text: { de: "Anzahl der versteckten Einträge", en: "Number of hidden entries" }
+            answer: true
+            check: answer_is_count "$(hidden_count "$LL_HOME/campus/dorms/room-103")"
+        feedback:
+          - when: answer_is_count "$(( $(hidden_count "$LL_HOME/campus/dorms/room-103") + 2 ))"
+            de: "Du hast `.` und `..` mitgezählt. Sie sind in jedem Verzeichnis und zählen hier nicht."
+            en: "You counted `.` and `..`. They are in every directory and do not count here."
+          - when: answer_is_count "$(ls -A "$LL_HOME/campus/dorms/room-103" | wc -l)"
+            de: "Das sind alle Einträge. Gesucht sind nur die versteckten."
+            en: "Those are all entries. The task asks only for the hidden ones."
+        hints:
+          - de: "Welche Option zeigt versteckte Einträge, aber nicht `.` und `..`?"
+            en: "Which option shows hidden entries, but not `.` and `..`?"
+          - de: "`ls -A ~/campus/dorms/room-103` – zähle die Namen, die mit einem Punkt beginnen."
+            en: "`ls -A ~/campus/dorms/room-103` – count the names that start with a dot."
+        solution:
+          commands: ls -A ~/campus/dorms/room-103
+          note:
+            de: "`ls -A` zeigt alles außer `.` und `..`. Die Anzahl ist bei jedem anders. Mit `ls -a` geht es auch, dann ziehst du zwei ab."
+            en: "`ls -A` shows everything except `.` and `..`. The number is different for everyone. `ls -a` works too, then you subtract two."
+        debrief:
+          de: "Die Namen `.cache`, `.config` und `.local` sind übliche versteckte Verzeichnisse, die viele Programme in Home-Verzeichnissen anlegen. In Modul 7 lernst du, wie Linux das Zählen für dich übernimmt."
+          en: "The names `.cache`, `.config` and `.local` are common hidden directories that many programs create in home directories. In module 7 you will learn how Linux can do the counting for you."
+        tests:
+          pass:
+            - run: ls -A campus/dorms/room-103
+              answer_cmd: ls -A {home}/campus/dorms/room-103 | grep -c '^\.'
+            - answer_cmd: echo $(( $(ls -a {home}/campus/dorms/room-103 | grep -c '^\.') - 2 ))
+            - before: |
+                mkdir -p {home}/campus/dorms/room-103/.old-cache
+                touch {home}/campus/dorms/room-103/.old-history {home}/campus/dorms/room-103/old-notes.txt
+                chown -R root:root {home}/campus/dorms/room-103
+              answer_cmd: test ! -e {home}/campus/dorms/room-103/.old-cache && find {home}/campus/dorms/room-103 -mindepth 1 -maxdepth 1 -name '.*' | wc -l
+            - answer_cmd: echo "$(ls -A {home}/campus/dorms/room-103 | grep -c '^\.') Einträge"
+          fail:
+            - answer_cmd: echo $(( $(ls -A {home}/campus/dorms/room-103 | grep -c '^\.') + 2 ))
+              feedback: 0
+            - answer_cmd: echo "$(( $(ls -A {home}/campus/dorms/room-103 | grep -c '^\.') + 2 )) entries"
+              feedback: 0
+            - answer_cmd: ls -A {home}/campus/dorms/room-103 | wc -l
+              feedback: 1
+
+  # ---------------------------------------------------------------- 2.5 --
+  - id: details
+    title:
+      de: Mehr über Dateien erfahren
+      en: Learning more about files
+    explain:
+      de: |
+        `ls -l` (*long*) zeigt zu jedem Eintrag eine Zeile mit Einzelheiten:
+
+        ```
+        {user}@rootcamp:~/campus/cafeteria$ ls -l
+        total 12
+        drwxr-xr-x 2 {user} {user} 4096 Dec 15 17:53 kitchen
+        -rw-r--r-- 1 {user} {user}  101 Dec 15 17:53 menu.txt
+        -rw-r--r-- 1 {user} {user}   33 Dec 15 17:53 opening-hours.txt
+        ```
+
+        Das erste Zeichen ist die Art: `d` für ein Verzeichnis, `-` für eine Datei. Danach folgen die Rechte, die Zahl der Links, Besitzer und Gruppe (mehr dazu in den Modulen 14 und 15), die Größe in Byte, der Zeitpunkt der letzten Änderung und der Name.
+
+        | Option | Wirkung |
+        |---|---|
+        | `-h` | Größen gut lesbar mit `K`, `M`, `G` (*human-readable*) |
+        | `-t` | nach der Zeit sortiert, die neueste zuerst (*time*) |
+        | `-r` | Reihenfolge umgedreht (*reverse*) |
+        | `-d` | das Verzeichnis selbst statt seines Inhalts (*directory*) |
+
+        Optionen kannst du verbinden: `ls -l -t` und `ls -lt` bedeuten dasselbe.
+      en: |
+        `ls -l` (*long*) shows one line of details for each entry:
+
+        ```
+        {user}@rootcamp:~/campus/cafeteria$ ls -l
+        total 12
+        drwxr-xr-x 2 {user} {user} 4096 Dec 15 17:53 kitchen
+        -rw-r--r-- 1 {user} {user}  101 Dec 15 17:53 menu.txt
+        -rw-r--r-- 1 {user} {user}   33 Dec 15 17:53 opening-hours.txt
+        ```
+
+        The first character is the type: `d` for a directory, `-` for a file. Then come the permissions, the number of links, the owner and the group (more about them in modules 14 and 15), the size in bytes, the time of the last change and the name.
+
+        | Option | Effect |
+        |---|---|
+        | `-h` | readable sizes with `K`, `M`, `G` (*human-readable*) |
+        | `-t` | sorted by time, newest first (*time*) |
+        | `-r` | order reversed (*reverse*) |
+        | `-d` | the directory itself instead of its contents (*directory*) |
+
+        You can combine options: `ls -l -t` and `ls -lt` mean the same.
+    more:
+      de: |
+        **Uhrzeit oder Jahr?** Bei Einträgen, die in den letzten sechs Monaten geändert wurden, zeigt `ls -l` die Uhrzeit, bei älteren das Jahr, zum Beispiel `Aug  1  2017`.
+
+        `total` in der ersten Zeile ist der belegte Speicherplatz in Blöcken. Den kannst du meist ignorieren.
+
+        Weitere nützliche Optionen: `-S` sortiert nach Größe, `--group-directories-first` zeigt Verzeichnisse vor den Dateien. Wie du alle Optionen eines Befehls findest, lernst du in Modul 4.
+      en: |
+        **Time or year?** For entries that were changed in the last six months, `ls -l` shows the time of day; for older ones it shows the year, for example `Aug  1  2017`.
+
+        `total` in the first line is the disk space used, in blocks. You can usually ignore it.
+
+        More useful options: `-S` sorts by size, `--group-directories-first` lists directories before files. You will learn how to find all options of a command in module 4.
+    glossary:
+      - term: long listing
+        de: "Ausführliche Liste von `ls -l`: Art und Rechte, Links, Besitzer, Gruppe, Größe, Zeitpunkt der letzten Änderung, Name."
+        en: "The detailed list of `ls -l`: type and permissions, links, owner, group, size, time of the last change, name."
+      - term: human-readable
+        de: "Gut lesbar: Größen mit K, M und G statt in Byte. `ls -lh` rechnet in Schritten von 1024: K = Kibibyte (KiB, 1024 Byte), M = Mebibyte (MiB, 1024 KiB), G = Gibibyte (GiB, 1024 MiB). `ls -l --si` rechnet in Schritten von 1000 (Kilobyte, Megabyte, Gigabyte)."
+        en: "Sizes with K, M and G instead of bytes. `ls -lh` counts in steps of 1024: K = kibibyte (KiB, 1024 bytes), M = mebibyte (MiB, 1024 KiB), G = gibibyte (GiB, 1024 MiB). `ls -l --si` counts in steps of 1000 (kilobytes, megabytes, gigabytes)."
+      - term: modification time
+        de: "Änderungszeit – wann der Inhalt zuletzt geändert wurde. `ls -l` zeigt sie, `ls -t` sortiert danach."
+        en: "When the contents were last changed. `ls -l` shows it, `ls -t` sorts by it."
+    reference:
+      - { cmd: "ls -lh", de: "lange Liste mit gut lesbaren Größen (human-readable)", en: "long listing with readable sizes (human-readable)" }
+      - { cmd: "ls -lt", de: "nach Änderungszeit sortiert, neueste zuerst (time)", en: "sorted by modification time, newest first (time)" }
+      - { cmd: "ls -ltr", de: "nach Zeit sortiert, älteste zuerst (reverse)", en: "sorted by time, oldest first (reverse)" }
+      - { cmd: "ls -ld DIR", de: "Angaben zum Verzeichnis selbst statt zu seinem Inhalt (directory)", en: "details of the directory itself instead of its contents (directory)" }
+    setup: |
+      campus_tree || exit 1
+      l="$LL_HOME/campus/library"; m="$l/media"; a="$l/archive"; b="$l/books"
+      # lecture recordings with random sizes, one of them over 1 GB (sparse files: they take no disk space)
+      empty_dir "$m" || exit 1
+      big=$(rand_num 1 5)
+      for n in 1 2 3 4 5; do
+        if [ "$n" = "$big" ]; then s=$(rand_num 1100 2900); else s=$(rand_num 120 990); fi
+        put_file "$m/lecture-0$n.mp4" < /dev/null || exit 1
+        truncate -s "$(( s * 1048576 + $(rand_num 0 999999) ))" "$m/lecture-0$n.mp4" || exit 1
+      done
+      # books: a random newest and a random oldest book (never the first one in the alphabet)
+      now=$(date +%s)
+      mapfile -t pick < <(printf '%s\n' linux-basics networking operating-systems security shell-scripts | shuf -n 2)
+      for x in databases linux-basics networking operating-systems security shell-scripts; do
+        case "$x" in
+          "${pick[0]}") age=$(rand_num 3600 172800) ;;
+          "${pick[1]}") age=$(rand_num 70000000 90000000) ;;
+          *) age=$(rand_num 345600 60000000) ;;
+        esac
+        touch -d "@$(( now - age ))" "$b/$x.txt" || exit 1
+      done
+      # archive: old exam papers with a random oldest one; the directory itself was changed later
+      empty_dir "$a" || exit 1
+      oldest=$(rand_pick biology chemistry economics history law mathematics medicine philosophy physics psychology)
+      for x in biology chemistry economics history law mathematics medicine philosophy physics psychology; do
+        printf 'Exam paper: %s\n' "$x" | put_file "$a/exam-$x.pdf" || exit 1
+        if [ "$x" = "$oldest" ]; then d=$(rand_day 1998 2001); else d=$(rand_day 2002 2015); fi
+        touch -d "$d" "$a/exam-$x.pdf" || exit 1
+      done
+      touch -d "$(rand_day 2016 2022)" "$a"
+    tasks:
+      - id: human
+        goal:
+          de: |
+            In `~/campus/library/media` liegen Aufnahmen von Vorlesungen. Wie groß ist die größte Datei? Zeig die Größen mit `ls -lh` an und antworte so, wie `ls -lh` sie schreibt, zum Beispiel `350M`.
+          en: |
+            There are lecture recordings in `~/campus/library/media`. How big is the biggest file? Show the sizes with `ls -lh` and answer the way `ls -lh` writes them, for example `350M`.
+        objectives:
+          - text: { de: "Größe der größten Aufnahme", en: "Size of the biggest recording" }
+            answer: true
+            check: |
+              m="$LL_HOME/campus/library/media"
+              big=$(ls -S "$m" | head -n 1)
+              [ -n "$big" ] || exit 1
+              [ "$(size_answer)" = "$(lh_size "$m/$big")" ] || answer_is_count "$(stat -c %s -- "$m/$big")"
+        feedback:
+          - when: |
+              m="$LL_HOME/campus/library/media"; a=$(size_answer)
+              [ -n "$a" ] || exit 1
+              while IFS= read -r x; do
+                [ "$a" = "$(lh_size "$m/$x")" ] && exit 0
+              done < <(ls -S "$m" | tail -n +2)
+              exit 1
+            de: "Das ist nicht die größte Datei. Eine Größe mit `G` ist mehr als jede Größe mit `M`, denn `1G` sind `1024M`."
+            en: "That is not the biggest file. A size with `G` is more than any size with `M`, because `1G` is `1024M`."
+        hints:
+          - de: "`ls -lh ~/campus/library/media` – die Größe steht in der fünften Spalte, direkt vor dem Datum."
+            en: "`ls -lh ~/campus/library/media` – the size is in the fifth column, right before the date."
+          - de: "`K` steht für Kibibyte (`1K` = 1024 Byte), `M` für Mebibyte (`1M` = `1024K`), `G` für Gibibyte (`1G` = `1024M`). Eine Zahl mit `G` ist also größer als jede Zahl mit `M`."
+            en: "`K` stands for kibibytes (`1K` = 1024 bytes), `M` for mebibytes (`1M` = `1024K`), `G` for gibibytes (`1G` = `1024M`). So a number with `G` is bigger than any number with `M`."
+        solution:
+          commands: ls -lh ~/campus/library/media
+          note:
+            de: "`-l` zeigt die lange Liste, `-h` macht die Größen lesbar. Die Antwort sieht etwa so aus: `1.6G`. Die Größe in Byte aus `ls -l` zählt auch."
+            en: "`-l` shows the long listing, `-h` makes the sizes readable. The answer looks something like `1.6G`. The size in bytes from `ls -l` counts, too."
+        debrief:
+          de: "Ohne `-h` hättest du Zahlen wie `1633324608` vergleichen müssen. `ls -lhS` sortiert übrigens gleich nach Größe, die größte zuerst."
+          en: "Without `-h` you would have had to compare numbers like `1633324608`. By the way, `ls -lhS` sorts by size right away, biggest first."
+        tests:
+          pass:
+            - run: ls -lh campus/library/media
+              answer_cmd: ls -lhS {home}/campus/library/media | sed -n 2p | awk '{print $5}'
+            - answer_cmd: echo "$(stat -c %s "{home}/campus/library/media/$(ls -S {home}/campus/library/media | head -n 1)") Bytes"
+            - answer_cmd: ls -lhS {home}/campus/library/media | sed -n 2p | awk '{print $5}' | tr . , | sed 's/$/ B/' | tr 'A-Z' 'a-z'
+            - before: |
+                mkdir -p {home}/campus/library
+                rm -rf {home}/campus/library/media
+                ln -s /usr/share/doc {home}/campus/library/media
+              answer_cmd: test ! -e /usr/share/doc/lecture-01.mp4 && test ! -L {home}/campus/library/media && ls -lhS {home}/campus/library/media | sed -n 2p | awk '{print $5}'
+          fail:
+            - answer_cmd: ls -lhS {home}/campus/library/media | sed -n 3p | awk '{print $5}'
+              feedback: 0
+            - answer: "5"
+            - answer_cmd: ls -lhS {home}/campus/library/media | sed -n 2p | awk '{print $5}' | tr -d 'GMK'
+
+      - id: newest
+        goal:
+          de: |
+            Welches Buch in `~/campus/library/books` wurde zuletzt geändert? Lass dir die Liste mit `ls -lt` nach der Zeit sortieren.
+          en: |
+            Which book in `~/campus/library/books` was changed most recently? Let `ls -lt` sort the list by time.
+        objectives:
+          - text: { de: "Das zuletzt geänderte Buch", en: "The book changed most recently" }
+            answer: true
+            check: answer_is_name "$(newest_in "$LL_HOME/campus/library/books")"
+        feedback:
+          - when: |
+              b="$LL_HOME/campus/library/books"; x=$(ls "$b" | head -n 1)
+              [ "$x" != "$(newest_in "$b")" ] && answer_is_name "$x"
+            de: "Das ist das erste Buch im Alphabet. Ohne `-t` sortiert `ls` nach Namen."
+            en: "That is the first book in the alphabet. Without `-t`, `ls` sorts by name."
+          - when: |
+              b="$LL_HOME/campus/library/books"; x=$(oldest_in "$b")
+              [ "$x" != "$(newest_in "$b")" ] && answer_is_name "$x"
+            de: "Das ist das älteste Buch. Bei `ls -t` steht das neueste ganz oben."
+            en: "That is the oldest book. With `ls -t` the newest one is at the very top."
+        hints:
+          - de: "`ls -lt ~/campus/library/books` – die neueste Datei steht ganz oben."
+            en: "`ls -lt ~/campus/library/books` – the newest file is at the very top."
+          - de: "Zur Kontrolle: Vergleiche die Zeitangaben in der Spalte vor dem Namen. Eine Uhrzeit heißt: in den letzten sechs Monaten geändert."
+            en: "To check: compare the times in the column before the name. A time of day means: changed in the last six months."
+        solution:
+          commands: ls -lt ~/campus/library/books
+          note:
+            de: "`-t` sortiert nach dem Zeitpunkt der letzten Änderung, das neueste Buch zuerst. Welches es ist, ist bei jedem anders."
+            en: "`-t` sorts by the time of the last change, newest book first. Which one it is differs for everyone."
+        debrief:
+          de: "Auf Servern ist `ls -lt` ein Klassiker: Welche Datei hat sich gerade geändert? Welches Protokoll wurde zuletzt geschrieben?"
+          en: "On servers, `ls -lt` is a classic: which file has just changed? Which log was written last?"
+        tests:
+          pass:
+            - run: ls -lt campus/library/books
+              answer_cmd: ls -t {home}/campus/library/books | head -n 1
+            - answer_cmd: ls -t {home}/campus/library/books | head -n 1 | sed 's/\.txt$//'
+            - before: |
+                mkdir -p /var/tmp/nav-guard3 {home}/campus/library
+                printf 'keep\n' > /var/tmp/nav-guard3/keep.txt
+                rm -rf {home}/campus/library/books
+                ln -s /var/tmp/nav-guard3 {home}/campus/library/books
+              answer_cmd: test ! -e /var/tmp/nav-guard3/databases.txt && test ! -L {home}/campus/library/books && ls -t {home}/campus/library/books | head -n 1
+          fail:
+            - answer: databases.txt
+              feedback: 0
+            - answer_cmd: ls -t {home}/campus/library/books | tail -n 1
+              feedback: 1
+
+      - id: oldest
+        goal:
+          de: |
+            Im Archiv `~/campus/library/archive` liegen alte Prüfungen. Welche Datei wurde am längsten nicht mehr geändert? Sortiere mit `-t` nach der Zeit und dreh die Reihenfolge mit `-r` um.
+          en: |
+            Old exams are kept in the archive `~/campus/library/archive`. Which file has gone unchanged the longest? Sort by time with `-t` and reverse the order with `-r`.
+        objectives:
+          - text: { de: "Die älteste Datei im Archiv", en: "The oldest file in the archive" }
+            answer: true
+            check: answer_is_name "$(oldest_in "$LL_HOME/campus/library/archive")"
+        feedback:
+          - when: |
+              a="$LL_HOME/campus/library/archive"; n=$(newest_in "$a")
+              [ "$n" != "$(oldest_in "$a")" ] && answer_is_name "$n"
+            de: "Das ist die neueste Datei. `-t` sortiert die neueste nach oben, `-r` dreht das um."
+            en: "That is the newest file. `-t` puts the newest at the top, `-r` reverses that."
+        hints:
+          - de: "`ls -lt` zeigt die neueste Datei zuerst, die älteste steht also ganz unten. Mit `-r` kommt sie nach oben."
+            en: "`ls -lt` shows the newest file first, so the oldest is at the very bottom. With `-r` it moves to the top."
+          - de: "`ls -ltr ~/campus/library/archive` – die erste Datei der Liste ist die gesuchte."
+            en: "`ls -ltr ~/campus/library/archive` – the first file in the list is the one you are looking for."
+        solution:
+          commands: ls -ltr ~/campus/library/archive
+          note:
+            de: "`-t` sortiert nach der Zeit, `-r` kehrt die Reihenfolge um: die älteste zuerst. Welche Datei es ist, ist bei jedem anders."
+            en: "`-t` sorts by time, `-r` reverses the order: oldest first. Which file it is differs for everyone."
+        debrief:
+          de: "`ls -ltr` hilft besonders in Verzeichnissen mit vielen Dateien: Die neueste Datei steht dann ganz unten, direkt über der Eingabeaufforderung – du musst nicht nach oben blättern."
+          en: "`ls -ltr` helps especially in directories with many files: the newest file is then at the very bottom, right above the prompt – you do not have to scroll up."
+        tests:
+          pass:
+            - run: ls -ltr campus/library/archive
+              answer_cmd: ls -tr {home}/campus/library/archive | head -n 1
+            - answer_cmd: ls -t {home}/campus/library/archive | tail -n 1 | sed 's/\.pdf$//'
+          fail:
+            - answer_cmd: ls -t {home}/campus/library/archive | head -n 1
+              feedback: 0
+            - answer: archive
+
+      - id: directory-itself
+        goal:
+          de: |
+            Geh ins Archiv `~/campus/library/archive`. Wann wurde dieses Verzeichnis **selbst** zuletzt geändert? Trage das Jahr ein. `ls -l` allein zeigt nur, was darin liegt – du brauchst eine weitere Option.
+          en: |
+            Go into the archive `~/campus/library/archive`. When was this directory **itself** last changed? Enter the year. `ls -l` alone only shows what is inside it – you need one more option.
+        objectives:
+          - text: { de: "Deine Shell ist im Archiv", en: "Your shell is in the archive" }
+            check: cwd_is "$LL_HOME/campus/library/archive"
+          - text: { de: "Jahr der letzten Änderung von `archive`", en: "Year of the last change of `archive`" }
+            answer: true
+            check: answer_is_year "$LL_HOME/campus/library/archive"
+        feedback:
+          - when: answer_is_inner_year "$LL_HOME/campus/library/archive"
+            de: "Das ist das Jahr einer Datei **im** Archiv. Gesucht ist das Verzeichnis selbst."
+            en: "That is the year of a file **in** the archive. The task asks for the directory itself."
+        hints:
+          - de: "Die Tabelle oben nennt eine Option, die das Verzeichnis selbst zeigt statt seines Inhalts. Und das Verzeichnis, in dem du gerade bist, hat einen Kurznamen: `.`."
+            en: "The table above names an option that shows the directory itself instead of its contents. And the directory you are in right now has a short name: `.`."
+          - de: "Im Archiv: `ls -ld .` – das Jahr steht direkt vor dem Namen `.`."
+            en: "In the archive: `ls -ld .` – the year is right before the name `.`."
+        solution:
+          commands: |
+            cd ~/campus/library/archive
+            ls -ld .
+          note:
+            de: "`-d` nimmt das Verzeichnis selbst, `-l` zeigt die Einzelheiten dazu, und `.` ist dein Arbeitsverzeichnis. Von überall klappt auch `ls -ld ~/campus/library/archive`."
+            en: "`-d` takes the directory itself, `-l` shows its details, and `.` is your working directory. `ls -ld ~/campus/library/archive` works from anywhere, too."
+        debrief:
+          de: "Die Änderungszeit eines Verzeichnisses ändert sich, wenn darin eine Datei angelegt, gelöscht oder umbenannt wird – nicht, wenn sich nur der Inhalt einer Datei ändert."
+          en: "The modification time of a directory changes when a file in it is created, deleted or renamed – not when only the contents of a file change."
+        tests:
+          pass:
+            - run: |
+                cd campus/library/archive
+                ls -ld .
+              answer_cmd: stat -c %y {home}/campus/library/archive | cut -c1-4
+            - run: |
+                cd ~/campus/library/archive
+                ls -l ..
+              answer_cmd: ls -l {home}/campus/library | awk '$NF == "archive" {print $8}'
+            - before: |
+                mkdir -p /var/tmp/nav-guard2 {home}/campus/library
+                printf 'keep\n' > /var/tmp/nav-guard2/keep.txt
+                rm -rf {home}/campus/library/archive
+                ln -s /var/tmp/nav-guard2 {home}/campus/library/archive
+              run: |
+                cd ~/campus/library/archive/
+                ls -ld ~/campus/library/archive
+              answer_cmd: test -e /var/tmp/nav-guard2/keep.txt && test ! -L {home}/campus/library/archive && ls -ld {home}/campus/library/archive | awk '{print $6, $7, $8}'
+          fail:
+            - run: cd ~/campus/library/archive
+              answer_cmd: stat -c %y "$(ls -d {home}/campus/library/archive/* | head -n 1)" | cut -c1-4
+              feedback: 0
+            - run: cd ~/campus/library/archive
+              answer: "1999"
+            - answer_cmd: stat -c %y {home}/campus/library/archive | cut -c1-4
+
+  # ---------------------------------------------------------------- 2.6 --
+  - id: spaces
+    title:
+      de: Namen mit Leerzeichen benutzen
+      en: Using names with spaces
+    explain:
+      de: |
+        Die Shell zerlegt jeden Befehl an den Leerzeichen in einzelne Wörter. Ein Name mit Leerzeichen wird dadurch zu mehreren Argumenten:
+
+        ```
+        {user}@rootcamp:~$ cd my photos
+        -bash: cd: too many arguments
+        ```
+
+        `cd` hat zwei Argumente bekommen: `my` und `photos`. Damit der Name zusammenbleibt, gibt es zwei Wege:
+
+        | Schreibweise | Was du tust |
+        |---|---|
+        | `cd "my photos"` | den ganzen Namen in Anführungszeichen setzen |
+        | `cd my\ photos` | vor jedes Leerzeichen einen Backslash `\` setzen |
+
+        [[Tab]] setzt die Backslashes für dich: Aus `cd my` [[Tab]] wird `cd my\ photos/`.
+
+        `ls` zeigt solche Namen in einfachen Anführungszeichen an, etwa `'my photos'`. Die Anführungszeichen gehören nicht zum Namen. Mit `ls -1` (der Ziffer Eins) steht jeder Name in einer eigenen Zeile.
+
+        Auf der deutschen Tastatur: `"` ist [[Shift+2]], `\` ist [[AltGr+ß]].
+      en: |
+        The shell splits every command into separate words at the spaces. So a name with spaces becomes several arguments:
+
+        ```
+        {user}@rootcamp:~$ cd my photos
+        -bash: cd: too many arguments
+        ```
+
+        `cd` received two arguments: `my` and `photos`. There are two ways to keep the name together:
+
+        | How to write it | What you do |
+        |---|---|
+        | `cd "my photos"` | put the whole name in quotes |
+        | `cd my\ photos` | put a backslash `\` before every space |
+
+        [[Tab]] adds the backslashes for you: `cd my` [[Tab]] becomes `cd my\ photos/`.
+
+        `ls` shows such names in single quotes, e.g. `'my photos'`. The quotes are not part of the name. With `ls -1` (the digit one) every name is on a line of its own.
+
+        On a German keyboard: `"` is [[Shift+2]], `\` is [[AltGr+ß]].
+    more:
+      de: |
+        Einfache Anführungszeichen `'…'` wirken hier genauso wie doppelte. Unterschiede gibt es erst bei Zeichen wie `$` – mehr dazu in Modul 9.
+
+        **Achtung bei `~`:** In Anführungszeichen ersetzt die Shell `~` nicht durch dein Home-Verzeichnis. `cd "~/campus/lost and found"` scheitert darum mit `No such file or directory`. Lass `~/` draußen: `cd ~/"campus/lost and found"`.
+
+        Viele Linux-Nutzer vermeiden Leerzeichen in Namen und nehmen stattdessen `-` oder `_`, zum Beispiel `lost-and-found`. Das spart Tipparbeit.
+
+        Das einfache Anführungszeichen `'` liegt auf der deutschen Tastatur auf [[Shift+#]]. Die Taste rechts neben [[ß]] liefert dagegen `´` – einen Akzent, kein Anführungszeichen.
+      en: |
+        Single quotes `'…'` work just like double quotes here. They only differ with characters such as `$` – more about that in module 9.
+
+        **Careful with `~`:** inside quotes the shell does not replace `~` with your home directory. That is why `cd "~/campus/lost and found"` fails with `No such file or directory`. Keep `~/` outside: `cd ~/"campus/lost and found"`.
+
+        Many Linux users avoid spaces in names and use `-` or `_` instead, for example `lost-and-found`. That saves typing.
+
+        On a German keyboard the single quote `'` is on [[Shift+#]]. The key to the right of [[ß]], on the other hand, gives `´` – an accent, not a quote.
+    glossary:
+      - term: quoting
+        de: "Quoting – Anführungszeichen oder ein Backslash schützen Leerzeichen und Sonderzeichen, damit die Shell sie als normalen Text behandelt."
+        en: "Protecting spaces and special characters with quotes or a backslash, so that the shell treats them as normal text."
+      - term: backslash
+        de: 'Backslash – das Zeichen `\`. Vor einem Leerzeichen hält es einen Namen zusammen, z. B. `lost\ and\ found`. Deutsche Tastatur: [[AltGr+ß]].'
+        en: 'The character `\`. Before a space it keeps a name together, e.g. `lost\ and\ found`. German keyboard: [[AltGr+ß]].'
+      - term: too many arguments
+        de: "Fehlermeldung: Ein Befehl hat mehr Argumente bekommen, als er verarbeiten kann – oft wegen eines Namens mit Leerzeichen ohne Anführungszeichen."
+        en: "Error message: a command received more arguments than it can handle – often because of a name with spaces without quotes."
+    reference:
+      - { cmd: 'cd "lost and found"', de: "Name mit Leerzeichen in Anführungszeichen", en: "a name with spaces in quotes" }
+      - { cmd: 'cd lost\ and\ found', de: "Name mit Leerzeichen, vor jedem Leerzeichen ein Backslash", en: "a name with spaces, a backslash before every space" }
+      - { cmd: "ls -1", de: "ein Name pro Zeile (die Ziffer Eins)", en: "one name per line (the digit one)" }
+    setup: |
+      campus_tree || exit 1
+      # the lost and found office: names with spaces
+      l="$LL_HOME/campus/lost and found"
+      ensure_dir "$l" "$l/summer term 2026" "$l/winter term 2025" || exit 1
+      items=("black umbrella" "blue water bottle" "bicycle key" "grey hoodie" "reading glasses" "red scarf" "USB stick" "lunch box" "pencil case" "wool hat" "left glove" "student ID card")
+      # a list of random length, so its size differs
+      shuf -n "$(rand_num 4 9)" -e "${items[@]}" | put_file "$l/list of items.txt" || exit 1
+      printf 'sun hat\n' | ensure_file "$l/summer term 2026/sun hat.txt" || exit 1
+      printf 'water bottle\n' | ensure_file "$l/summer term 2026/water bottle.txt" || exit 1
+      # a random number of things found in the winter term
+      w="$l/winter term 2025"
+      empty_dir "$w" || exit 1
+      shuf -n "$(rand_num 5 9)" -e "${items[@]}" | while IFS= read -r x; do
+        printf 'Found in winter term 2025: %s\n' "$x" | put_file "$w/$x.txt" || exit 1
+      done || exit 1
+    tasks:
+      - id: quotes
+        goal:
+          de: |
+            Auf dem Campus gibt es ein Fundbüro: das Verzeichnis `~/campus/lost and found`. Wechsle nach `~/campus` und tippe zuerst `cd lost and found` ohne Anführungszeichen. Lies die Meldung – und wechsle dann richtig hinein, mit Anführungszeichen.
+          en: |
+            The campus has a lost and found office: the directory `~/campus/lost and found`. Change to `~/campus` and first type `cd lost and found` without quotes. Read the message – then change into it properly, with quotes.
+        objectives:
+          - text: { de: "Du hast `cd lost and found` ohne Anführungszeichen probiert", en: "You tried `cd lost and found` without quotes" }
+            sticky: true
+            check: |
+              last_exit_is 1 && last_cmd_matches '^[[:space:]]*cd[[:space:]]+([^"'\''[:space:]]*/)?lost[[:space:]]+and'
+          - text: { de: "Deine Shell ist in `~/campus/lost and found`", en: "Your shell is in `~/campus/lost and found`" }
+            check: cwd_is "$LL_HOME/campus/lost and found"
+        feedback:
+          - when: |
+              last_exit_is 1 && last_cmd_matches '^[[:space:]]*cd[[:space:]]+["'\'']~'
+            de: "In Anführungszeichen ersetzt die Shell `~` nicht durch dein Home-Verzeichnis. `cd` hat darum ein Verzeichnis gesucht, das wirklich `~` heißt."
+            en: "Inside quotes the shell does not replace `~` with your home directory. So `cd` looked for a directory that is really called `~`."
+        hints:
+          - de: "`cd ~/campus`, dann `cd lost and found`. Die Meldung `too many arguments` ist hier gewollt."
+            en: "`cd ~/campus`, then `cd lost and found`. The message `too many arguments` is intended here."
+          - de: 'Jetzt mit Anführungszeichen: `cd "lost and found"`. Das `"` tippst du mit [[Shift+2]].'
+            en: 'Now with quotes: `cd "lost and found"`. On a German keyboard `"` is [[Shift+2]].'
+        solution:
+          commands: |
+            cd ~/campus
+            cd lost and found
+            cd "lost and found"
+          note:
+            de: "`cd` meldet zuerst `too many arguments`, weil es drei Wörter bekommt. Mit Anführungszeichen ist `lost and found` ein einziges Argument."
+            en: "First `cd` reports `too many arguments`, because it gets three words. With quotes, `lost and found` is one single argument."
+        debrief:
+          de: "Die Anführungszeichen sind nur für die Shell da: Sie hält den Namen damit zusammen und entfernt sie dann wieder. `cd` bekommt nur `lost and found` – im Namen des Verzeichnisses stehen keine Anführungszeichen."
+          en: "The quotes are only there for the shell: it keeps the name together with them and then removes them. `cd` only gets `lost and found` – the name of the directory contains no quotes."
+        tests:
+          pass:
+            - steps:
+                - run: |
+                    cd campus
+                    cd lost and found
+                - run: cd "campus/lost and found"
+            - steps:
+                - run: cd ~/campus/lost and found
+                - run: |
+                    cd ~/campus
+                    cd 'lost and found'
+            - steps:
+                - run: |
+                    cd campus
+                    cd lost and found
+                  last_cmd: " cd lost and found"
+                - run: cd ~/"campus/lost and found/"
+            - before: |
+                mkdir -p {home}/campus
+                rm -rf "{home}/campus/lost and found"
+                printf 'not a directory\n' > "{home}/campus/lost and found"
+              steps:
+                - run: |
+                    cd campus
+                    cd lost and found
+                - run: cd "campus/lost and found"
+          fail:
+            - run: cd "campus/lost and found"
+            - steps:
+                - run: |
+                    cd campus
+                    cd lost and found
+            - run: cd "~/campus/lost and found"
+              feedback: 0
+
+      - id: backslash
+        goal:
+          de: |
+            Wechsle im Fundbüro in das Verzeichnis `summer term 2026`. Tippe dafür nur `cd sum` und drücke [[Tab]]. Schau dir an, wie die Shell den Namen ergänzt, und drücke dann [[Enter]].
+          en: |
+            In the lost and found office, change into the directory `summer term 2026`. For this, type only `cd sum` and press [[Tab]]. Look at how the shell completes the name, then press [[Enter]].
+        objectives:
+          - text: { de: "Deine Shell ist in `summer term 2026`", en: "Your shell is in `summer term 2026`" }
+            check: cwd_is "$LL_HOME/campus/lost and found/summer term 2026"
+        feedback:
+          - when: last_exit_is 1 && last_cmd_matches '^[[:space:]]*cd[[:space:]]+summer\\[[:space:]]+term[[:space:]]'
+            de: "`cd` hat zwei Argumente bekommen: `summer term` und `2026`. Vor dem zweiten Leerzeichen steht kein Backslash."
+            en: "`cd` got two arguments: `summer term` and `2026`. There is no backslash before the second space."
+          - when: last_exit_is 1 && last_cmd_matches '^[[:space:]]*cd[[:space:]]+summer[[:space:]]+term'
+            de: "`cd` hat drei Argumente bekommen: `summer`, `term` und `2026`. Ohne Backslash oder Anführungszeichen trennt die Shell den Namen an jedem Leerzeichen."
+            en: "`cd` got three arguments: `summer`, `term` and `2026`. Without backslashes or quotes the shell splits the name at every space."
+        hints:
+          - de: "Schau auf die Eingabeaufforderung: Bist du in `~/campus/lost and found`? Dann tippe `cd sum` und drücke [[Tab]] – noch ohne [[Enter]]."
+            en: "Look at the prompt: are you in `~/campus/lost and found`? Then type `cd sum` and press [[Tab]] – without [[Enter]] yet."
+          - de: 'Die Shell schreibt `cd summer\ term\ 2026/`: Vor jedem Leerzeichen steht ein `\`. Von Hand tippst du den Backslash mit [[AltGr+ß]].'
+            en: 'The shell writes `cd summer\ term\ 2026/`: there is a `\` before every space. On a German keyboard you type the backslash by hand with [[AltGr+ß]].'
+        solution:
+          commands: |
+            cd summer\ term\ 2026/
+          note:
+            de: 'Tippe nur `cd sum` und drücke [[Tab]]. Der Backslash `\` vor einem Leerzeichen sagt der Shell: Hier nicht trennen. `cd "summer term 2026"` führt genauso ans Ziel.'
+            en: 'Type only `cd sum` and press [[Tab]]. The backslash `\` before a space tells the shell: do not split here. `cd "summer term 2026"` gets you there just as well.'
+        debrief:
+          de: "Anführungszeichen und Backslashes führen zum selben Ziel. Mit [[Tab]] musst du über keins von beiden nachdenken – ein Grund mehr, [[Tab]] ständig zu benutzen."
+          en: "Quotes and backslashes lead to the same result. With [[Tab]] you do not have to think about either of them – one more reason to use [[Tab]] all the time."
+        tests:
+          pass:
+            - cwd: "{home}/campus/lost and found"
+              run: cd summer\ term\ 2026/
+            - run: cd "campus/lost and found/summer term 2026"
+            - run: cd ~/campus/lost\ and\ found/summer\ term\ 2026
+          fail:
+            - cwd: "{home}/campus/lost and found"
+              run: cd summer\ term 2026
+              feedback: 0
+            - cwd: "{home}/campus/lost and found"
+              run: cd summer term 2026
+              feedback: 1
+            - run: cd campus/lost\ and\ found/summer
+              feedback: none
+
+      - id: list-size
+        goal:
+          de: |
+            Im Fundbüro liegt die Datei `list of items.txt`, eine Liste aller Fundsachen. Wie groß ist sie in Byte? Zeig nur diese eine Datei mit `ls -l` an.
+          en: |
+            In the lost and found office there is the file `list of items.txt`, a list of all found items. How big is it in bytes? Show just this one file with `ls -l`.
+        objectives:
+          - text: { de: "Größe von `list of items.txt` in Byte", en: "Size of `list of items.txt` in bytes" }
+            answer: true
+            check: answer_is_count "$(stat -c %s "$LL_HOME/campus/lost and found/list of items.txt")"
+        feedback:
+          - when: |
+              last_exit_is 2 && last_cmd_matches '^[[:space:]]*ls[[:space:]]' &&
+                last_cmd_matches '(^|[^\\])[[:space:]]+of[[:space:]]+items' && ! last_cmd_matches "[\"']"
+            de: "`ls` hat drei Namen bekommen: `list`, `of` und `items.txt`. Dateien mit diesen Namen gibt es nicht."
+            en: "`ls` got three names: `list`, `of` and `items.txt`. There are no files with these names."
+          - when: answer_is_count 4096
+            de: "4096 ist die Größe eines Verzeichnisses. Gesucht ist die Datei `list of items.txt`."
+            en: "4096 is the size of a directory. The task asks for the file `list of items.txt`."
+        hints:
+          - de: "Bist du im Fundbüro? `ls -l` braucht den Namen der Datei als Argument – und dieser Name enthält Leerzeichen."
+            en: "Are you in the lost and found office? `ls -l` needs the name of the file as an argument – and this name contains spaces."
+          - de: 'Zum Beispiel `ls -l "list of items.txt"` oder `ls -l list\ of\ items.txt`. Die Größe in Byte steht in der fünften Spalte, direkt vor dem Datum.'
+            en: 'For example `ls -l "list of items.txt"` or `ls -l list\ of\ items.txt`. The size in bytes is in the fifth column, right before the date.'
+        solution:
+          commands: |
+            cd ~/campus/lost\ and\ found
+            ls -l "list of items.txt"
+          note:
+            de: 'Die Größe steht in der fünften Spalte. Sie ist bei jedem anders, weil die Liste unterschiedlich lang ist. `ls -l list\ of\ items.txt` und [[Tab]] führen genauso ans Ziel.'
+            en: 'The size is in the fifth column. It is different for everyone, because the list has a different length. `ls -l list\ of\ items.txt` and [[Tab]] get you there just as well.'
+        debrief:
+          de: 'Anführungszeichen und Backslashes helfen bei jedem Befehl, auch bei `less`: `less "list of items.txt"` zeigt dir, was auf der Liste steht.'
+          en: 'Quotes and backslashes work with every command, `less` included: `less "list of items.txt"` shows you what is on the list.'
+        tests:
+          pass:
+            - run: |
+                cd ~/campus/lost\ and\ found
+                ls -l "list of items.txt"
+              answer_cmd: stat -c %s "{home}/campus/lost and found/list of items.txt"
+            - run: ls -l ~/campus/lost\ and\ found/list\ of\ items.txt
+              answer_cmd: ls -l "{home}/campus/lost and found/list of items.txt" | awk '{print $5}'
+            - run: |
+                cd ~/"campus/lost and found"
+                ls -l
+              answer_cmd: wc -c < "{home}/campus/lost and found/list of items.txt"
+            - run: ls -l ~/campus/"lost and found"/'list of items.txt'
+              answer_cmd: echo "$(stat -c %s "{home}/campus/lost and found/list of items.txt") Byte"
+          fail:
+            - run: |
+                cd "campus/lost and found"
+                ls -l list of items.txt
+              feedback: 0
+            - answer: "4096"
+              feedback: 1
+            - run: |
+                cd campus
+                ls -l "list of items.txt"
+              feedback: none
+            - run: |
+                cd "campus/lost and found"
+                ls --color=auto -l list of items.txt
+              answer: "3"
+              feedback: 0
+
+      - id: one-per-line
+        goal:
+          de: |
+            Im Fundbüro gibt es das Verzeichnis `winter term 2025`. Darin liegt für jede Fundsache aus diesem Semester eine Datei. Wie viele Dateien sind es? In Spalten siehst du schlecht, wo ein Name mit Leerzeichen endet – eine Option aus der Erklärung hilft beim Zählen.
+          en: |
+            The lost and found office has a directory `winter term 2025`. In it there is one file for each item found in that term. How many files are there? In columns it is hard to see where a name with spaces ends – an option from the explanation helps with counting.
+        objectives:
+          - text: { de: "Anzahl der Dateien in `winter term 2025`", en: "Number of files in `winter term 2025`" }
+            answer: true
+            check: answer_is_count "$(ls -A "$LL_HOME/campus/lost and found/winter term 2025" | wc -l)"
+        feedback:
+          - when: answer_is_count "$(ls "$LL_HOME/campus/lost and found/winter term 2025" | wc -w)"
+            de: "Das ist die Zahl der Wörter, nicht der Dateien. Viele Namen bestehen aus mehreren Wörtern."
+            en: "That is the number of words, not of files. Many names consist of several words."
+        hints:
+          - de: "Mit `ls -1` steht jeder Name in einer eigenen Zeile. Die `1` ist die Ziffer Eins, kein kleines L."
+            en: "With `ls -1` every name is on a line of its own. The `1` is the digit one, not a small L."
+          - de: "Wechsle hinein, zum Beispiel mit `cd ~/campus/lost` [[Tab]] `wi` [[Tab]], und tippe `ls -1`. Jede Zeile ist ein Name, also eine Datei; die Anführungszeichen gehören nicht zum Namen."
+            en: "Change into it, for example with `cd ~/campus/lost` [[Tab]] `wi` [[Tab]], and type `ls -1`. Every line is one name, so one file; the quotes are not part of the name."
+        solution:
+          commands: |
+            cd ~/campus/lost\ and\ found/winter\ term\ 2025
+            ls -1
+          note:
+            de: "Jede Zeile von `ls -1` ist eine Datei. Die Anzahl ist bei jedem anders."
+            en: "Every line of `ls -1` is one file. The number is different for everyone."
+        debrief:
+          de: "In Spalten ist schwer zu erkennen, wo ein Name mit Leerzeichen endet. `ls -1` löst das. In Modul 7 lernst du, wie Linux die Zeilen für dich zählt."
+          en: "In columns it is hard to see where a name with spaces ends. `ls -1` solves that. In module 7 you will learn how Linux counts the lines for you."
+        tests:
+          pass:
+            - run: |
+                cd ~/campus/lost\ and\ found/winter\ term\ 2025
+                ls -1
+              answer_cmd: ls -A "{home}/campus/lost and found/winter term 2025" | wc -l
+            - answer_cmd: find "{home}/campus/lost and found/winter term 2025" -mindepth 1 -maxdepth 1 | wc -l
+            - answer_cmd: echo "$(ls -A "{home}/campus/lost and found/winter term 2025" | wc -l) Dateien"
+            - before: |
+                mkdir -p "{home}/campus/lost and found"
+                rm -rf "{home}/campus/lost and found/winter term 2025"
+                printf 'not a directory\n' > "{home}/campus/lost and found/winter term 2025"
+              run: |
+                cd ~/campus/lost\ and\ found/winter\ term\ 2025/
+                ls -1
+              answer_cmd: test -d "{home}/campus/lost and found/winter term 2025" && ls -A "{home}/campus/lost and found/winter term 2025" | wc -l
+          fail:
+            - answer_cmd: ls "{home}/campus/lost and found/winter term 2025" | wc -w
+              feedback: 0
+            - answer: "1"
+
+  # ---------------------------------------------------------------- 2.7 --
+  - id: review
+    title:
+      de: "Wiederholung: Das Labyrinth"
+      en: "Review: the maze"
+    explain:
+      de: |
+        Unter dem Campus liegt ein altes Labyrinth aus Kellern und Gängen: `~/campus/maze`. Hier brauchst du alles aus diesem Modul – mit weniger Anleitung.
+
+        | Befehl | Wozu |
+        |---|---|
+        | `pwd` | Wo bin ich? |
+        | `cd PFAD` | wechseln, mit relativem oder absolutem Pfad |
+        | `cd ..`, `cd -`, `cd` | eine Ebene hoch, zurück, nach Hause |
+        | `ls -R` | auch den Inhalt aller Unterverzeichnisse zeigen |
+        | `ls -a`, `ls -A` | auch versteckte Einträge zeigen |
+        | `ls -l`, `-h`, `-t`, `-r`, `-d` | Einzelheiten, lesbare Größen, nach Zeit, umgekehrt, das Verzeichnis selbst |
+        | `"…"`, `\` | Namen mit Leerzeichen |
+        | `less DATEI` | eine Datei lesen, beenden mit [[q]] (Modul 1) |
+
+        Neu ist nur eins: `ls -R` zeigt keine versteckten Verzeichnisse und geht auch nicht hinein – mit `ls -aR` siehst du alles.
+
+        Wenn du nicht weiterkommst: Lies die Fehlermeldung, prüfe mit `pwd`, wo du bist, und nutze die Tipps erst danach.
+      en: |
+        Below the campus there is an old maze of cellars and corridors: `~/campus/maze`. Here you need everything from this module – with less guidance.
+
+        | Command | What for |
+        |---|---|
+        | `pwd` | Where am I? |
+        | `cd PATH` | change directory, with a relative or absolute path |
+        | `cd ..`, `cd -`, `cd` | one level up, back, home |
+        | `ls -R` | also show the contents of all subdirectories |
+        | `ls -a`, `ls -A` | show hidden entries, too |
+        | `ls -l`, `-h`, `-t`, `-r`, `-d` | details, readable sizes, by time, reversed, the directory itself |
+        | `"…"`, `\` | names with spaces |
+        | `less FILE` | read a file, quit with [[q]] (module 1) |
+
+        Only one thing is new: `ls -R` does not show hidden directories and does not go into them – with `ls -aR` you see everything.
+
+        If you get stuck: read the error message, check with `pwd` where you are, and only then use the hints.
+    reference:
+      - { cmd: "ls -aR DIR", de: "zeigt DIR mit allen Unterverzeichnissen, auch den versteckten", en: "lists DIR with all its subdirectories, hidden ones included" }
+    setup: |
+      campus_tree || exit 1
+      # the maze: the directories always stay the same
+      m="$LL_HOME/campus/maze"
+      ensure_dir "$m" "$m"/{east,north,south,west} "$m/east/boiler room" "$m/east/boiler room/pipes" "$m/east/workshop" \
+        "$m/north/long corridor" "$m/north/long corridor/stairs" "$m/north/storeroom" \
+        "$m/south/cellar" "$m/south/cellar/.crawlspace" "$m/south/tunnel" "$m/south/tunnel/dead end" \
+        "$m/west/.trapdoor" "$m/west/.trapdoor/well" "$m/west/old library" || exit 1
+      # things lying around; one of them is much bigger than the others (a sparse file: it takes no disk space)
+      big=$(rand_pick lantern.txt blanket.txt rope.txt chalk.txt torch.txt old-map.txt)
+      for x in "east/workshop/lantern.txt:An old lantern without oil." "east/boiler room/blanket.txt:A dusty blanket." \
+               "north/long corridor/stairs/rope.txt:Ten metres of rope." "north/storeroom/chalk.txt:A box of white chalk." \
+               "south/tunnel/torch.txt:A torch with a flat battery." "west/old library/old-map.txt:A map of the maze, mostly unreadable."; do
+        p="$m/${x%%:*}"
+        if [ "${p##*/}" = "$big" ]; then
+          ensure_file "$p" < /dev/null || exit 1
+          truncate -s "$(( $(rand_num 3 9) * 1048576 + $(rand_num 0 999999) ))" "$p" || exit 1
+        else
+          printf '%s\n' "${x#*:}" | ensure_file "$p" || exit 1
+        fi
+      done
+      state_set nav-big "$big"
+      # the way out, a decoy with a capital E, the key and the note move to new places every time
+      remove_all "$m" exit.txt Exit.txt key.txt note.txt || exit 1
+      mapfile -t two < <(shuf -n 2 -e "east/boiler room/pipes" "east/workshop" "north/long corridor/stairs" "north/storeroom" "south/tunnel/dead end" "west/old library")
+      printf 'EXIT. You found the way out of the maze.\n' | put_file "$m/${two[0]}/exit.txt" || exit 1
+      printf 'Not this one. Linux tells upper and lower case apart.\n' | put_file "$m/${two[1]}/Exit.txt" || exit 1
+      state_set nav-exit "${two[0]}"
+      k=$(rand_pick "south/cellar/.crawlspace" "west/.trapdoor" "west/.trapdoor/well")
+      printf 'A rusty iron key.\n' | put_file "$m/$k/key.txt" || exit 1
+      state_set nav-key "$k"
+      n=$(rand_pick "east/boiler room" "east/boiler room/pipes" "north/long corridor" "north/long corridor/stairs" "south/tunnel/dead end" "west/old library")
+      code=$(rand_code 6)
+      printf 'Code: %s\n' "$code" | put_file "$m/$n/note.txt" || exit 1
+      state_set nav-note "$code"
+      # the old library was last changed long ago (after all files are in place)
+      touch -d "$(rand_day 1985 2015)" "$m/west/old library"
+    tasks:
+      - id: exit
+        goal:
+          de: |
+            Irgendwo im Labyrinth `~/campus/maze` liegt die Datei `exit.txt`, der Ausgang. Finde sie und wechsle in ihr Verzeichnis.
+          en: |
+            Somewhere in the maze `~/campus/maze` is the file `exit.txt`, the way out. Find it and change into its directory.
+        objectives:
+          - text: { de: "Du bist im Verzeichnis mit `exit.txt`", en: "You are in the directory with `exit.txt`" }
+            check: cwd_is "$LL_HOME/campus/maze/$(state_get nav-exit)"
+        feedback:
+          - when: cd_into_file
+            de: "Das Ziel deines `cd` ist eine Datei. `cd` wechselt nur in Verzeichnisse."
+            en: "The target of your `cd` is a file. `cd` only changes into directories."
+          - when: |
+              [ -e "$LL_CWD/Exit.txt" ] && ! cwd_is "$LL_HOME/campus/maze/$(state_get nav-exit)"
+            de: "Hier liegt `Exit.txt` mit großem E. Gesucht ist `exit.txt` – Linux unterscheidet Groß- und Kleinschreibung."
+            en: "This is `Exit.txt` with a capital E. You are looking for `exit.txt` – Linux tells upper and lower case apart."
+        hints:
+          - de: "Welcher Befehl zeigt den Inhalt eines Verzeichnisses mitsamt allen Unterverzeichnissen?"
+            en: "Which command shows the contents of a directory together with all its subdirectories?"
+          - de: "`ls -R ~/campus/maze` zeigt alle sichtbaren Verzeichnisse des Labyrinths mit ihrem Inhalt. Achte auf Groß- und Kleinschreibung."
+            en: "`ls -R ~/campus/maze` shows all visible directories of the maze with their contents. Mind upper and lower case."
+          - de: "Über dem Block mit `exit.txt` steht der Pfad des Verzeichnisses, mit einem Doppelpunkt am Ende. Hat der Pfad Leerzeichen, zeigt `ls` ihn in Anführungszeichen – so kannst du ihn ohne den Doppelpunkt für `cd` übernehmen."
+            en: "Above the block with `exit.txt` is the path of the directory, with a colon at the end. If the path has spaces, `ls` shows it in quotes – you can use it for `cd` just like that, without the colon."
+        solution:
+          commands: |
+            ls -R ~/campus/maze
+            cd ~/campus/maze/east/workshop
+          note:
+            de: "Wo der Ausgang liegt, ist bei jedem anders – `east/workshop` ist nur ein Beispiel. `Exit.txt` mit großem E ist eine Falle."
+            en: "Where the way out is differs for everyone – `east/workshop` is just an example. `Exit.txt` with a capital E is a trap."
+        debrief:
+          de: "Für Linux sind `exit.txt` und `Exit.txt` zwei verschiedene Namen. Unter Windows wäre das dieselbe Datei."
+          en: "To Linux, `exit.txt` and `Exit.txt` are two different names. On Windows they would be the same file."
+        tests:
+          pass:
+            - run: cd "$(dirname "$(find ~/campus/maze -name exit.txt)")"
+            - run: |
+                cd ~/campus/maze
+                for x in */ */*/ */*/*/; do if [ -e "$x/exit.txt" ]; then cd "$x"; break; fi; done
+            - before: |
+                mkdir -p {home}/campus/maze/north/storeroom "{home}/campus/maze/west/old library"
+                printf 'An old exit.\n' > {home}/campus/maze/north/storeroom/exit.txt
+                printf 'An old key.\n' > "{home}/campus/maze/west/old library/key.txt"
+                rm -rf {home}/campus/maze/south/tunnel
+                ln -s /etc {home}/campus/maze/south/tunnel
+              run: test ! -e /etc/torch.txt && cd "$(dirname "$(find ~/campus/maze -name exit.txt)")"
+          fail:
+            - run: cd ~/campus/maze/east/workshop/lantern.txt
+              feedback: 0
+            - run: cd "{home}/campus/maze/east/boiler room/blanket.txt/"
+              feedback: 0
+            - cwd: "{home}/campus/maze/east"
+              run: cd boiler\ room/blanket.txt
+              feedback: 0
+            - run: cd "$(dirname "$(find ~/campus/maze -name Exit.txt)")"
+              feedback: 1
+            - run: cd ~/campus/maze
+              feedback: none
+
+      - id: key
+        goal:
+          de: |
+            Im Labyrinth liegt auch ein Schlüssel: die Datei `key.txt`. Sie ist in einem versteckten Verzeichnis. Trage den absoluten Pfad dieses Verzeichnisses ein.
+          en: |
+            There is also a key in the maze: the file `key.txt`. It is in a hidden directory. Enter the absolute path of this directory.
+        objectives:
+          - text: { de: "Absoluter Pfad des Verzeichnisses mit `key.txt`", en: "Absolute path of the directory with `key.txt`" }
+            answer: true
+            check: answer_is_path "$LL_HOME/campus/maze/$(state_get nav-key)"
+        feedback:
+          - when: answer_matches 'key\.txt/?$'
+            de: "Das ist der Pfad der Datei `key.txt`. Gesucht ist das Verzeichnis, in dem sie liegt."
+            en: "That is the path of the file `key.txt`. The task asks for the directory that contains it."
+          - when: answer_matches '^[^/~]'
+            de: "Das ist kein absoluter Pfad: Ein absoluter Pfad beginnt mit `/`."
+            en: "That is not an absolute path: an absolute path starts with `/`."
+        hints:
+          - de: "`ls -R` zeigt keine versteckten Verzeichnisse. Die Erklärung nennt die Optionen, mit denen du alles siehst."
+            en: "`ls -R` does not show hidden directories. The explanation names the options that show you everything."
+          - de: "`ls -aR ~/campus/maze` zeigt auch die versteckten Verzeichnisse. Suche den Block mit `key.txt`."
+            en: "`ls -aR ~/campus/maze` shows the hidden directories, too. Look for the block with `key.txt`."
+          - de: "Wechsle in das Verzeichnis mit `key.txt` und tippe `pwd`. Die Ausgabe ist der absolute Pfad."
+            en: "Change into the directory with `key.txt` and type `pwd`. The output is the absolute path."
+        solution:
+          commands: |
+            ls -aR ~/campus/maze
+            cd ~/campus/maze/west/.trapdoor
+            pwd
+          note:
+            de: "Der Ort ist bei jedem anders, `west/.trapdoor` ist nur ein Beispiel. `pwd` zeigt immer den absoluten Pfad; auch die Schreibweise mit `~` zählt."
+            en: "The place differs for everyone; `west/.trapdoor` is just an example. `pwd` always shows the absolute path; the spelling with `~` counts, too."
+        debrief:
+          de: "`ls -R` allein hätte den Schlüssel nicht gezeigt, weil er in einem versteckten Verzeichnis liegt. Fehlt etwas, das da sein müsste, schau mit `-a` nach."
+          en: "`ls -R` alone would not have shown the key, because it is in a hidden directory. If something seems to be missing, look again with `-a`."
+        tests:
+          pass:
+            - run: |
+                cd "$(dirname "$(find ~/campus/maze -name key.txt)")"
+                pwd
+              answer_cmd: echo "{home}/campus/maze/$(state_get nav-key)"
+            - answer_cmd: echo "~/campus/maze/$(state_get nav-key)/"
+            - before: |
+                mkdir -p {home}/campus/maze/west
+                rm -rf {home}/campus/maze/west/.trapdoor
+                printf 'not a directory\n' > {home}/campus/maze/west/.trapdoor
+              answer_cmd: test -d {home}/campus/maze/west/.trapdoor/well && dirname "$(find {home}/campus/maze -name key.txt)"
+          fail:
+            - answer_cmd: echo "{home}/campus/maze/$(state_get nav-key)/key.txt"
+              feedback: 0
+            - answer_cmd: echo "campus/maze/$(state_get nav-key)"
+              feedback: 1
+            - answer: "{home}/campus/maze"
+              feedback: none
+
+      - id: way
+        goal:
+          de: |
+            Welcher relative Pfad führt vom Ausgang – dem Verzeichnis mit `exit.txt` – zum Verzeichnis mit `key.txt`? Probiere ihn aus: Wechsle zum Ausgang und von dort mit deinem Pfad zum Schlüssel.
+          en: |
+            Which relative path leads from the way out – the directory with `exit.txt` – to the directory with `key.txt`? Try it: change to the way out and from there with your path to the key.
+        objectives:
+          - text: { de: "Relativer Pfad vom Ausgang zum Schlüssel", en: "Relative path from the way out to the key" }
+            answer: true
+            check: |
+              m="$LL_HOME/campus/maze"
+              answer_is_relpath "$m/$(state_get nav-exit)" "$m/$(state_get nav-key)"
+        feedback:
+          - when: answer_matches '^cd[[:space:]]'
+            de: "Das ist ein ganzer Befehl. Gesucht ist nur der Pfad, ohne `cd` davor."
+            en: "That is a whole command. The task asks only for the path, without `cd` in front."
+          - when: answer_matches '^(/|~)'
+            de: "Das ist ein absoluter Pfad. Gesucht ist der Weg, der im Verzeichnis mit `exit.txt` beginnt."
+            en: "That is an absolute path. The task asks for the way that starts in the directory with `exit.txt`."
+          - when: |
+              m="$LL_HOME/campus/maze"
+              answer_is_relpath "$m" "$m/$(state_get nav-key)"
+            de: "Dieser Pfad stimmt nur von `~/campus/maze` aus. Er soll im Verzeichnis mit `exit.txt` beginnen."
+            en: "This path is only right from `~/campus/maze`. It should start in the directory with `exit.txt`."
+          - when: answer_matches '\\'
+            de: 'Unter Linux trennt `/` die Namen in einem Pfad, nicht `\` wie unter Windows.'
+            en: 'On Linux, `/` separates the names in a path, not `\` as on Windows.'
+        hints:
+          - de: "Geh vom Ausgang so viele Ebenen nach oben, bis du in einem Verzeichnis bist, das über beiden liegt. Jede Ebene ist ein `..`."
+            en: "From the way out, go up as many levels as it takes to reach a directory above both. Every level is one `..`."
+          - de: "Von dort geht es hinunter zum Schlüssel. Der versteckte Name beginnt mit einem Punkt."
+            en: "From there it goes down to the key. The hidden name starts with a dot."
+          - de: "Teste deinen Pfad: Wechsle zum Ausgang, dann `cd` mit deinem Pfad, dann `pwd`."
+            en: "Test your path: change to the way out, then `cd` with your path, then `pwd`."
+        solution:
+          commands: |
+            cd ~/campus/maze/east/workshop
+            cd ../../west/.trapdoor
+            pwd
+          note:
+            de: "Im Beispiel liegt der Ausgang in `east/workshop` und der Schlüssel in `west/.trapdoor`: zwei Ebenen hoch, dann hinunter. Bei dir können die Orte anders sein."
+            en: "In the example the way out is in `east/workshop` and the key in `west/.trapdoor`: two levels up, then down. Your places may be different."
+        debrief:
+          de: "Mit `cd -` kommst du vom Schlüssel sofort zurück zum Ausgang – `cd ..` dagegen geht nur eine Ebene nach oben."
+          en: "With `cd -` you get from the key straight back to the way out – `cd ..`, on the other hand, only goes one level up."
+        tests:
+          pass:
+            - answer_cmd: realpath -m --relative-to="{home}/campus/maze/$(state_get nav-exit)" "{home}/campus/maze/$(state_get nav-key)"
+            - answer_cmd: n=$(state_get nav-exit | awk -F/ '{print NF}'); echo "$(printf '../%.0s' $(seq "$n"))$(state_get nav-key)/"
+          fail:
+            - answer_cmd: echo "cd $(realpath -m --relative-to="{home}/campus/maze/$(state_get nav-exit)" "{home}/campus/maze/$(state_get nav-key)")"
+              feedback: 0
+            - answer_cmd: echo "{home}/campus/maze/$(state_get nav-key)"
+              feedback: 1
+            - answer_cmd: state_get nav-key
+              feedback: 2
+            - answer_cmd: realpath -m --relative-to="{home}/campus/maze/$(state_get nav-exit)" "{home}/campus/maze/$(state_get nav-key)" | tr / '\\'
+              feedback: 3
+            - answer_cmd: realpath -m --relative-to="{home}/campus/maze/$(state_get nav-key)" "{home}/campus/maze/$(state_get nav-exit)"
+              feedback: none
+
+      - id: note
+        goal:
+          de: |
+            In einem Verzeichnis mit Leerzeichen im Namen liegt ein Zettel: `note.txt`. Lies ihn mit `less` und trage den Code ein, der darauf steht.
+          en: |
+            In a directory with spaces in its name there is a note: `note.txt`. Read it with `less` and enter the code written on it.
+        objectives:
+          - text: { de: "Code auf dem Zettel", en: "Code on the note" }
+            answer: true
+            check: |
+              answer_is_i "$(state_get nav-note)" "Code: $(state_get nav-note)"
+        feedback:
+          - when: answer_is_i note.txt note
+            de: "Das ist der Name des Zettels. Gesucht ist der Code, der darauf steht."
+            en: "That is the name of the note. The task asks for the code written on it."
+        hints:
+          - de: "`ls -R ~/campus/maze` zeigt dir, in welchem Verzeichnis `note.txt` liegt."
+            en: "`ls -R ~/campus/maze` shows you which directory contains `note.txt`."
+          - de: '`less` braucht den Pfad genau wie `cd`: Namen mit Leerzeichen in Anführungszeichen oder mit `\` – oder du lässt [[Tab]] ergänzen. Beenden mit [[q]].'
+            en: '`less` needs the path just like `cd`: names with spaces in quotes or with `\` – or let [[Tab]] complete them. Quit with [[q]].'
+        solution:
+          commands: |
+            ls -R ~/campus/maze
+            less ~/campus/maze/east/boiler\ room/note.txt
+          note:
+            de: "Wo der Zettel liegt und welcher Code darauf steht, ist bei jedem anders. Auch `cd` in das Verzeichnis und dann `less note.txt` führt zum Ziel."
+            en: "Where the note is and which code is on it differs for everyone. Changing into the directory with `cd` and then `less note.txt` works, too."
+        debrief:
+          de: "Hat ein langer Pfad einen Tippfehler, hol die Zeile mit [[↑]] zurück und korrigiere nur diese Stelle. Das geht schneller, als alles neu zu tippen."
+          en: "If a long path has a typo, bring the line back with [[↑]] and correct just that spot. That is quicker than typing everything again."
+        tests:
+          pass:
+            - run: less "$(find ~/campus/maze -name note.txt)" < /dev/null
+              answer_cmd: state_get nav-note
+            - answer_cmd: awk '{print $2}' "$(find {home}/campus/maze -name note.txt)" | tr 'A-Z' 'a-z'
+            - before: |
+                mkdir -p {home}/campus/maze/north/storeroom
+                printf 'Code: OLD999\n' > {home}/campus/maze/north/storeroom/note.txt
+              answer_cmd: cat "$(find {home}/campus/maze -name note.txt)"
+          fail:
+            - answer: ABC123
+            - answer: note.txt
+              feedback: 0
+
+      - id: old-library
+        goal:
+          de: |
+            Im Labyrinth gibt es eine alte Bibliothek: das Verzeichnis `old library`. Wann wurde dieses Verzeichnis **selbst** zuletzt geändert? Trage das Jahr ein.
+          en: |
+            There is an old library in the maze: the directory `old library`. When was this directory **itself** last changed? Enter the year.
+        objectives:
+          - text: { de: "Jahr der letzten Änderung von `old library`", en: "Year of the last change of `old library`" }
+            answer: true
+            check: answer_is_year "$LL_HOME/campus/maze/west/old library"
+        feedback:
+          - when: answer_is_inner_year "$LL_HOME/campus/maze/west/old library"
+            de: "Das ist das Jahr einer Datei **in** `old library`. Gesucht ist das Verzeichnis selbst."
+            en: "That is the year of a file **in** `old library`. The task asks for the directory itself."
+        hints:
+          - de: "Wo liegt `old library`? `ls -R ~/campus/maze` zeigt es dir. Denk an das Leerzeichen im Namen."
+            en: "Where is `old library`? `ls -R ~/campus/maze` shows you. Remember the space in the name."
+          - de: "`ls -l` mit einem Verzeichnis zeigt, was darin liegt. Eine Option aus der Tabelle zeigt stattdessen das Verzeichnis selbst."
+            en: "`ls -l` with a directory shows what is inside it. An option from the table shows the directory itself instead."
+          - de: '`ls -ld ~/campus/maze/west/old\ library` – das Jahr steht direkt vor dem Namen.'
+            en: '`ls -ld ~/campus/maze/west/old\ library` – the year is right before the name.'
+        solution:
+          commands: |
+            ls -R ~/campus/maze
+            ls -ld ~/campus/maze/west/old\ library
+          note:
+            de: "`-d` nimmt das Verzeichnis selbst, `-l` zeigt seine Einzelheiten. Die Änderung ist älter als sechs Monate, darum steht dort das Jahr. Auch `ls -l ~/campus/maze/west` zeigt die Zeile von `old library`. Das Jahr ist bei jedem anders."
+            en: "`-d` takes the directory itself, `-l` shows its details. The change is older than six months, so the year is shown. `ls -l ~/campus/maze/west` shows the line of `old library`, too. The year differs for everyone."
+        debrief:
+          de: "Leicht zu verwechseln: `ls -l VERZEICHNIS` zeigt, was im Verzeichnis liegt, `ls -ld VERZEICHNIS` zeigt das Verzeichnis selbst."
+          en: "Easy to mix up: `ls -l DIRECTORY` shows what is in the directory, `ls -ld DIRECTORY` shows the directory itself."
+        tests:
+          pass:
+            - run: ls -ld ~/campus/maze/west/old\ library
+              answer_cmd: stat -c %y "{home}/campus/maze/west/old library" | cut -c1-4
+            - run: |
+                cd ~/campus/maze/west
+                ls -l
+              answer_cmd: ls -l {home}/campus/maze/west | awk '/ old library$/ {print $8}'
+            - run: ls -ld ~/campus/maze/west/"old library"/
+              answer_cmd: ls -ld "{home}/campus/maze/west/old library" | awk '{print $6, $7, $8}'
+            - before: |
+                mkdir -p /var/tmp/nav-guard5 {home}/campus/maze/west
+                printf 'keep\n' > /var/tmp/nav-guard5/keep.txt
+                rm -rf "{home}/campus/maze/west/old library"
+                ln -s /var/tmp/nav-guard5 "{home}/campus/maze/west/old library"
+              answer_cmd: test ! -L "{home}/campus/maze/west/old library" && test "$(stat -c %Y /var/tmp/nav-guard5)" -gt 1451606400 && stat -c %y "{home}/campus/maze/west/old library" | cut -c1-4
+          fail:
+            - run: ls -l ~/campus/maze/west/"old library"
+              answer_cmd: date +%Y
+              feedback: 0
+            - answer: "1970"
+              feedback: none
+
+      - id: heavy
+        goal:
+          de: |
+            Eine Datei im Labyrinth ist viel größer als alle anderen. Wie heißt sie? Du kannst dafür drei Optionen von `ls` verbinden.
+          en: |
+            One file in the maze is much bigger than all the others. What is its name? You can combine three options of `ls` for this.
+        objectives:
+          - text: { de: "Name der größten Datei", en: "Name of the biggest file" }
+            answer: true
+            check: answer_is_name "$(state_get nav-big)"
+        feedback:
+          - when: answer_matches '^[0-9]+([.,][0-9]+)?[[:space:]]*([KMGkmg]i?[Bb]?)?$'
+            de: "Das ist eine Größe. Gesucht ist der Name der Datei."
+            en: "That is a size. The task asks for the name of the file."
+        hints:
+          - de: "Welche Option zeigt Größen, welche macht sie lesbar, und welche geht in alle Unterverzeichnisse?"
+            en: "Which option shows sizes, which one makes them readable, and which one goes into all subdirectories?"
+          - de: "`-l` zeigt die Größen, `-h` macht sie lesbar, `-R` geht in alle Unterverzeichnisse. Diese Optionen lassen sich verbinden."
+            en: "`-l` shows the sizes, `-h` makes them readable, `-R` goes into all subdirectories. These options can be combined."
+          - de: "`ls -lhR ~/campus/maze` – suche in der Größenspalte nach einem `M`."
+            en: "`ls -lhR ~/campus/maze` – look for an `M` in the size column."
+        solution:
+          commands: ls -lhR ~/campus/maze
+          note:
+            de: "Die Datei mit `M` (Mebibyte) ist die größte, alle anderen haben nur wenige Byte. Welche es ist, ist bei jedem anders. Verzeichnisse zeigen `4.0K` – das ist ihr eigener Platzbedarf, nicht ihr Inhalt."
+            en: "The file with `M` (mebibytes) is the biggest; all the others have only a few bytes. Which one it is differs for everyone. Directories show `4.0K` – that is their own space, not their contents."
+        debrief:
+          de: "`ls -lhR`, `ls -Rhl` und `ls -l -h -R` bedeuten dasselbe – die Reihenfolge dieser Optionen spielt keine Rolle. Im nächsten Modul schaust du in Dateien hinein."
+          en: "`ls -lhR`, `ls -Rhl` and `ls -l -h -R` mean the same – the order of these options does not matter. In the next module you will look inside files."
+        tests:
+          pass:
+            - run: ls -lhR campus/maze
+              answer_cmd: state_get nav-big
+            - answer_cmd: find {home}/campus/maze -type f -size +1M -printf '%f\n' | sed 's/\.txt$//'
+            - before: |
+                mkdir -p {home}/campus/maze/north/storeroom {home}/campus/maze/south/tunnel
+                truncate -s 50M {home}/campus/maze/north/storeroom/chalk.txt {home}/campus/maze/south/tunnel/torch.txt
+              answer_cmd: find {home}/campus/maze -type f -size +1M -printf '%f\n'
+          fail:
+            - answer: 6.2M
+              feedback: 0
+            - answer: exit.txt

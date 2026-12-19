@@ -1,0 +1,62 @@
+name: Release build
+
+# Builds the portable zip of Rootcamp on GitHub: the program from this
+# repository, the third-party files (QEMU from MSYS2, Debian from Debian's
+# servers) exactly as listed in tools/vendor-lock.json, every file checked
+# against its SHA-256. The zip is attached to the release of the given tag;
+# the log lists the SHA-256 of every file of the program folder.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the release that gets the zip (the release must exist, a draft is fine); empty = build only
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  zip:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.22.1
+
+      - name: Build tools (package-lock.json)
+        run: npm ci
+
+      # the electron package fetches its program only on first use; electron-builder
+      # takes it from node_modules/electron/dist (checked against checksums.json)
+      - name: Electron
+        run: node node_modules/electron/install.js
+
+      - name: Third-party files (tools/vendor-lock.json)
+        run: node tools/vendor-lock.js fetch
+
+      - name: Program folder
+        run: npx electron-builder --win dir --publish never
+
+      - name: Zip
+        run: node tools/make-zip.js
+
+      - name: Checksums
+        shell: bash
+        run: |
+          cd dist/win-unpacked
+          find . -type f | LC_ALL=C sort | while IFS= read -r f; do sha256sum "$f"; done > ../files.sha256
+          cd ..
+          cat files.sha256
+          sha256sum files.sha256 *.zip
+
+      - name: Attach the zip to the release
+        if: inputs.tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release upload "$TAG" dist/*.zip --clobber

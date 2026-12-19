@@ -1,0 +1,2391 @@
+id: help
+title:
+  de: Hilfe finden und Fehlermeldungen lesen
+  en: Getting help and reading error messages
+description:
+  de: Befehlszeilen lesen, Antworten selbst in --help, man und help finden, den passenden Befehl suchen und Fehlermeldungen samt Exit-Status deuten.
+  en: Read command lines, find answers yourself in --help, man and help, search for the right command and decode error messages and exit statuses.
+
+# The module works in ~/helpdesk and remembers its values as help-*.
+functions: |
+  # help_maintenance DATE   writes the maintenance note (lessons 4.1 and 4.2)
+  help_maintenance() {
+    state_set help-maint "$1"
+    printf 'Next maintenance window: %s, 22:00-23:00\nAll servers will be restarted.\n' "$1" |
+      put_file "$LL_HOME/helpdesk/maintenance.txt"
+  }
+
+  # answer_is_weekday DATE   the answer is the weekday of DATE, in English or
+  # German, long or short (Monday, Mon, Montag, Mo), also with a dot after it
+  answer_is_weekday() {
+    local names
+    case "$(date -d "$1" +%u 2>/dev/null)" in
+      1) names='monday|mon|montag|mo' ;;
+      2) names='tuesday|tue|tues|dienstag|di' ;;
+      3) names='wednesday|wed|mittwoch|mi' ;;
+      4) names='thursday|thu|thur|thurs|donnerstag|do' ;;
+      5) names='friday|fri|freitag|fr' ;;
+      6) names='saturday|sat|samstag|sonnabend|sa' ;;
+      7) names='sunday|sun|sonntag|so' ;;
+      *) return 1 ;;
+    esac
+    answer_matches_i "^($names)\.?$"
+  }
+
+  # answer_is_program NAME   the answer is an absolute path of the program
+  # file NAME: /usr/bin/NAME, or /bin/NAME (the same file)
+  answer_is_program() {
+    local a p; a=$(answer); p=$(type -P "$1") || return 1
+    [[ "$a" == /* ]] && [ "${a##*/}" = "$1" ] && [ -f "$a" ] && [ -x "$a" ] &&
+      [ "$(readlink -f -- "$a")" = "$(readlink -f -- "$p")" ]
+  }
+
+  # answer_is_count N [WORDS]   the answer is the number N, alone or with one of
+  # the WORDS (a regex) in front of it or after it: 155, 155 Byte, KW 16, line 17
+  answer_is_count() {
+    [[ "$1" =~ ^[0-9]+$ ]] || return 1
+    local n="0*$((10#$1))"
+    if [ -n "${2:-}" ]; then answer_matches_i "^(($2) ?)?$n\.?( ?($2)\.?)?$"; else answer_matches "^$n$"; fi
+  }
+
+  # answer_is_week N   the answer is week number N (16, KW 16, 16. KW, week 16)
+  answer_is_week() { answer_is_count "$1" 'kw|cw|week|woche|kalenderwoche|calendar week'; }
+
+  # answer_is_object NAME   the answer is NAME, also in the quotes of an error message
+  answer_is_object() { [ -n "$1" ] && answer_is "$1" "'$1'" "‘$1’"; }
+
+  # answer_is_size SIZE   the answer is SIZE as ls -h shows it (4.6M); case,
+  # spaces, a comma for the dot and a unit ending like MiB or MB do not matter
+  answer_is_size() {
+    local a; a=$(answer | tr -d ' ' | tr ',' '.'); a=${a^^}; a=${a%IB}; a=${a%B}
+    [ -n "$1" ] && [ "$a" = "${1^^}" ]
+  }
+
+lessons:
+  # ---------------------------------------------------------------- 4.1 --
+  - id: options
+    title:
+      de: Optionen kombinieren und Werte angeben
+      en: Combining options and giving them values
+    explain:
+      de: |
+        Fast jede Befehlszeile ist gleich aufgebaut:
+
+        ```
+        befehl [optionen] [argumente]
+        ```
+
+        Was in eckigen Klammern steht, darf fehlen.
+
+        - **Kurze Optionen** (englisch *short options*) bestehen aus `-` und einem Buchstaben. Mehrere darfst du zusammenfassen: `ls -l -a` ist dasselbe wie `ls -la`.
+        - **Lange Optionen** (*long options*) bestehen aus `--` und einem Wort, z. B. `--all` statt `-a`. Sie sind länger, aber leichter zu verstehen.
+        - Manche Optionen brauchen einen **Wert**. Bei der kurzen Form folgt er nach einem Leerzeichen, bei der langen nach `=`:
+
+        ```
+        {user}@rootcamp:~$ head -n 2 /etc/os-release
+        PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+        NAME="Debian GNU/Linux"
+        {user}@rootcamp:~$ head --lines=2 /etc/os-release
+        PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+        NAME="Debian GNU/Linux"
+        ```
+
+        `--` allein beendet die Optionen: Alles danach ist ein Argument, auch wenn es mit `-` beginnt.
+      en: |
+        Almost every command line is built the same way:
+
+        ```
+        command [options] [arguments]
+        ```
+
+        Whatever is in square brackets may be left out.
+
+        - **Short options** consist of `-` and one letter. You may combine several: `ls -l -a` is the same as `ls -la`.
+        - **Long options** consist of `--` and a word, e.g. `--all` instead of `-a`. They are longer, but easier to understand.
+        - Some options need a **value**. In the short form it follows after a space, in the long form after `=`:
+
+        ```
+        {user}@rootcamp:~$ head -n 2 /etc/os-release
+        PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+        NAME="Debian GNU/Linux"
+        {user}@rootcamp:~$ head --lines=2 /etc/os-release
+        PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+        NAME="Debian GNU/Linux"
+        ```
+
+        `--` on its own ends the options: everything after it is an argument, even if it starts with `-`.
+    more:
+      de: |
+        **Reihenfolge:** Die GNU-Programme unter Linux erlauben Optionen auch hinter den Argumenten (`ls ~/helpdesk -l`). Auf anderen Systemen klappt das nicht immer – gewöhne dir darum an: erst die Optionen, dann die Argumente.
+
+        **Werte schreiben:** `-n3` ist dasselbe wie `-n 3`. Bei langen Optionen geht statt `=` auch ein Leerzeichen: `--lines 3`. Lange Optionen darfst du abkürzen, solange sie eindeutig bleiben: `tail --li=3`.
+
+        **Eckige Klammern** gehören nur zur Beschreibung eines Befehls. Du tippst sie nie mit.
+      en: |
+        **Order:** the GNU programs on Linux also accept options after the arguments (`ls ~/helpdesk -l`). On other systems this does not always work – so get used to: options first, then arguments.
+
+        **Writing values:** `-n3` is the same as `-n 3`. With long options, a space works instead of `=`, too: `--lines 3`. You may shorten long options as long as they stay unique: `tail --li=3`.
+
+        **Square brackets** only belong to the description of a command. You never type them.
+    glossary:
+      - term: short option
+        de: "Option aus `-` und einem Buchstaben, z. B. `-l`. Mehrere lassen sich zusammenfassen: `-la`."
+        en: "An option made of `-` and one letter, e.g. `-l`. Several can be combined: `-la`."
+      - term: long option
+        de: "Option aus `--` und einem Wort, z. B. `--all`. Ein Wert folgt nach `=`: `--lines=3`."
+        en: "An option made of `--` and a word, e.g. `--all`. A value follows after `=`: `--lines=3`."
+      - term: "-- (end of options)"
+        de: "`--` beendet die Optionen: Alles danach ist ein Argument, auch wenn es mit `-` beginnt."
+        en: "`--` ends the options: everything after it is an argument, even if it starts with `-`."
+    reference:
+      - { cmd: "ls -la DIR", de: "alle Dateien mit Details, auch versteckte (= ls -l -a, ls -l --all)", en: "all files with details, hidden ones too (= ls -l -a, ls -l --all)" }
+      - { cmd: "tail --lines=N FILE", de: "die letzten N Zeilen (lange Form von -n N)", en: "the last N lines (long form of -n N)" }
+      - { cmd: "date -d DATE", de: "zeigt DATE statt heute (lang: --date=DATE)", en: "shows DATE instead of today (long: --date=DATE)" }
+      - { cmd: "cat -- -NAME", de: "-- beendet die Optionen; danach ist alles ein Argument", en: "-- ends the options; everything after it is an argument" }
+    setup: |
+      ensure_dir "$LL_HOME/helpdesk"
+      # hidden on-call rota; its length (and size) changes with every attempt
+      {
+        echo "On-call rota"
+        for i in $(seq 1 "$(rand_num 3 9)"); do
+          printf 'week %02d: %s\n' "$i" "$(rand_pick Anna Ben Chris Dana Emil Fiona Gina Hugo)"
+        done
+      } | put_file "$LL_HOME/helpdesk/.on-call"
+      # ticket queue with unique ticket numbers
+      for id in $(shuf -i 1000-9999 -n "$(rand_num 8 14)"); do
+        printf 'T-%s  %-18s %s\n' "$id" "$(rand_pick 'printer offline' 'password reset' 'VPN broken' 'new laptop' 'mailbox full' 'no network')" "$(rand_pick open open waiting)"
+      done | put_file "$LL_HOME/helpdesk/queue.txt"
+      # maintenance on a future day that is never on today's weekday
+      n=$(rand_num 30 700)
+      [ $((n % 7)) -eq 0 ] && n=$((n + 1))
+      help_maintenance "$(date -d "+$n days" +%F)"
+      # a note whose name starts with a dash
+      code=$(rand_code 6)
+      state_set help-urgent "$code"
+      printf 'URGENT: please reset the VPN token of user dana.\nReference code: %s\n' "$code" | put_file "$LL_HOME/helpdesk/-urgent.txt"
+    tasks:
+      - id: combined
+        goal:
+          de: |
+            `-a` hat auch eine lange Form: `--all`. Kurze und lange Optionen darfst du mischen. Zeige mit `ls -l --all ~/helpdesk` alle Einträge mit Details an. Darunter ist eine versteckte Datei – ihr Name beginnt mit einem Punkt. Wie viele Byte hat sie?
+          en: |
+            `-a` also has a long form: `--all`. You may mix short and long options. Use `ls -l --all ~/helpdesk` to show all entries with details. Among them is a hidden file – its name starts with a dot. How many bytes does it have?
+        objectives:
+          - text: { de: "Größe der versteckten Datei in Byte", en: "Size of the hidden file in bytes" }
+            answer: true
+            check: answer_is_count "$(stat -c %s "$LL_HOME/helpdesk/.on-call")" 'b|bytes?'
+        feedback:
+          - when: |
+              answer_is_count "$(stat -c %s "$LL_HOME/helpdesk")" 'b|bytes?' ||
+                answer_is_count "$(stat -c %s "$LL_HOME")" 'b|bytes?'
+            de: "Diese Zahl gehört zu `.` oder `..` – das sind Verzeichnisse. Gesucht ist die Datei, deren Name mit einem Punkt beginnt und danach weitergeht."
+            en: "This number belongs to `.` or `..` – these are directories. The file whose name starts with a dot and then goes on is wanted."
+        hints:
+          - de: "Versteckte Dateien zeigt `ls` nur mit `-a` oder `--all`. Gesucht ist ein Name, der mit einem Punkt beginnt – aber nicht `.` und `..` allein: Das sind Verzeichnisse."
+            en: "`ls` only shows hidden files with `-a` or `--all`. You are looking for a name that starts with a dot – but not `.` and `..` on their own: these are directories."
+          - de: "`ls -l --all ~/helpdesk` – die Größe in Byte ist die Zahl vor dem Datum."
+            en: "`ls -l --all ~/helpdesk` – the size in bytes is the number before the date."
+        solution:
+          commands: ls -l --all ~/helpdesk
+          note:
+            de: "`--all` ist die lange Form von `-a`. `ls -la`, `ls -al` und `ls -l -a` zeigen dasselbe – jeder Weg zählt."
+            en: "`--all` is the long form of `-a`. `ls -la`, `ls -al` and `ls -l -a` show the same – every way counts."
+        debrief:
+          de: "Kurze Optionen lassen sich zusammenfassen (`-la`), lange nicht: Jede lange Option steht für sich, mit eigenem `--`. Neben `-a` gibt es `-A` (lang `--almost-all`): Es lässt `.` und `..` weg."
+          en: "Short options can be combined (`-la`), long ones cannot: each long option stands on its own, with its own `--`. Besides `-a` there is `-A` (long `--almost-all`): it leaves out `.` and `..`."
+        tests:
+          pass:
+            - run: ls -l --all ~/helpdesk
+              answer_cmd: stat -c %s {home}/helpdesk/.on-call
+            - run: cd ~/helpdesk && ls -al
+              answer_cmd: echo "$(wc -c < {home}/helpdesk/.on-call) Byte"
+            - before: |
+                rm -rf {home}/helpdesk
+                ln -s /etc {home}/helpdesk
+              run: ls -lA ~/helpdesk
+              answer_cmd: stat -c %s {home}/helpdesk/.on-call
+          fail:
+            - answer_cmd: stat -c %s {home}/helpdesk
+              feedback: 0
+            - run: ls -la ~
+              answer_cmd: echo "$(stat -c %s {home}) bytes"
+              feedback: 0
+            - answer_cmd: stat -c %s {home}/helpdesk/queue.txt
+              feedback: none
+
+      - id: long-option
+        goal:
+          de: |
+            Zeige mit `tail` und der langen Option `--lines` nur die letzten drei Zeilen der Warteschlange `~/helpdesk/queue.txt`. Welches Ticket steht in der obersten dieser drei Zeilen?
+          en: |
+            Use `tail` with the long option `--lines` to show only the last three lines of the queue `~/helpdesk/queue.txt`. Which ticket is in the top one of these three lines?
+        objectives:
+          - text: { de: "Ticketnummer aus der obersten der drei Zeilen", en: "Ticket number from the top one of the three lines" }
+            answer: true
+            check: |
+              t=$(tail -n 3 "$LL_HOME/helpdesk/queue.txt" | head -n 1 | awk '{print $1}')
+              [ -n "$t" ] && answer_is_i "$t" "${t#T-}" "${t/-/}"
+        feedback:
+          - when: |
+              t=$(tail -n 1 "$LL_HOME/helpdesk/queue.txt" | awk '{print $1}')
+              [ -n "$t" ] && answer_is_i "$t" "${t#T-}" "${t/-/}"
+            de: "Das ist das Ticket aus der untersten Zeile. Gesucht ist die oberste der drei Zeilen."
+            en: "That is the ticket from the bottom line. The top one of the three lines is wanted."
+          - when: |
+              t=$(tail -n 3 "$LL_HOME/helpdesk/queue.txt" | head -n 1 | awk '{print $1}')
+              [ -n "$t" ] && answer_contains_i "$t"
+            de: "Gesucht ist nur die Ticketnummer aus der ersten Spalte, z. B. `T-1234`."
+            en: "Only the ticket number from the first column is wanted, e.g. `T-1234`."
+        hints:
+          - de: "Die Erklärung oben zeigt dieselbe Option bei `head`: kurz `-n 2`, lang `--lines=2`. In der langen Form steht der Wert hinter `=`."
+            en: "The explanation above shows the same option for `head`: short `-n 2`, long `--lines=2`. In the long form, the value comes after `=`."
+          - de: "`tail --lines=3 ~/helpdesk/queue.txt` – in der ersten Spalte steht die Ticketnummer."
+            en: "`tail --lines=3 ~/helpdesk/queue.txt` – the first column holds the ticket number."
+        solution:
+          commands: tail --lines=3 ~/helpdesk/queue.txt
+          note:
+            de: "`--lines=3` ist die lange Form von `-n 3`. Beide zählen, ebenso `-n3` ohne Leerzeichen."
+            en: "`--lines=3` is the long form of `-n 3`. Both count, and so does `-n3` without a space."
+        debrief:
+          de: "Lange Optionen sind mehr Tipparbeit, aber in Anleitungen leichter zu lesen: `--lines=3` erklärt sich selbst. [[Tab]] ergänzt lange Optionen bei vielen Befehlen: Tippe `tail --li` und drücke [[Tab]]."
+          en: "Long options mean more typing, but they are easier to read in guides: `--lines=3` explains itself. [[Tab]] completes long options for many commands: type `tail --li` and press [[Tab]]."
+        tests:
+          pass:
+            - run: tail --lines=3 ~/helpdesk/queue.txt
+              answer_cmd: tail -n 3 {home}/helpdesk/queue.txt | head -n 1 | awk '{print $1}'
+            - run: cd ~/helpdesk && tail --lines 3 queue.txt
+              answer_cmd: |
+                sed -n "$(( $(wc -l < {home}/helpdesk/queue.txt) - 2 ))p" {home}/helpdesk/queue.txt | cut -c3-6
+            - before: |
+                rm -rf {home}/helpdesk
+                echo 'not a directory' > {home}/helpdesk
+                chown {user}: {home}/helpdesk
+              run: tail -n3 ~/helpdesk/queue.txt
+              answer_cmd: tail -n 3 {home}/helpdesk/queue.txt | head -n 1 | awk '{print tolower($1)}' | tr -d -
+          fail:
+            - answer_cmd: tail -n 1 {home}/helpdesk/queue.txt | awk '{print $1}'
+              feedback: 0
+            - answer_cmd: tail -n 3 {home}/helpdesk/queue.txt | head -n 1
+              feedback: 1
+            - answer_cmd: head -n 1 {home}/helpdesk/queue.txt | awk '{print $1}'
+              feedback: none
+
+      - id: option-value
+        goal:
+          de: |
+            `date` kann statt heute ein anderes Datum zeigen: mit der Option `-d` (lang `--date`) und dem Datum als Wert, z. B. `date -d 2030-01-31`. Auf welchen Wochentag fällt die Wartung aus `~/helpdesk/maintenance.txt`?
+          en: |
+            Instead of today, `date` can show another date: with the option `-d` (long `--date`) and the date as its value, e.g. `date -d 2030-01-31`. On which weekday is the maintenance from `~/helpdesk/maintenance.txt`?
+        objectives:
+          - text: { de: "Wochentag der Wartung (Deutsch oder Englisch)", en: "Weekday of the maintenance (English or German)" }
+            answer: true
+            check: answer_is_weekday "$(state_get help-maint)"
+        feedback:
+          - when: answer_matches '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+            de: "Das ist das Datum. Gesucht ist der Wochentag, auf den es fällt."
+            en: "That is the date. The weekday it falls on is wanted."
+          - when: answer_is_weekday today
+            de: "Das ist der Wochentag von heute. Gesucht ist der Tag der Wartung."
+            en: "That is today's weekday. The day of the maintenance is wanted."
+          - when: |
+              d=$(state_get help-maint)
+              [ -n "$d" ] && answer_matches_i "^$(date -d "$d" +%a) "
+            de: "Gesucht ist nur der Wochentag, z. B. `Monday` oder `Montag` – nicht die ganze Ausgabe von `date`."
+            en: "Only the weekday is wanted, e.g. `Monday` – not the whole output of `date`."
+        hints:
+          - de: "Schau zuerst nach, welches Datum in der Datei steht: `cat ~/helpdesk/maintenance.txt`. Dieses Datum ist der Wert für `-d`."
+            en: "First look up which date is in the file: `cat ~/helpdesk/maintenance.txt`. That date is the value for `-d`."
+          - de: "`date -d JJJJ-MM-TT` oder `date --date=JJJJ-MM-TT` – der Wochentag steht vorn in der Ausgabe, auf Englisch abgekürzt (`Mon` = Montag)."
+            en: "`date -d YYYY-MM-DD` or `date --date=YYYY-MM-DD` – the weekday is at the front of the output, abbreviated (`Mon` = Monday)."
+        solution:
+          commands: |
+            cat ~/helpdesk/maintenance.txt
+            date -d 2027-04-19
+          note:
+            de: "Setze das Datum aus deiner Datei ein. `date --date=2027-04-19` ist dieselbe Option in der langen Form. Als Antwort zählen z. B. `Monday`, `Mon` oder `Montag`."
+            en: "Use the date from your file. `date --date=2027-04-19` is the same option in its long form. Answers such as `Monday`, `Mon` or `Montag` all count."
+        debrief:
+          de: "`-d` versteht auch Angaben wie `tomorrow` oder `next friday`: `date -d 'next friday'`. So prüfst du schnell, auf welchen Tag ein Termin fällt."
+          en: "`-d` also understands phrases such as `tomorrow` or `next friday`: `date -d 'next friday'`. That is a quick way to check which day an appointment falls on."
+        tests:
+          pass:
+            - run: |
+                date -d "$(grep -o '20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]' ~/helpdesk/maintenance.txt)"
+              answer_cmd: date -d "$(state_get help-maint)" +%A
+            - answer_cmd: echo "$(date --date="$(state_get help-maint)" +%a)."
+            - answer_cmd: |
+                case $(date -d "$(state_get help-maint)" +%u) in
+                  1) echo Montag ;; 2) echo Dienstag ;; 3) echo Mittwoch ;; 4) echo Donnerstag ;;
+                  5) echo Freitag ;; 6) echo Samstag ;; 7) echo Sonntag ;;
+                esac
+          fail:
+            - answer_cmd: state_get help-maint
+              feedback: 0
+            - answer_cmd: date +%A
+              feedback: 1
+            - answer_cmd: date -d "$(state_get help-maint)"
+              feedback: 2
+            - answer_cmd: date -d "$(state_get help-maint) + 1 day" +%A
+
+      - id: end-of-options
+        goal:
+          de: |
+            Ein Kollege hat eine dringende Notiz unter dem Namen `-urgent.txt` in `~/helpdesk` gespeichert. Wechsle mit `cd ~/helpdesk` dorthin und versuche `cat -urgent.txt`. Lies die Fehlermeldung. Welcher Referenzcode steht in der Notiz?
+          en: |
+            A colleague saved an urgent note named `-urgent.txt` in `~/helpdesk`. Change there with `cd ~/helpdesk` and try `cat -urgent.txt`. Read the error message. Which reference code is in the note?
+        objectives:
+          - text: { de: "Referenzcode aus der Notiz", en: "Reference code from the note" }
+            answer: true
+            check: answer_is_i "$(state_get help-urgent)"
+        feedback:
+          - when: answer_contains_i option
+            de: "Das ist ein Stück der Fehlermeldung von `cat`. Gesucht ist der Code, der *in* der Datei steht."
+            en: "That is part of the error message from `cat`. The code that is *inside* the file is wanted."
+          - when: |
+              c=$(state_get help-urgent)
+              [ -n "$c" ] && answer_contains_i "$c"
+            de: "Gesucht ist nur der Code selbst, ohne den Text davor."
+            en: "Only the code itself is wanted, without the text in front of it."
+        hints:
+          - de: "`cat: invalid option -- 'r'` heißt: `cat` hält `-urgent.txt` für Optionen (`-u`, `-r`, …), weil der Name mit `-` beginnt."
+            en: "`cat: invalid option -- 'r'` means: `cat` takes `-urgent.txt` for options (`-u`, `-r`, …) because the name starts with `-`."
+          - de: "Die Erklärung oben nennt das Zeichen, das die Optionen beendet. Alles dahinter ist ein Argument."
+            en: "The explanation above names the sign that ends the options. Everything after it is an argument."
+          - de: "`cat -- -urgent.txt` – oder ein Pfad, der nicht mit `-` beginnt: `cat ./-urgent.txt`."
+            en: "`cat -- -urgent.txt` – or a path that does not start with `-`: `cat ./-urgent.txt`."
+        solution:
+          commands: |
+            cd ~/helpdesk
+            cat -urgent.txt
+            cat -- -urgent.txt
+          note:
+            de: "Die zweite Zeile erzeugt die Meldung `cat: invalid option -- 'r'`. Nach `--` ist `-urgent.txt` ein normales Argument. `cat ./-urgent.txt` klappt ebenso, denn `./-urgent.txt` beginnt nicht mit `-`."
+            en: "The second line produces the message `cat: invalid option -- 'r'`. After `--`, `-urgent.txt` is a normal argument. `cat ./-urgent.txt` works as well, because `./-urgent.txt` does not start with `-`."
+        debrief:
+          de: "`--` verstehen fast alle Programme. Dateinamen mit `-` am Anfang entstehen oft aus Versehen. Mit `--` wirst du sie auch wieder los: `rm -- -urgent.txt` löscht die Datei (`rm` lernst du in Modul 5)."
+          en: "Almost all programs understand `--`. File names starting with `-` are often created by accident. With `--` you can get rid of them again: `rm -- -urgent.txt` deletes the file (you will learn `rm` in module 5)."
+        tests:
+          pass:
+            - run: cd ~/helpdesk && cat -- -urgent.txt
+              answer_cmd: state_get help-urgent
+            - run: cat ~/helpdesk/./-urgent.txt
+              answer_cmd: |
+                sed -n 's/^Reference code: //p' {home}/helpdesk/-urgent.txt | tr 'A-Z' 'a-z'
+            - before: |
+                rm -rf {home}/helpdesk/-urgent.txt
+                mkdir -p {home}/helpdesk/-urgent.txt/inner
+                chown -R {user}: {home}/helpdesk
+              run: cd ~/helpdesk && cat ./-urgent.txt
+              answer_cmd: state_get help-urgent
+          fail:
+            - run: cd ~/helpdesk && cat -urgent.txt
+              answer: "cat: invalid option -- 'r'"
+              feedback: 0
+            - answer_cmd: grep 'Reference code' {home}/helpdesk/-urgent.txt
+              feedback: 1
+            - answer: ABCDEF
+              feedback: none
+
+  # ---------------------------------------------------------------- 4.2 --
+  - id: help-option
+    title:
+      de: Die Kurzhilfe mit --help lesen
+      en: Reading the short help with --help
+    explain:
+      de: |
+        Fast jedes Programm erklärt sich selbst: `befehl --help` zeigt eine Kurzhilfe.
+
+        ```
+        {user}@rootcamp:~$ wc --help
+        Usage: wc [OPTION]... [FILE]...
+          or:  wc [OPTION]... --files0-from=F
+        ```
+
+        Ganz oben steht die **Usage-Zeile** (*usage* heißt Verwendung): So rufst du den Befehl auf. `[ ]` heißt: darf fehlen. `...` heißt: darf mehrfach vorkommen. Großgeschriebene Wörter wie `FILE` ersetzt du durch eigene Werte.
+
+        Weiter unten stehen die Optionen, kurze und lange Form nebeneinander, dahinter ihre Erklärung:
+
+        ```
+          -c, --bytes            print the byte counts
+          -m, --chars            print the character counts
+          -l, --lines            print the newline counts
+        ```
+
+        Ist die Hilfe länger als der Bildschirm, scrollst du mit dem Mausrad zurück nach oben.
+      en: |
+        Almost every program explains itself: `command --help` shows a short help.
+
+        ```
+        {user}@rootcamp:~$ wc --help
+        Usage: wc [OPTION]... [FILE]...
+          or:  wc [OPTION]... --files0-from=F
+        ```
+
+        At the very top is the **usage line**: this is how you call the command. `[ ]` means: may be left out. `...` means: may appear several times. Words in capitals such as `FILE` are replaced by your own values.
+
+        Further down are the options, short and long form side by side, followed by their explanation:
+
+        ```
+          -c, --bytes            print the byte counts
+          -m, --chars            print the character counts
+          -l, --lines            print the newline counts
+        ```
+
+        If the help is longer than the screen, scroll back up with the mouse wheel.
+    more:
+      de: |
+        **Lange Hilfe blättern:** In Modul 7 lernst du `ls --help | less` – dann blätterst du in der Hilfe wie in `less`.
+
+        **Andere Schreibweisen:** Einige Programme zeigen ihre Hilfe auch mit `-h`. Eingebaute Befehle der Shell erklärt `help` (Lektion 4.5).
+
+        **`info`:** Am Ende vieler Kurzhilfen steht ein Hinweis auf `info`. Das ist ein weiteres, ausführliches Hilfesystem der GNU-Programme. Es ist hier nicht installiert (Paket `info`).
+      en: |
+        **Paging through long help:** in module 7 you will learn `ls --help | less` – then you page through the help as in `less`.
+
+        **Other spellings:** some programs also show their help with `-h`. Commands built into the shell are explained by `help` (lesson 4.5).
+
+        **`info`:** many short helps end with a pointer to `info`. That is another, detailed help system of the GNU programs. It is not installed here (package `info`).
+    glossary:
+      - term: usage line
+        de: "Erste Zeile von `--help`: zeigt, wie man den Befehl aufruft. `[ ]` = darf fehlen, `...` = darf mehrfach vorkommen."
+        en: "The first line of `--help`: shows how to call the command. `[ ]` = may be left out, `...` = may appear several times."
+      - term: coreutils
+        de: "GNU coreutils: Paket mit den Grundwerkzeugen jedes Linux-Systems, z. B. `ls`, `cat`, `wc`, `head` und `date`."
+        en: "GNU coreutils: the package with the basic tools of every Linux system, e.g. `ls`, `cat`, `wc`, `head` and `date`."
+      - term: MIME type
+        de: "Bezeichnung für die Art eines Inhalts in der Form `art/untertyp`, z. B. `text/plain` oder `image/png`. Web- und Mailprogramme richten sich danach."
+        en: "A name for the kind of content in the form `type/subtype`, e.g. `text/plain` or `image/png`. Web and mail programs go by it."
+    reference:
+      - { cmd: "COMMAND --help", de: "zeigt die Kurzhilfe mit allen Optionen", en: "shows the short help with all options" }
+      - { cmd: "COMMAND --version", de: "zeigt die Version des Programms", en: "shows the version of the program" }
+      - { cmd: "wc -L FILE", de: "Länge der längsten Zeile (--max-line-length)", en: "length of the longest line (--max-line-length)" }
+      - { cmd: "date +%V", de: "nur die ISO-Kalenderwoche ausgeben (+FORMAT, siehe date --help)", en: "print only the ISO week number (+FORMAT, see date --help)" }
+      - { cmd: "file --mime-type FILE", de: "MIME-Typ einer Datei, z. B. image/png", en: "MIME type of a file, e.g. image/png" }
+    setup: |
+      ensure_dir "$LL_HOME/helpdesk"
+      # FAQ: a random selection of lines, one of them with a ticket reference
+      faq=$(shuf -n "$(rand_num 6 9)" <<'EOF'
+      How do I reset my password?
+      Where can I find the printer drivers for the second floor?
+      Why does the VPN disconnect every evening?
+      Who do I call when the helpdesk is closed?
+      How do I get access to the shared project folder?
+      Can I install software on my laptop myself?
+      What should I do when my mailbox is full?
+      How do I connect to the guest network?
+      Why is my screen flickering after the last update?
+      Where do I report a lost badge?
+      How long are backups of my files kept?
+      Which browsers does the ticket system support?
+      EOF
+      )
+      printf '%s\n' "$faq" | awk -v k="$(rand_num 1 6)" -v t="T-$(rand_num 1000 9999)" 'NR == k { $0 = $0 " (see ticket " t ")" } { print }' | put_file "$LL_HOME/helpdesk/faq.txt"
+      # maintenance date: its ISO week (%V) differs from the other week codes %U
+      # and %W - from both if possible, else from one of them (in years that
+      # start on Friday to Monday, %V and %W are mostly equal); none of the
+      # three is the current week
+      today=$((10#$(date +%V)))
+      for try in $(seq 1 300); do
+        read -r d v u w <<< "$(date -d "+$(rand_num 30 700) days" '+%F %V %U %W')"
+        v=$((10#$v)); u=$((10#$u)); w=$((10#$w))
+        [ "$v" != "$today" ] && [ "$u" != "$today" ] && [ "$w" != "$today" ] || continue
+        [ "$v" != "$u" ] && [ "$v" != "$w" ] && break
+        [ "$try" -gt 25 ] && { [ "$v" != "$u" ] || [ "$v" != "$w" ]; } && break
+      done
+      help_maintenance "$d"
+      # an attachment without extension; its type changes with every attempt
+      f="$LL_HOME/helpdesk/attachment"
+      case "$(rand_pick pdf png gzip zip json html)" in
+        pdf)  printf '%%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%%%EOF\n' | put_file "$f" ;;
+        png)  printf '\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82' | put_file "$f" ;;
+        gzip) printf 'quarterly report\n' | gzip -c | put_file "$f" ;;
+        zip)  tmp=$(mktemp -d); printf 'quarterly report\n' > "$tmp/report.txt"; (cd "$tmp" && zip -q report.zip report.txt); put_file "$f" < "$tmp/report.zip"; rm -rf "$tmp" ;;
+        json) printf '{"ticket": "T-%s", "status": "open"}\n' "$(rand_num 1000 9999)" | put_file "$f" ;;
+        html) printf '<!DOCTYPE html>\n<html><body><h1>Quarterly report</h1></body></html>\n' | put_file "$f" ;;
+      esac
+    tasks:
+      - id: wc-help
+        goal:
+          de: |
+            Führe `wc --help` aus. In der Liste steht `-L, --max-line-length` mit der Erklärung *print the maximum display width*: Diese Option gibt die Länge der längsten Zeile aus. Wie viele Zeichen hat die längste Zeile in `~/helpdesk/faq.txt`?
+          en: |
+            Run `wc --help`. The list contains `-L, --max-line-length` with the explanation *print the maximum display width*: this option prints the length of the longest line. How many characters does the longest line in `~/helpdesk/faq.txt` have?
+        objectives:
+          - text: { de: "Länge der längsten Zeile", en: "Length of the longest line" }
+            answer: true
+            check: answer_is_count "$(wc -L < "$LL_HOME/helpdesk/faq.txt")" 'zeichen|chars|characters'
+        feedback:
+          - when: answer_is_count "$(wc -l < "$LL_HOME/helpdesk/faq.txt")" 'zeilen|lines'
+            de: "Das ist die Anzahl der Zeilen. Gesucht ist die Länge der längsten Zeile."
+            en: "That is the number of lines. The length of the longest line is wanted."
+          - when: answer_is_count "$(wc -c < "$LL_HOME/helpdesk/faq.txt")" 'b|bytes?'
+            de: "Das ist die Größe der ganzen Datei in Byte. Gesucht ist die Länge der längsten Zeile."
+            en: "That is the size of the whole file in bytes. The length of the longest line is wanted."
+        hints:
+          - de: "Die Option steht zwischen `wc` und dem Dateinamen – kurz (`-L`) oder lang (`--max-line-length`)."
+            en: "The option goes between `wc` and the file name – short (`-L`) or long (`--max-line-length`)."
+          - de: "`wc -L ~/helpdesk/faq.txt` – die Zahl vor dem Dateinamen ist die Antwort."
+            en: "`wc -L ~/helpdesk/faq.txt` – the number before the file name is the answer."
+        solution:
+          commands: |
+            wc --help
+            wc -L ~/helpdesk/faq.txt
+          note:
+            de: "`-L` und `--max-line-length` sind dieselbe Option. Wie fast jede Kurzhilfe endet `wc --help` mit einem Hinweis, wo die ausführliche Dokumentation steht."
+            en: "`-L` and `--max-line-length` are the same option. Like almost every short help, `wc --help` ends with a pointer to the detailed documentation."
+        debrief:
+          de: "Vorsicht: `-h` heißt nicht überall Hilfe. Bei `ls -h` bedeutet es *human-readable* (lesbare Größen). Sicher bekommst du die Hilfe mit `--help`."
+          en: "Careful: `-h` does not mean help everywhere. With `ls -h` it means *human-readable* (readable sizes). `--help` is the safe way to get the help."
+        tests:
+          pass:
+            - run: |
+                wc --help > /dev/null
+                wc -L ~/helpdesk/faq.txt
+              answer_cmd: wc -L < {home}/helpdesk/faq.txt
+            - run: cd ~/helpdesk && wc --max-line-length faq.txt
+              answer_cmd: awk '{ if (length($0) > m) m = length($0) } END { print m " Zeichen" }' {home}/helpdesk/faq.txt
+          fail:
+            - run: wc ~/helpdesk/faq.txt
+              answer_cmd: echo "$(wc -l < {home}/helpdesk/faq.txt) lines"
+              feedback: 0
+            - answer_cmd: wc -c < {home}/helpdesk/faq.txt
+              feedback: 1
+            - answer_cmd: echo $(( $(wc -L < {home}/helpdesk/faq.txt) - 1 ))
+              feedback: none
+
+      - id: version
+        goal:
+          de: |
+            Neben `--help` kennen fast alle Programme eine zweite Standard-Option. In `ls --help` steht sie direkt unter `--help`; sie zeigt die Version an. `ls` gehört zu den GNU coreutils, einem Paket mit Grundwerkzeugen wie `cat`, `ls` und `wc`. Welche Version der coreutils ist installiert?
+          en: |
+            Besides `--help`, almost all programs know a second standard option. In `ls --help` it is listed right below `--help`; it shows the version. `ls` is part of GNU coreutils, a package of basic tools such as `cat`, `ls` and `wc`. Which version of coreutils is installed?
+        objectives:
+          - text: { de: "Version der coreutils", en: "Version of coreutils" }
+            answer: true
+            check: |
+              v=$(ls --version | head -n 1 | awk '{print $NF}')
+              p=$(dpkg-query -W -f='${Version}' coreutils 2>/dev/null)
+              [ -n "$v" ] && answer_is_i "$v" "v$v" "version $v" "coreutils $v" "GNU coreutils $v" "ls (GNU coreutils) $v" ${p:+"$p"}
+        feedback:
+          - when: |
+              d=$(cat /etc/debian_version)
+              [ -n "$d" ] && answer_is_i "$d" "${d%%.*}" "debian $d" "debian ${d%%.*}"
+            de: "Das ist die Version von Debian, nicht die der coreutils."
+            en: "That is the version of Debian, not the one of coreutils."
+        hints:
+          - de: "Scrolle in der Ausgabe von `ls --help` ein Stück nach oben bis zur Zeile mit `--help`: Sie steht am Ende der Liste der Optionen. Die Zeile darunter nennt die zweite Option."
+            en: "Scroll up a little in the output of `ls --help` to the line with `--help`: it is at the end of the list of options. The line below it names the second option."
+          - de: "`ls --version` – die Zahl am Ende der ersten Zeile ist die Antwort."
+            en: "`ls --version` – the number at the end of the first line is the answer."
+        solution:
+          commands: ls --version
+          note:
+            de: "Die erste Zeile lautet z. B. `ls (GNU coreutils) 9.7`. `cat --version` zeigt dieselbe Version, denn `cat` gehört auch zu den coreutils."
+            en: "The first line reads, for example, `ls (GNU coreutils) 9.7`. `cat --version` shows the same version, because `cat` is part of coreutils, too."
+        debrief:
+          de: "Die Version brauchst du, wenn du im Internet nach Hilfe suchst oder einen Fehler meldest – mit neuen Versionen kommen Optionen dazu. `bash --version` und `man --version` funktionieren genauso."
+          en: "You need the version when you search the internet for help or report a bug – new versions add options. `bash --version` and `man --version` work the same way."
+        tests:
+          pass:
+            - run: ls --version
+              answer_cmd: ls --version | head -n 1 | awk '{print $NF}'
+            - run: cat --version
+              answer_cmd: cat --version | head -n 1 | sed 's/^cat (//; s/)//'
+            - answer_cmd: echo "Version $(wc --version | head -n 1 | awk '{print $NF}')"
+            - answer_cmd: dpkg-query -W -f='${Version}' coreutils
+          fail:
+            - answer_cmd: cat /etc/debian_version
+              feedback: 0
+            - answer_cmd: echo "Debian $(cut -d. -f1 /etc/debian_version)"
+              feedback: 0
+            - run: bash --version
+              answer_cmd: bash --version | head -n 1 | awk '{print $4}'
+              feedback: none
+            - answer: "1.0"
+              feedback: none
+
+      - id: date-format
+        goal:
+          de: |
+            In welcher Kalenderwoche liegt die Wartung aus `~/helpdesk/maintenance.txt`? Die Usage-Zeile von `date --help` zeigt `[+FORMAT]`: Ein Argument mit `+` legt fest, was `date` ausgibt. Finde in der Hilfe den Code für die ISO-Kalenderwoche (*ISO week number*).
+          en: |
+            In which calendar week is the maintenance from `~/helpdesk/maintenance.txt`? The usage line of `date --help` shows `[+FORMAT]`: an argument starting with `+` decides what `date` prints. Find the code for the ISO week number in the help.
+        objectives:
+          - text: { de: "ISO-Kalenderwoche der Wartung", en: "ISO week number of the maintenance" }
+            answer: true
+            check: |
+              d=$(state_get help-maint)
+              [ -n "$d" ] && answer_is_week "$(date -d "$d" +%V)"
+        feedback:
+          - when: |
+              d=$(state_get help-maint)
+              [ -n "$d" ] && ! answer_is_week "$(date -d "$d" +%V)" &&
+                { answer_is_week "$(date -d "$d" +%U)" || answer_is_week "$(date -d "$d" +%W)"; }
+            de: "Das ist eine andere Wochenzählung (`%U` oder `%W`). Gesucht ist die ISO-Kalenderwoche, wie sie in Deutschland üblich ist."
+            en: "That is a different way of counting weeks (`%U` or `%W`). The ISO week number, as used in Germany, is wanted."
+          - when: |
+              d=$(state_get help-maint)
+              [ -n "$d" ] && ! answer_is_week "$(date -d "$d" +%V)" && answer_is_week "$(date +%V)"
+            de: "Das ist die Kalenderwoche von heute. Gesucht ist die Woche des Wartungstermins."
+            en: "That is the week number of today. The week of the maintenance date is wanted."
+        hints:
+          - de: "Zwei Teile: das Datum mit `-d` wie in Lektion 4.1 und das Format mit `+`. Beispiel: `date -d 2030-01-31 +%Y` gibt nur das Jahr aus."
+            en: "Two parts: the date with `-d` as in lesson 4.1, and the format with `+`. Example: `date -d 2030-01-31 +%Y` prints only the year."
+          - de: "Suche in der Ausgabe von `date --help` nach *ISO week*."
+            en: "Look for *ISO week* in the output of `date --help`."
+          - de: "`date -d JJJJ-MM-TT +%V` – mit dem Datum aus der Datei."
+            en: "`date -d YYYY-MM-DD +%V` – with the date from the file."
+        solution:
+          commands: |
+            cat ~/helpdesk/maintenance.txt
+            date -d 2027-04-19 +%V
+          note:
+            de: "`-d` wählt das Datum (deins steht in der Datei), `+%V` gibt davon nur die ISO-Kalenderwoche aus. `date --date=2027-04-19 +%V` ist dasselbe."
+            en: "`-d` chooses the date (yours is in the file), `+%V` prints only its ISO week number. `date --date=2027-04-19 +%V` is the same."
+        debrief:
+          de: "Mit `+` baust du dir eigene Ausgaben, z. B. `date +%F` für `2026-12-15` oder `date +%d.%m.%Y` für das deutsche Format. Das brauchst du später für Dateinamen mit Datum, etwa für Sicherungskopien."
+          en: "With `+` you build your own output, e.g. `date +%F` for `2026-12-15` or `date +%d.%m.%Y` for the German format. You will need that later for file names with a date, for example for backup copies."
+        tests:
+          pass:
+            - run: |
+                date -d "$(grep -o '20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]' ~/helpdesk/maintenance.txt)" +%V
+              answer_cmd: date -d "$(state_get help-maint)" +%V
+            - answer_cmd: |
+                python3 -c 'import datetime, sys; print(datetime.date.fromisoformat(sys.argv[1]).isocalendar()[1])' "$(state_get help-maint)"
+            - answer_cmd: echo "KW $(date --date="$(state_get help-maint)" +%-V)"
+          fail:
+            - answer_cmd: |
+                d=$(state_get help-maint)
+                if [ "$(date -d "$d" +%U)" != "$(date -d "$d" +%V)" ]; then date -d "$d" +%U; else date -d "$d" +%W; fi
+              feedback: 0
+            - answer_cmd: echo "week $(date +%V)"
+              feedback: 1
+            - answer_cmd: date -d "$(state_get help-maint)" +%Y
+              feedback: none
+
+      - id: mime-type
+        goal:
+          de: |
+            Der Mailserver lehnt den Anhang `~/helpdesk/attachment` ab, weil sein MIME-Typ nicht erlaubt ist. Ein MIME-Typ (*MIME type*) nennt die Art eines Inhalts in der Form `art/untertyp`, z. B. `text/plain` für reinen Text. Welchen MIME-Typ hat die Datei? `file` kennst du – den Rest verrät seine Kurzhilfe.
+          en: |
+            The mail server rejects the attachment `~/helpdesk/attachment` because its MIME type is not allowed. A MIME type names the kind of content in the form `type/subtype`, e.g. `text/plain` for plain text. Which MIME type does the file have? You know `file` – its short help tells you the rest.
+        objectives:
+          - text: { de: "MIME-Typ des Anhangs", en: "MIME type of the attachment" }
+            answer: true
+            check: |
+              m=$(file -b --mime-type "$LL_HOME/helpdesk/attachment")
+              [ -n "$m" ] && { answer_is_i "$m" || answer_matches_i "^${m}; ?charset=[a-z0-9-]+$"; }
+        feedback:
+          - when: |
+              [ -n "$(answer)" ] && { answer_is_i "$(file -b "$LL_HOME/helpdesk/attachment")" || ! answer_matches '/'; }
+            de: "Ein MIME-Typ hat die Form `art/untertyp`, mit einem `/` in der Mitte, z. B. `text/plain`. Ohne Option beschreibt `file` den Inhalt nur in Worten."
+            en: "A MIME type has the form `type/subtype`, with a `/` in the middle, e.g. `text/plain`. Without an option, `file` only describes the content in words."
+          - when: |
+              m=$(file -b --mime-type "$LL_HOME/helpdesk/attachment")
+              [ -n "$m" ] && answer_contains_i "$m"
+            de: "Gesucht ist nur der MIME-Typ selbst, ohne den Dateinamen davor."
+            en: "Only the MIME type itself is wanted, without the file name in front of it."
+        hints:
+          - de: "`file ~/helpdesk/attachment` beschreibt den Inhalt in Worten. Für den MIME-Typ braucht `file` eine Option."
+            en: "`file ~/helpdesk/attachment` describes the content in words. For the MIME type, `file` needs an option."
+          - de: "Suche in der Ausgabe von `file --help` nach *MIME type*."
+            en: "Look for *MIME type* in the output of `file --help`."
+          - de: "`file --mime-type ~/helpdesk/attachment` – die Antwort steht hinter dem Doppelpunkt."
+            en: "`file --mime-type ~/helpdesk/attachment` – the answer comes after the colon."
+        solution:
+          commands: file --mime-type ~/helpdesk/attachment
+          note:
+            de: "`--mime-type` gibt nur den Typ aus, `-i` zusätzlich den Zeichensatz (`charset`). Beide Antworten zählen."
+            en: "`--mime-type` prints only the type, `-i` adds the character set (`charset`). Both answers count."
+        debrief:
+          de: "Web- und Mailserver entscheiden nach dem MIME-Typ, was sie mit einer Datei tun. `file` schaut dafür in den Inhalt – eine Endung braucht es nicht."
+          en: "Web and mail servers decide by the MIME type what to do with a file. `file` looks at the content for it – it does not need an extension."
+        tests:
+          pass:
+            - run: file --mime-type ~/helpdesk/attachment
+              answer_cmd: file -b --mime-type {home}/helpdesk/attachment
+            - answer_cmd: file -bi {home}/helpdesk/attachment
+            - answer_cmd: file -b --mime-type {home}/helpdesk/attachment | tr a-z A-Z
+            - before: |
+                mkdir -p {home}/helpdesk
+                rm -rf {home}/helpdesk/attachment {home}/helpdesk/faq.txt
+                ln -s /etc/hostname {home}/helpdesk/attachment
+                mkdir {home}/helpdesk/faq.txt
+                chown -h {user}: {home}/helpdesk {home}/helpdesk/attachment {home}/helpdesk/faq.txt
+              run: file --mime-type ~/helpdesk/attachment
+              answer_cmd: file -b --mime-type {home}/helpdesk/attachment
+          fail:
+            - answer_cmd: file -b {home}/helpdesk/attachment
+              feedback: 0
+            - answer_cmd: file --mime-type {home}/helpdesk/attachment
+              feedback: 1
+            - answer: text/plain
+              feedback: none
+
+  # ---------------------------------------------------------------- 4.3 --
+  - id: man-pages
+    title:
+      de: Im Handbuch nachschlagen
+      en: Looking things up in the manual
+    explain:
+      de: |
+        `--help` ist kurz. Ausführlich ist das **Handbuch** (englisch *manual*): `man wc` zeigt die Handbuchseite (*man page*) von `wc`. Sie erscheint in `less` – du blätterst also wie gewohnt mit [[Space]] und [[b]], `/wort` sucht, [[n]] springt zum nächsten Treffer, [[q]] beendet.
+
+        ```
+        {user}@rootcamp:~$ man wc
+        WC(1)                        User Commands                        WC(1)
+
+        NAME
+               wc - print newline, word, and byte counts for each file
+
+        SYNOPSIS
+               wc [OPTION]... [FILE]...
+               wc [OPTION]... --files0-from=F
+        ```
+
+        Die meisten Seiten haben diese Abschnitte:
+
+        | Abschnitt | Inhalt |
+        |---|---|
+        | NAME | Name und ein Satz, was der Befehl tut |
+        | SYNOPSIS | wie man ihn aufruft – wie die Usage-Zeile |
+        | DESCRIPTION | Beschreibung, oft mit allen Optionen |
+        | OPTIONS | die Optionen, falls sie nicht schon oben stehen |
+        | EXAMPLES | Beispiele (nicht auf jeder Seite) |
+        | SEE ALSO | verwandte Seiten |
+      en: |
+        `--help` is short. The detailed version is the **manual**: `man wc` shows the manual page (*man page*) of `wc`. It appears in `less` – so you page as usual with [[Space]] and [[b]], `/word` searches, [[n]] jumps to the next match, [[q]] quits.
+
+        ```
+        {user}@rootcamp:~$ man wc
+        WC(1)                        User Commands                        WC(1)
+
+        NAME
+               wc - print newline, word, and byte counts for each file
+
+        SYNOPSIS
+               wc [OPTION]... [FILE]...
+               wc [OPTION]... --files0-from=F
+        ```
+
+        Most pages have these sections:
+
+        | Section | Content |
+        |---|---|
+        | NAME | the name and one sentence about what the command does |
+        | SYNOPSIS | how to call it – like the usage line |
+        | DESCRIPTION | a description, often with all options |
+        | OPTIONS | the options, if they are not listed above already |
+        | EXAMPLES | examples (not on every page) |
+        | SEE ALSO | related pages |
+    more:
+      de: |
+        **Tasten:** In `man` gelten alle Tasten von `less`, z. B. [[g]] und [[Shift+G]] für Anfang und Ende, [[Shift+N]] für den vorigen Treffer und [[h]] für eine Übersicht.
+
+        **Suchen:** Anders als in `less` allein achtet `/wort` in `man` nicht auf Groß- und Kleinschreibung – solange du das Suchwort klein schreibst. `/EXAMPLES` mit Großbuchstaben findet nur genau diese Schreibweise.
+
+        **Schrift:** In der SYNOPSIS heißt **fett**: genau so tippen. Unterstrichene Wörter ersetzt du durch einen eigenen Wert.
+
+        **Deutsche Handbuchseiten** gibt es im Paket `manpages-de`. Hier bleibt das Handbuch englisch – wie die Fehlermeldungen und die meisten Anleitungen im Internet.
+
+        **Nur Beispiele:** Das Programm `tldr` zeigt zu vielen Befehlen nur die wichtigsten Beispiele. Es ist hier nicht installiert.
+      en: |
+        **Keys:** all keys of `less` work in `man`, e.g. [[g]] and [[Shift+G]] for the beginning and the end, [[Shift+N]] for the previous match and [[h]] for an overview.
+
+        **Searching:** unlike in `less` on its own, `/word` in `man` ignores upper and lower case – as long as you type the search word in lower case. `/EXAMPLES` in capitals finds only exactly this spelling.
+
+        **Fonts:** in the SYNOPSIS, **bold** means: type exactly like this. Underlined words are replaced by a value of your own.
+
+        **German manual pages** exist in the package `manpages-de`. Here the manual stays English – like the error messages and most guides on the internet.
+
+        **Only examples:** the program `tldr` shows only the most important examples for many commands. It is not installed here.
+    glossary:
+      - term: man page
+        de: "Handbuchseite. `man BEFEHL` zeigt sie an; sie hat feste Abschnitte wie NAME, SYNOPSIS und DESCRIPTION."
+        en: "A manual page. `man COMMAND` shows it; it has fixed sections such as NAME, SYNOPSIS and DESCRIPTION."
+      - term: SYNOPSIS
+        de: "Abschnitt einer Handbuchseite, der zeigt, wie man den Befehl aufruft. `[ ]` = darf fehlen, `...` = darf mehrfach vorkommen."
+        en: "The section of a manual page that shows how to call the command. `[ ]` = may be left out, `...` = may appear several times."
+      - term: character
+        de: "Zeichen, z. B. `a`, `7`, `ü` oder `€`. Linux speichert Text meist als UTF-8; darin belegt ein Zeichen ein bis vier Byte. `wc -m` zählt Zeichen, `wc -c` Byte."
+        en: "A single letter, digit or sign, e.g. `a`, `7`, `ü` or `€`. Linux usually stores text as UTF-8; in it a character takes up one to four bytes. `wc -m` counts characters, `wc -c` bytes."
+      - term: Unix time
+        de: "Zeit als Zahl der Sekunden seit dem 1. Januar 1970, 00:00 UTC. `date -d @ZAHL` rechnet sie in ein Datum um."
+        en: "Time as the number of seconds since 1 January 1970, 00:00 UTC. `date -d @NUMBER` converts it into a date."
+    reference:
+      - { cmd: "man COMMAND", de: "zeigt die Handbuchseite (blättern wie in less, beenden mit q)", en: "shows the manual page (page as in less, quit with q)" }
+      - { cmd: "/WORD, n", de: "in man: WORD suchen, zum nächsten Treffer springen", en: "in man: search for WORD, jump to the next match" }
+      - { cmd: "wc -m FILE", de: "zählt Zeichen statt Byte (lang: --chars)", en: "counts characters instead of bytes (long: --chars)" }
+      - { cmd: "head -n 1 FILE1 FILE2", de: "erste Zeile mehrerer Dateien, jeweils mit ==> Name <== davor", en: "first line of several files, each with ==> name <== in front" }
+      - { cmd: "cat -E FILE", de: "Zeilenenden mit $ sichtbar machen (-A: alle unsichtbaren Zeichen)", en: "make line ends visible with $ (-A: all invisible characters)" }
+      - { cmd: "date -d @SECONDS", de: "Unix-Zeit in ein Datum umrechnen", en: "convert a Unix time into a date" }
+    setup: |
+      ensure_dir "$LL_HOME/helpdesk"
+      # a message with characters that need more than one byte (umlauts, ß, é, ø, €)
+      name=$(rand_pick 'Jürgen Weiß' 'Zoë Müller' 'José García' 'Renée Böhm' 'Gülay Öztürk' 'Søren Lund')
+      printf 'Hi helpdesk, the printer in room %s.%s asks for %s € per page again, although printing is free. Please check it. Thanks, %s\n' \
+        "$(rand_num 1 4)" "$(rand_num 10 29)" "$(rand_pick 0.10 0.20 0.25 0.50)" "$name" | put_file "$LL_HOME/helpdesk/message.txt"
+      # three tickets; the first line says when each one was opened
+      empty_dir "$LL_HOME/helpdesk/tickets"
+      ages=($(shuf -i 5-150 -n 3))
+      names=(email printer vpn)
+      subjects=('mailbox full' 'paper jam on the 2nd floor' 'VPN drops every hour')
+      max=0; min=999
+      for k in 0 1 2; do
+        a=${ages[$k]}; t=${names[$k]}
+        {
+          printf 'opened: %s\n' "$(date -d "-$a days" +%F)"
+          printf 'subject: %s\n' "${subjects[$k]}"
+          for i in $(seq 1 "$(rand_num 3 8)"); do
+            printf 'note: %s\n' "$(rand_pick 'user called' 'reply sent' 'waiting for user' 'escalated' 'note added')"
+          done
+        } | put_file "$LL_HOME/helpdesk/tickets/$t.txt"
+        if [ "$a" -gt "$max" ]; then max=$a; state_set help-oldest "$t"; fi
+        if [ "$a" -lt "$min" ]; then min=$a; state_set help-newest "$t"; fi
+      done
+      # server list: one line ends with an invisible space
+      n=$(rand_num 24 34)
+      sp=$(rand_num 2 $((n - 1)))
+      for i in $(seq 1 "$n"); do
+        line=$(printf '%-10s 10.0.%d.%-3d  %s' "$(rand_pick web db mail file print backup)-$(rand_num 10 99)" "$(rand_num 1 9)" "$(rand_num 10 250)" "$(rand_pick OK OK OK OK maintenance)")
+        [ "$i" = "$sp" ] && line="$line "
+        printf '%s\n' "$line"
+      done | put_file "$LL_HOME/helpdesk/servers.txt"
+      # event log with Unix times; "disk full" happened at noon UTC on a past day
+      base=$(date -u -d "-$(rand_num 20 300) days" +%F)
+      ts=$(date -u -d "$base 12:00:00" +%s)
+      state_set help-ts "$ts"
+      {
+        printf '%s INFO backup finished\n' "$((ts - 3 * 86400 - 3600 * $(rand_num 1 5)))"
+        printf '%s INFO user jordan logged in\n' "$((ts - 86400 - 60 * $(rand_num 1 300)))"
+        printf '%s WARNING disk 91 percent used\n' "$((ts - 3600 * $(rand_num 2 9)))"
+        printf '%s ERROR disk full on /var\n' "$ts"
+        printf '%s INFO cleanup started\n' "$((ts + 2 * 86400 + 60 * $(rand_num 1 300)))"
+        printf '%s INFO backup finished\n' "$((ts + 4 * 86400 + 60 * $(rand_num 1 300)))"
+      } | put_file "$LL_HOME/helpdesk/events.log"
+    tasks:
+      - id: chars
+        goal:
+          de: |
+            Öffne mit `man wc` die Handbuchseite von `wc`. Unter DESCRIPTION steht `-m, --chars`: Zeichen (englisch *characters*) zählen. Beende `man` mit [[q]]. Wie viele Zeichen hat die Nachricht in `~/helpdesk/message.txt`?
+          en: |
+            Open the manual page of `wc` with `man wc`. Under DESCRIPTION it says `-m, --chars`: count characters. Quit `man` with [[q]]. How many characters does the message in `~/helpdesk/message.txt` have?
+        objectives:
+          - text: { de: "Anzahl der Zeichen in `message.txt`", en: "Number of characters in `message.txt`" }
+            answer: true
+            check: |
+              f="$LL_HOME/helpdesk/message.txt"
+              n=$(LC_ALL=C.UTF-8 wc -m < "$f") && l=$(wc -l < "$f") &&
+                { answer_is_count "$n" 'zeichen|chars|characters' || answer_is_count "$((n - l))" 'zeichen|chars|characters'; }
+        feedback:
+          - when: |
+              f="$LL_HOME/helpdesk/message.txt"
+              answer_is_count "$(wc -c < "$f")" 'b|bytes?' && ! answer_is_count "$(LC_ALL=C.UTF-8 wc -m < "$f")"
+            de: "Das ist die Zahl der Byte. Zeichen wie `ü` oder `€` belegen mehr als ein Byte, zählen aber nur als ein Zeichen."
+            en: "That is the number of bytes. Characters such as `ü` or `€` take up more than one byte, but count as just one character."
+          - when: answer_is_count "$(wc -w < "$LL_HOME/helpdesk/message.txt")" 'wörter|words'
+            de: "Das ist die Zahl der Wörter. Gesucht ist die Zahl der Zeichen."
+            en: "That is the number of words. The number of characters is wanted."
+        hints:
+          - de: "Ohne Option zählt `wc` Zeilen, Wörter und Byte. Für Zeichen braucht `wc` die Option aus der Handbuchseite."
+            en: "Without an option, `wc` counts lines, words and bytes. For characters, `wc` needs the option from the manual page."
+          - de: "`wc -m ~/helpdesk/message.txt` – die Zahl vor dem Dateinamen ist die Antwort."
+            en: "`wc -m ~/helpdesk/message.txt` – the number before the file name is the answer."
+        solution:
+          commands: |
+            man wc
+            wc -m ~/helpdesk/message.txt
+          note:
+            de: "`-m` (lang `--chars`) zählt Zeichen. Das Zeilenende am Schluss ist für `wc` auch ein Zeichen; die Zahl ohne es ist ebenfalls richtig."
+            en: "`-m` (long `--chars`) counts characters. To `wc`, the line end at the very end is a character, too; the number without it is also right."
+        debrief:
+          de: "`wc -c` zählt Byte, `wc -m` Zeichen. Bei englischem Text ist beides gleich, bei `ü`, `ß` oder `€` nicht: Linux speichert Text meist als UTF-8, und darin belegen solche Zeichen zwei oder drei Byte."
+          en: "`wc -c` counts bytes, `wc -m` characters. For English text both are the same, but not with `ü`, `ß` or `€`: Linux usually stores text as UTF-8, and in it such characters take up two or three bytes."
+        tests:
+          pass:
+            - run: wc -m ~/helpdesk/message.txt
+              answer_cmd: LC_ALL=C.UTF-8 wc -m < {home}/helpdesk/message.txt
+            - run: cd ~/helpdesk && wc --chars message.txt
+              answer_cmd: echo "$(LC_ALL=C.UTF-8 wc --chars < {home}/helpdesk/message.txt) Zeichen"
+            - answer_cmd: |
+                python3 -c 'import sys; print(len(open(sys.argv[1], encoding="utf-8").read().rstrip("\n")))' {home}/helpdesk/message.txt
+          fail:
+            - run: wc ~/helpdesk/message.txt
+              answer_cmd: wc -c < {home}/helpdesk/message.txt
+              feedback: 0
+            - answer_cmd: echo "$(wc -c < {home}/helpdesk/message.txt) bytes"
+              feedback: 0
+            - answer_cmd: wc -w < {home}/helpdesk/message.txt
+              feedback: 1
+            - answer_cmd: echo $(( $(LC_ALL=C.UTF-8 wc -m < {home}/helpdesk/message.txt) + 1 ))
+              feedback: none
+
+      - id: synopsis
+        goal:
+          de: |
+            Die SYNOPSIS in `man head` lautet `head [OPTION]... [FILE]...`. Die drei Punkte hinter `FILE` heißen: Du darfst mehrere Dateien angeben. In `~/helpdesk/tickets` liegen drei Tickets. Ihre erste Zeile nennt den Tag, an dem sie eröffnet wurden. Welches Ticket ist das älteste?
+          en: |
+            The SYNOPSIS in `man head` reads `head [OPTION]... [FILE]...`. The three dots after `FILE` mean: you may give several files. In `~/helpdesk/tickets` there are three tickets. Their first line names the day on which they were opened. Which ticket is the oldest?
+        objectives:
+          - text: { de: "Name des ältesten Tickets", en: "Name of the oldest ticket" }
+            answer: true
+            check: |
+              t=$(state_get help-oldest)
+              [ -n "$t" ] && { answer_is_i "$t" "$t.txt" || answer_leads_to "$LL_HOME/helpdesk/tickets/$t.txt"; }
+        feedback:
+          - when: |
+              t=$(state_get help-newest)
+              [ -n "$t" ] && answer_is_i "$t" "$t.txt"
+            de: "Das ist das Ticket, das zuletzt eröffnet wurde. Gesucht ist das älteste."
+            en: "That is the ticket that was opened last. The oldest one is wanted."
+          - when: answer_matches '[0-9]{4}-[0-9]{2}-[0-9]{2}'
+            de: "Das ist ein Datum. Gesucht ist der Name des Tickets, das an diesem Tag eröffnet wurde."
+            en: "That is a date. The name of the ticket that was opened on it is wanted."
+        hints:
+          - de: "Schau mit `ls ~/helpdesk/tickets` nach, wie die drei Dateien heißen."
+            en: "Use `ls ~/helpdesk/tickets` to see what the three files are called."
+          - de: "Gib `head -n 1` alle drei Namen nacheinander mit. Vor jede Ausgabe schreibt `head` dann den Namen der Datei."
+            en: "Give `head -n 1` all three names one after the other. `head` then writes the name of the file in front of each output."
+          - de: "`cd ~/helpdesk/tickets` und dann `head -n 1 email.txt printer.txt vpn.txt`."
+            en: "`cd ~/helpdesk/tickets` and then `head -n 1 email.txt printer.txt vpn.txt`."
+        solution:
+          commands: |
+            cd ~/helpdesk/tickets
+            head -n 1 email.txt printer.txt vpn.txt
+          note:
+            de: "In der SYNOPSIS heißt `[ ]`: darf fehlen, `...`: darf mehrfach vorkommen. Bei mehreren Dateien schreibt `head` vor jede eine Zeile wie `==> email.txt <==`. Andere Wege zählen auch, z. B. `cat` mit allen drei Dateien."
+            en: "In the SYNOPSIS, `[ ]` means: may be left out, `...`: may appear several times. With several files, `head` writes a line such as `==> email.txt <==` in front of each one. Other ways count, too, e.g. `cat` with all three files."
+        debrief:
+          de: "Diese Schreibweise gilt in allen Handbuchseiten und in den Usage-Zeilen von `--help`. Großgeschriebene Wörter wie `FILE` ersetzt du durch eigene Werte; `[ ]` und `...` tippst du nie mit."
+          en: "This notation applies to all manual pages and to the usage lines of `--help`. Words in capitals such as `FILE` are replaced by your own values; you never type `[ ]` and `...` themselves."
+        tests:
+          pass:
+            - run: cd ~/helpdesk/tickets && head -n 1 email.txt printer.txt vpn.txt
+              answer_cmd: state_get help-oldest
+            - answer_cmd: |
+                cd {home}/helpdesk/tickets && for f in email.txt printer.txt vpn.txt; do echo "$(head -n 1 "$f" | cut -d' ' -f2) $f"; done | sort | head -n 1 | cut -d' ' -f2
+            - before: |
+                mkdir -p {home}/helpdesk
+                rm -rf {home}/helpdesk/tickets
+                ln -s /etc {home}/helpdesk/tickets
+              run: head -n 1 ~/helpdesk/tickets/email.txt ~/helpdesk/tickets/printer.txt ~/helpdesk/tickets/vpn.txt
+              answer_cmd: echo "~/helpdesk/tickets/$(state_get help-oldest).txt"
+          fail:
+            - answer_cmd: state_get help-newest
+              feedback: 0
+            - answer_cmd: head -n 1 {home}/helpdesk/tickets/vpn.txt
+              feedback: 1
+            - answer: tickets
+              feedback: none
+
+      - id: line-ends
+        goal:
+          de: |
+            Ein Programm meldet einen Fehler in `~/helpdesk/servers.txt`: Eine Zeile endet mit einem Leerzeichen, das man nicht sieht. In welcher Zeile steht es? `cat` kann Zeilenenden sichtbar machen – suche die passende Option in `man cat`.
+          en: |
+            A program reports an error in `~/helpdesk/servers.txt`: one line ends with a space that you cannot see. Which line is it? `cat` can make line ends visible – look for the right option in `man cat`.
+        objectives:
+          - text: { de: "Nummer der Zeile mit dem Leerzeichen am Ende", en: "Number of the line with the space at the end" }
+            answer: true
+            check: |
+              n=$(awk '/ $/ { print NR; exit }' "$LL_HOME/helpdesk/servers.txt")
+              [ -n "$n" ] && answer_is_count "$n" 'zeile|line'
+        feedback:
+          - when: |
+              s=$(awk '/ $/ { print $1; exit }' "$LL_HOME/helpdesk/servers.txt")
+              [ -n "$s" ] && answer_is_i "$s"
+            de: "Das ist der Name des Servers. Gesucht ist die Nummer seiner Zeile."
+            en: "That is the name of the server. The number of its line is wanted."
+        hints:
+          - de: "Ein Leerzeichen am Zeilenende siehst du nicht. `cat` kann aber jedes Zeilenende mit einem Zeichen markieren."
+            en: "You cannot see a space at the end of a line. But `cat` can mark every line end with a character."
+          - de: "Suche in `man cat` mit `/end`: Eine Option zeigt `$` am Ende jeder Zeile (*at end of each line*)."
+            en: "Search `man cat` with `/end`: one option displays `$` at the end of every line (*at end of each line*)."
+          - de: "Kombiniere sie mit `-n` für die Zeilennummern (Modul 3): `cat -nE ~/helpdesk/servers.txt`. Gesucht ist die Zeile, in der vor dem `$` ein Leerzeichen steht."
+            en: "Combine it with `-n` for the line numbers (module 3): `cat -nE ~/helpdesk/servers.txt`. Look for the line in which there is a space before the `$`."
+        solution:
+          commands: |
+            man cat
+            cat -nE ~/helpdesk/servers.txt
+          note:
+            de: "`-E` setzt ein `$` an jedes Zeilenende, `-n` nummeriert. `cat -A` zeigt zusätzlich Tabulatoren als `^I`."
+            en: "`-E` puts a `$` at every line end, `-n` numbers the lines. `cat -A` also shows tabs as `^I`."
+        debrief:
+          de: "Unsichtbare Zeichen am Zeilenende sind eine typische Fehlerquelle in Konfigurationsdateien. Mit `cat -A` erkennst du auch Windows-Zeilenenden: Sie erscheinen als `^M$`."
+          en: "Invisible characters at the end of a line are a typical source of errors in configuration files. With `cat -A` you also spot Windows line endings: they show up as `^M$`."
+        tests:
+          pass:
+            - run: cat -nE ~/helpdesk/servers.txt
+              answer_cmd: awk '/ $/ { print NR }' {home}/helpdesk/servers.txt
+            - run: cat -A ~/helpdesk/servers.txt
+              answer_cmd: grep -n ' $' {home}/helpdesk/servers.txt | cut -d':' -f1
+            - run: cat --show-ends --number ~/helpdesk/servers.txt
+              answer_cmd: awk '/ $/ { print "Zeile " NR }' {home}/helpdesk/servers.txt
+          fail:
+            - answer_cmd: awk '/ $/ { print $1 }' {home}/helpdesk/servers.txt
+              feedback: 0
+            - answer_cmd: awk '/ $/ { print NR + 1 }' {home}/helpdesk/servers.txt
+              feedback: none
+            - answer_cmd: awk '/ $/ { print "line " NR - 1 }' {home}/helpdesk/servers.txt
+              feedback: none
+
+      - id: examples
+        goal:
+          de: |
+            In `~/helpdesk/events.log` beginnt jede Zeile mit einer Unix-Zeit: den Sekunden seit dem 1. Januar 1970. An welchem Tag war `disk full`? Antworte im Format `JJJJ-MM-TT`. Wie `date` so eine Zahl umrechnet, zeigt der Abschnitt EXAMPLES in `man date`.
+          en: |
+            In `~/helpdesk/events.log` every line starts with a Unix time: the seconds since 1 January 1970. On which day did `disk full` happen? Answer in the format `YYYY-MM-DD`. The EXAMPLES section in `man date` shows how `date` converts such a number.
+        objectives:
+          - text: { de: "Tag des Fehlers `disk full`", en: "Day of the `disk full` error" }
+            answer: true
+            check: |
+              ts=$(state_get help-ts)
+              [ -n "$ts" ] && { answer_is_date "$(date -d "@$ts" +%F)" || answer_is_date "$(date -u -d "@$ts" +%F)"; }
+        feedback:
+          - when: |
+              ts=$(state_get help-ts)
+              [ -n "$ts" ] && answer_is "$ts" "@$ts"
+            de: "Das ist die Unix-Zeit selbst. Gesucht ist das Datum, das sie bedeutet."
+            en: "That is the Unix time itself. The date it stands for is wanted."
+          - when: answer_is_date "$(date +%F)"
+            de: "Das ist das Datum von heute. Gesucht ist der Tag, an dem `disk full` passiert ist."
+            en: "That is today's date. The day on which `disk full` happened is wanted."
+          - when: |
+              ts=$(state_get help-ts)
+              [ -n "$ts" ] && [[ "$(answer)" == *[[:alpha:]]* ]] && d=$(date -d "$(answer)" +%F 2>/dev/null) &&
+                { [ "$d" = "$(date -d "@$ts" +%F)" ] || [ "$d" = "$(date -u -d "@$ts" +%F)" ]; }
+            de: "Der Tag stimmt. Schreib ihn aber im Format `JJJJ-MM-TT` – `+%F` gibt ihn so aus."
+            en: "The day is right. But write it in the format `YYYY-MM-DD` – `+%F` prints it like that."
+        hints:
+          - de: "Öffne `man date` und springe mit `/EXAMPLES` zu den Beispielen. Das erste rechnet Sekunden in ein Datum um."
+            en: "Open `man date` and jump to the examples with `/EXAMPLES`. The first one converts seconds into a date."
+          - de: "Das `@` vor der Zahl sagt `date`: Das ist eine Unix-Zeit. Du tippst es mit [[AltGr+Q]]."
+            en: "The `@` in front of the number tells `date`: this is a Unix time. On a German keyboard you type it with [[AltGr+Q]]."
+          - de: "`date -d @ZAHL +%F` – mit der Zahl aus der Zeile mit `disk full`. `+%F` gibt das Format `JJJJ-MM-TT` aus."
+            en: "`date -d @NUMBER +%F` – with the number from the line with `disk full`. `+%F` prints the format `YYYY-MM-DD`."
+        solution:
+          commands: |
+            man date
+            date -d @1777377600 +%F
+          note:
+            de: "Setze die Zahl aus deiner Zeile ein. Ohne `+%F` zeigt `date` Datum und Uhrzeit ausführlich – dann liest du den Tag selbst ab."
+            en: "Use the number from your line. Without `+%F`, `date` shows date and time in full – then you read off the day yourself."
+        debrief:
+          de: "Viele Programme speichern Zeiten als Unix-Zeit, weil man sie leicht vergleichen kann; `date +%s` zeigt die aktuelle. EXAMPLES lohnt sich oft als Erstes – nicht jede Handbuchseite hat den Abschnitt, aber viele."
+          en: "Many programs store times as Unix time because they are easy to compare; `date +%s` shows the current one. EXAMPLES is often worth reading first – not every manual page has this section, but many do."
+        tests:
+          pass:
+            - run: |
+                date -d @$(grep 'disk full' ~/helpdesk/events.log | cut -d' ' -f1) +%F
+              answer_cmd: date -d "@$(state_get help-ts)" +%F
+            - answer_cmd: |
+                python3 -c 'import datetime, sys; print(datetime.datetime.fromtimestamp(int(sys.argv[1])).strftime("%d.%m.%Y"))' "$(state_get help-ts)"
+            - answer_cmd: date -u -d "@$(state_get help-ts)" '+%Y-%m-%d %H:%M'
+            - before: |
+                mkdir -p {home}/helpdesk/servers.txt/old
+                rm -rf {home}/helpdesk/tickets {home}/helpdesk/events.log
+                echo 'leftover' > {home}/helpdesk/tickets
+                ln -s /etc/hostname {home}/helpdesk/events.log
+                chown -hR {user}: {home}/helpdesk
+              run: grep 'disk full' ~/helpdesk/events.log
+              answer_cmd: |
+                grep -q rootcamp /etc/hostname && date -d "@$(state_get help-ts)" +%F
+          fail:
+            - answer_cmd: state_get help-ts
+              feedback: 0
+            - answer_cmd: echo "@$(state_get help-ts)"
+              feedback: 0
+            - answer_cmd: date +%F
+              feedback: 1
+            - run: date -d @$(grep 'disk full' ~/helpdesk/events.log | cut -d' ' -f1)
+              answer_cmd: date -d "@$(state_get help-ts)"
+              feedback: 2
+            - answer_cmd: date -d "@$(head -n 1 {home}/helpdesk/events.log | cut -d' ' -f1)" +%F
+              feedback: none
+            - answer_cmd: date -d "@$(head -n 1 {home}/helpdesk/events.log | cut -d' ' -f1)"
+              feedback: none
+
+  # ---------------------------------------------------------------- 4.4 --
+  - id: finding
+    title:
+      de: Den passenden Befehl und die richtige Seite finden
+      en: Finding the right command and the right page
+    explain:
+      de: |
+        Du weißt, was du tun willst, aber nicht, wie der Befehl heißt? `apropos` sucht ein Wort in den NAME-Zeilen aller Handbuchseiten; `man -k` macht dasselbe. `whatis` zeigt die NAME-Zeile zu einem Namen, den du schon kennst.
+
+        ```
+        {user}@rootcamp:~$ apropos "how long"
+        uptime (1)           - Tell how long the system has been running.
+        {user}@rootcamp:~$ whatis hostname
+        hostname (1)         - show or set the system's host name
+        hostname (5)         - Local hostname configuration file
+        hostname (7)         - hostname resolution description
+        ```
+
+        Die Zahl in Klammern ist der **Abschnitt** (englisch *section*) des Handbuchs. Die wichtigsten:
+
+        | Abschnitt | Inhalt |
+        |---|---|
+        | 1 | Befehle für alle Benutzer |
+        | 5 | Dateiformate, z. B. von `/etc/hostname` |
+        | 8 | Befehle für den Administrator |
+
+        `man hostname` zeigt den ersten Treffer, den Befehl. Die Datei erklärt `man 5 hostname`. Weitere Dokumentation, oft mit Beispielen, liegt unter `/usr/share/doc`.
+      en: |
+        You know what you want to do, but not what the command is called? `apropos` searches for a word in the NAME lines of all manual pages; `man -k` does the same. `whatis` shows the NAME line for a name you already know.
+
+        ```
+        {user}@rootcamp:~$ apropos "how long"
+        uptime (1)           - Tell how long the system has been running.
+        {user}@rootcamp:~$ whatis hostname
+        hostname (1)         - show or set the system's host name
+        hostname (5)         - Local hostname configuration file
+        hostname (7)         - hostname resolution description
+        ```
+
+        The number in brackets is the **section** of the manual. The most important ones:
+
+        | Section | Content |
+        |---|---|
+        | 1 | commands for all users |
+        | 5 | file formats, e.g. of `/etc/hostname` |
+        | 8 | commands for the administrator |
+
+        `man hostname` shows the first match, the command. The file is explained by `man 5 hostname`. More documentation, often with examples, is in `/usr/share/doc`.
+    more:
+      de: |
+        **Alle Abschnitte:** 1 Befehle, 2 Systemaufrufe, 3 Bibliotheksfunktionen, 4 Gerätedateien, 5 Dateiformate, 6 Spiele, 7 Verschiedenes (z. B. `man 7 hier` zum Verzeichnisbaum), 8 Befehle für den Administrator, 9 Kernel-Routinen (selten).
+
+        **Querverweise** wie `shadow(5)` in einer Handbuchseite meinen: Seite `shadow` in Abschnitt 5, also `man 5 shadow`.
+
+        **Suchwörter:** `apropos` durchsucht nur die kurzen NAME-Zeilen. Wähle also englische Wörter, die dort stehen könnten, und setze mehrere Wörter in Anführungszeichen. Findet es nichts, meldet es `nothing appropriate`.
+
+        **In `/usr/share/doc`** liegen zu jedem Paket die Lizenz (`copyright`), die Änderungen (`changelog.Debian.gz`) und oft Hinweise für Debian (`README.Debian`).
+      en: |
+        **All sections:** 1 commands, 2 system calls, 3 library functions, 4 device files, 5 file formats, 6 games, 7 miscellaneous (e.g. `man 7 hier` about the directory tree), 8 commands for the administrator, 9 kernel routines (rare).
+
+        **Cross references** such as `shadow(5)` in a manual page mean: page `shadow` in section 5, so `man 5 shadow`.
+
+        **Search words:** `apropos` only searches the short NAME lines. So choose English words that might appear there, and put several words in quotes. If it finds nothing, it reports `nothing appropriate`.
+
+        **In `/usr/share/doc`** each package has its licence (`copyright`), its changes (`changelog.Debian.gz`) and often notes for Debian (`README.Debian`).
+    glossary:
+      - term: manual section
+        de: "Teil des Handbuchs, z. B. 1 = Befehle, 5 = Dateiformate, 8 = Befehle für den Administrator. `man 5 passwd` wählt Abschnitt 5."
+        en: "A part of the manual, e.g. 1 = commands, 5 = file formats, 8 = commands for the administrator. `man 5 passwd` chooses section 5."
+      - term: apropos
+        de: "Sucht ein Wort in den Kurzbeschreibungen (NAME-Zeilen) aller Handbuchseiten. Dasselbe wie `man -k`."
+        en: "Searches for a word in the short descriptions (NAME lines) of all manual pages. The same as `man -k`."
+      - term: mebibyte (MiB)
+        de: "1 MiB = 1024 × 1024 Byte = 1.048.576 Byte. Ein Megabyte (MB) hat dagegen 1.000.000 Byte. `free -m` rechnet in MiB, `free --mega` in MB."
+        en: "1 MiB = 1024 × 1024 bytes = 1,048,576 bytes. A megabyte (MB), by contrast, has 1,000,000 bytes. `free -m` counts in MiB, `free --mega` in MB."
+    reference:
+      - { cmd: "apropos WORD", de: "Handbuchseiten zu einem Stichwort finden (= man -k WORD)", en: "find manual pages for a keyword (= man -k WORD)" }
+      - { cmd: "whatis NAME", de: "NAME-Zeile und Abschnitt einer Seite zeigen", en: "show the NAME line and section of a page" }
+      - { cmd: "man 5 passwd", de: "Seite passwd aus Abschnitt 5 (Dateiformat) zeigen", en: "show the page passwd from section 5 (file format)" }
+      - { cmd: "nproc", de: "Anzahl der Prozessoren", en: "number of processing units" }
+      - { cmd: "free -m", de: "Arbeitsspeicher in MiB (-h: lesbar)", en: "memory in MiB (-h: human-readable)" }
+      - { cmd: "/usr/share/doc/PACKAGE", de: "weitere Dokumentation und Beispiele zu einem Paket", en: "more documentation and examples for a package" }
+      - { cmd: "zless FILE.gz", de: "komprimierte Textdatei lesen (Tasten wie in less)", en: "read a compressed text file (keys as in less)" }
+    setup: |
+      ensure_dir "$LL_HOME/helpdesk"
+      u=$(for x in daemon sys games man lp mail news www-data backup list; do getent passwd "$x" > /dev/null && echo "$x"; done | shuf -n 1)
+      [ -n "$u" ] || u=root
+      state_set help-account "$u"
+      printf 'From: Jordan (accounting)\nSubject: home directory\n\nHello helpdesk,\nwhich home directory does the system user "%s" have?\nThanks, Jordan\n' "$u" | put_file "$LL_HOME/helpdesk/ticket.txt"
+    tasks:
+      - id: apropos
+        goal:
+          de: |
+            Wie viele Prozessoren (englisch *processing units*) hat dieser Computer? Suche mit `apropos processing` den passenden Befehl, führe ihn aus und trage die Zahl ein.
+          en: |
+            How many processing units does this computer have? Search for the right command with `apropos processing`, run it and enter the number.
+        objectives:
+          - text: { de: "Anzahl der Prozessoren", en: "Number of processing units" }
+            answer: true
+            check: answer_is_count "$(nproc)" 'cpus?|cores?|kerne?|prozessor(en)?|processors?|processing units?'
+        feedback:
+          - when: answer_is_i nproc
+            de: "Das ist der Name des Befehls. Gesucht ist die Zahl, die er ausgibt."
+            en: "That is the name of the command. The number it prints is wanted."
+        hints:
+          - de: "`apropos processing` listet alle Seiten, in deren Kurzbeschreibung *processing* vorkommt. Welche Zeile passt zu *processing units*?"
+            en: "`apropos processing` lists all pages whose short description contains *processing*. Which line fits *processing units*?"
+          - de: "Der Befehl heißt `nproc`. Tippe ihn ein und trage seine Ausgabe ein."
+            en: "The command is called `nproc`. Type it and enter its output."
+        solution:
+          commands: |
+            apropos processing
+            nproc
+          note:
+            de: "`apropos` findet `nproc (1) - print the number of processing units available`. `nproc` gibt nur die Zahl aus."
+            en: "`apropos` finds `nproc (1) - print the number of processing units available`. `nproc` prints just the number."
+        debrief:
+          de: "`man -k processing` liefert dasselbe wie `apropos processing`. Die Zahl hängt vom Computer ab: Eine virtuelle Maschine sieht nur die Prozessoren, die man ihr zuteilt – nicht unbedingt alle deines PCs."
+          en: "`man -k processing` gives the same as `apropos processing`. The number depends on the computer: a virtual machine only sees the processors it is given – not necessarily all of your PC's."
+        tests:
+          pass:
+            - run: |
+                apropos processing
+                nproc
+              answer_cmd: nproc
+            - answer_cmd: grep -c '^processor' /proc/cpuinfo
+            - answer_cmd: echo "$(nproc) CPUs"
+          fail:
+            - answer: nproc
+              feedback: 0
+            - answer_cmd: echo $(( $(nproc) + 1 ))
+              feedback: none
+            - answer_cmd: echo "$(( $(nproc) * 2 )) Prozessoren"
+              feedback: none
+
+      - id: sections
+        goal:
+          de: |
+            Lies das Ticket `~/helpdesk/ticket.txt`. Die Antwort steht in `/etc/passwd`. Was die Felder dieser Datei bedeuten, erklärt ihre Handbuchseite – aber nicht `man passwd`, das beschreibt den Befehl `passwd`. `whatis passwd` zeigt, in welchem Abschnitt die Datei steht.
+          en: |
+            Read the ticket `~/helpdesk/ticket.txt`. The answer is in `/etc/passwd`. What the fields of this file mean is explained by its manual page – but not by `man passwd`, which describes the command `passwd`. `whatis passwd` shows the section the file is in.
+        objectives:
+          - text: { de: "Home-Verzeichnis des Benutzers aus dem Ticket", en: "Home directory of the user from the ticket" }
+            answer: true
+            check: |
+              u=$(state_get help-account)
+              h=$(getent passwd "$u" | cut -d: -f6)
+              [ -n "$h" ] && answer_is_path "$h"
+        feedback:
+          - when: |
+              u=$(state_get help-account)
+              s=$(getent passwd "$u" | cut -d: -f7)
+              [ -n "$s" ] && answer_is_path "$s"
+            de: "Das ist das siebte Feld, der Kommando-Interpreter (*command interpreter*). Gesucht ist das Home-Verzeichnis."
+            en: "That is the seventh field, the command interpreter. The home directory is wanted."
+          - when: answer_is_path "$LL_HOME"
+            de: "Das ist dein eigenes Home-Verzeichnis. Gesucht ist das des Benutzers aus dem Ticket."
+            en: "That is your own home directory. The one of the user from the ticket is wanted."
+          - when: answer_is 1 5 6 7
+            de: "Das ist eine Nummer – vom Abschnitt oder von einem Feld. Gesucht ist der Pfad, der im Feld für das Home-Verzeichnis steht."
+            en: "That is a number – of the section or of a field. The path in the field for the home directory is wanted."
+        hints:
+          - de: "`whatis passwd` zeigt mehrere Einträge. Die Datei steht im Abschnitt für Dateiformate."
+            en: "`whatis passwd` shows several entries. The file is in the section for file formats."
+          - de: "`man 5 passwd` beschreibt die sieben Felder einer Zeile, getrennt durch `:`. Das wievielte ist das Home-Verzeichnis (*home directory*)?"
+            en: "`man 5 passwd` describes the seven fields of a line, separated by `:`. Which one is the home directory?"
+          - de: "Öffne `/etc/passwd` mit `less` und suche mit `/` nach dem Namen aus dem Ticket. Das sechste Feld dieser Zeile ist die Antwort."
+            en: "Open `/etc/passwd` with `less` and search for the name from the ticket with `/`. The sixth field of that line is the answer."
+        solution:
+          commands: |
+            cat ~/helpdesk/ticket.txt
+            whatis passwd
+            man 5 passwd
+            less /etc/passwd
+          note:
+            de: "Abschnitt 5 beschreibt Dateiformate. Das Home-Verzeichnis ist das sechste Feld; das siebte ist das Programm, das beim Anmelden startet."
+            en: "Section 5 describes file formats. The home directory is the sixth field; the seventh is the program that starts at login."
+        debrief:
+          de: "Steht ein Name in mehreren Abschnitten, zeigt `man` ohne Nummer den ersten – hier den Befehl. Querverweise wie `shadow(5)` meinen: Seite `shadow` in Abschnitt 5."
+          en: "If a name is in several sections, `man` without a number shows the first one – here the command. Cross references such as `shadow(5)` mean: page `shadow` in section 5."
+        tests:
+          pass:
+            - run: man 5 passwd > /dev/null
+              answer_cmd: getent passwd "$(state_get help-account)" | cut -d':' -f6
+            - answer_cmd: |
+                awk -F: -v u="$(state_get help-account)" '$1 == u { print $6 "/" }' /etc/passwd
+            - before: |
+                mkdir -p {home}/helpdesk/ticket.txt/old
+                chown -R {user}: {home}/helpdesk
+              run: cat ~/helpdesk/ticket.txt
+              answer_cmd: getent passwd "$(state_get help-account)" | cut -d':' -f6
+          fail:
+            - answer_cmd: getent passwd "$(state_get help-account)" | cut -d':' -f7
+              feedback: 0
+            - answer: "{home}"
+              feedback: 1
+            - answer: "6"
+              feedback: 2
+            - answer_cmd: echo "/home/$(state_get help-account)"
+              feedback: none
+
+      - id: memory
+        goal:
+          de: |
+            Ticket: *Wie viel Arbeitsspeicher (englisch memory) hat dieser Computer insgesamt?* Finde mit `apropos` einen Befehl, der freien und belegten Speicher anzeigt. Trage den Gesamtwert (*total*) in Mebibyte ein (MiB, 1 MiB = 1024 × 1024 Byte). Die passende Option steht in der Handbuchseite des Befehls.
+          en: |
+            Ticket: *How much memory does this computer have in total?* Use `apropos` to find a command that shows free and used memory. Enter the total value in mebibytes (MiB, 1 MiB = 1024 × 1024 bytes). The right option is in the command's manual page.
+        objectives:
+          - text: { de: "Arbeitsspeicher insgesamt in MiB", en: "Total memory in MiB" }
+            answer: true
+            check: |
+              m=$(free -m | awk '/^Mem:/ { print $2 }')
+              k=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
+              [ -n "$m" ] && [ -n "$k" ] && answer_matches_i "^0*($m|$(( (k + 512) / 1024 )))( ?(m|mb|mi|mib))?$"
+        feedback:
+          - when: answer_matches_i '^[0-9]+([.,][0-9]+)? ?(g|gb|gi|gib)$'
+            de: "Das ist ein Wert in Gigabyte oder Gibibyte. Gesucht ist die Zahl in Mebibyte (MiB)."
+            en: "That is a value in gigabytes or gibibytes. The number in mebibytes (MiB) is wanted."
+          - when: |
+              k=$(free | awk '/^Mem:/ { print $2 }')
+              [ -n "$k" ] && answer_matches_i "^0*$k( ?(k|kb|ki|kib))?$"
+            de: "Das ist der Wert in Kibibyte – so zählt `free` ohne Option. Gesucht ist die Zahl in Mebibyte (MiB)."
+            en: "That is the value in kibibytes – that is how `free` counts without an option. The number in mebibytes (MiB) is wanted."
+          - when: |
+              mb=$(free --mega | awk '/^Mem:/ { print $2 }')
+              m=$(free -m | awk '/^Mem:/ { print $2 }')
+              [ -n "$mb" ] && [ "$mb" != "$m" ] && answer_matches_i "^0*$mb( ?(m|mb))?$"
+            de: "Das sind Megabyte (1000 × 1000 Byte). Gesucht sind Mebibyte (1024 × 1024 Byte)."
+            en: "Those are megabytes (1000 × 1000 bytes). Mebibytes (1024 × 1024 bytes) are wanted."
+        hints:
+          - de: "Suche nach einem englischen Wort aus der Frage: `apropos memory`. Eine Zeile beschreibt *free and used memory*."
+            en: "Search for an English word from the question: `apropos memory`. One line describes *free and used memory*."
+          - de: "Der Befehl heißt `free`. Suche in `man free` (oder `free --help`) nach *mebibytes*."
+            en: "The command is called `free`. Search `man free` (or `free --help`) for *mebibytes*."
+          - de: "`free -m` – die Zahl unter `total` in der Zeile `Mem:`."
+            en: "`free -m` – the number under `total` in the line `Mem:`."
+        solution:
+          commands: |
+            apropos memory
+            man free
+            free -m
+          note:
+            de: "`-m` (lang `--mebi`) zeigt alle Werte in MiB. `free -h` wählt die Einheit selbst und ist für Menschen am bequemsten."
+            en: "`-m` (long `--mebi`) shows all values in MiB. `free -h` chooses the unit itself and is the most convenient for people."
+        debrief:
+          de: "Mebibyte (MiB, 1024 × 1024 Byte) und Megabyte (MB, 1000 × 1000 Byte) sind nicht dasselbe – darum hat `free` für beides eigene Optionen: `-m` und `--mega`. `total` ist etwas kleiner als der Speicher, den die virtuelle Maschine bekommt: Einen Teil behält der Kernel für sich."
+          en: "Mebibytes (MiB, 1024 × 1024 bytes) and megabytes (MB, 1000 × 1000 bytes) are not the same – that is why `free` has separate options for both: `-m` and `--mega`. `total` is a little smaller than the memory the virtual machine gets: the kernel keeps a part of it for itself."
+        tests:
+          pass:
+            - run: free -m
+              answer_cmd: free -m | awk '/^Mem:/ { print $2 }'
+            - answer_cmd: echo "$(free -m | awk '/^Mem:/ { print $2 }') MiB"
+            - answer_cmd: echo $(( ($(awk '/^MemTotal/ { print $2 }' /proc/meminfo) + 512) / 1024 ))
+          fail:
+            - answer_cmd: echo "$(free --giga | awk '/^Mem:/ { print $2 }') GB"
+              feedback: 0
+            - answer_cmd: free | awk '/^Mem:/ { print $2 }'
+              feedback: 1
+            - answer_cmd: awk '/^MemTotal/ { print $2 " kB" }' /proc/meminfo
+              feedback: 1
+            - answer_cmd: free --mega | awk '/^Mem:/ { print $2 }'
+              feedback: 2
+
+      - id: doc-files
+        goal:
+          de: |
+            Ticket: *Gibt es für den Editor `nano` eine Beispiel-Konfiguration?* Unter `/usr/share/doc` hat jedes Paket ein eigenes Verzeichnis mit Dokumentation, oft auch mit Beispielen. Wie heißt die Beispieldatei für `nano`?
+          en: |
+            Ticket: *Is there an example configuration for the editor `nano`?* In `/usr/share/doc` every package has a directory of its own with documentation, often with examples, too. What is the example file for `nano` called?
+        objectives:
+          - text: { de: "Name der Beispieldatei", en: "Name of the example file" }
+            answer: true
+            check: |
+              f=$(ls /usr/share/doc/nano/examples/ 2>/dev/null | head -n 1)
+              [ -n "$f" ] && { answer_is "$f" || answer_leads_to "/usr/share/doc/nano/examples/$f"; }
+        feedback:
+          - when: answer_is examples examples/ || answer_leads_to /usr/share/doc/nano/examples
+            de: "`examples` ist das Verzeichnis. Gesucht ist der Name der Datei darin."
+            en: "`examples` is the directory. The name of the file inside it is wanted."
+        hints:
+          - de: "`ls /usr/share/doc/nano` zeigt, was es zu `nano` gibt. Ein Verzeichnis darin klingt nach Beispielen."
+            en: "`ls /usr/share/doc/nano` shows what there is for `nano`. One directory in it sounds like examples."
+          - de: "`ls /usr/share/doc/nano/examples`"
+            en: "`ls /usr/share/doc/nano/examples`"
+        solution:
+          commands: |
+            ls /usr/share/doc/nano
+            ls /usr/share/doc/nano/examples
+          note:
+            de: "Die Datei heißt `sample.nanorc`. Als `~/.nanorc` kopiert, würde sie `nano` für dich einstellen – mehr dazu in Modul 6."
+            en: "The file is called `sample.nanorc`. Copied to `~/.nanorc`, it would configure `nano` for you – more about that in module 6."
+        debrief:
+          de: "Beispiele für Konfigurationsdateien findest du oft unter `/usr/share/doc/PAKET/examples`. Dateien mit der Endung `.gz` sind komprimiert; `zless` zeigt sie an."
+          en: "You will often find examples of configuration files in `/usr/share/doc/PACKAGE/examples`. Files ending in `.gz` are compressed; `zless` shows them."
+        tests:
+          pass:
+            - run: ls /usr/share/doc/nano/examples
+              answer: sample.nanorc
+            - answer: /usr/share/doc/nano/examples/sample.nanorc
+            - run: cd /usr/share/doc/nano
+              answer: examples/sample.nanorc
+          fail:
+            - answer: examples
+              feedback: 0
+            - run: cd /usr/share/doc
+              answer: nano/examples
+              feedback: 0
+            - answer: nanorc
+              feedback: none
+            - answer: /usr/share/doc/nano/sample.nanorc
+              feedback: none
+
+  # ---------------------------------------------------------------- 4.5 --
+  - id: builtins
+    title:
+      de: Eingebaute Befehle erkennen und nachschlagen
+      en: Recognising and looking up built-in commands
+    explain:
+      de: |
+        Nicht jeder Befehl ist ein eigenes Programm. Einige sind in die Shell eingebaut (englisch *builtin*), zum Beispiel `cd` und `echo`. Was ein Name ist, verrät `type`:
+
+        ```
+        {user}@rootcamp:~$ type cd
+        cd is a shell builtin
+        {user}@rootcamp:~$ type date
+        date is /usr/bin/date
+        {user}@rootcamp:~$ type ls
+        ls is aliased to `ls --color=auto'
+        ```
+
+        | `type` sagt | Bedeutung | Hilfe |
+        |---|---|---|
+        | shell builtin | in die Shell eingebaut | `help cd` |
+        | /usr/bin/… | ein Programm (eine Datei) | `man date`, `date --help` |
+        | aliased to | ein **Alias**: Kurzname für einen längeren Befehl | beim Befehl dahinter |
+        | shell keyword | ein Wort der Shell-Sprache, z. B. `if` | `help if` |
+
+        `type -a` zeigt alle Treffer, nicht nur den ersten. `which date` und `command -v date` geben nur den Pfad eines Programms aus.
+      en: |
+        Not every command is a program of its own. Some are built into the shell (*builtin*), for example `cd` and `echo`. `type` tells you what a name is:
+
+        ```
+        {user}@rootcamp:~$ type cd
+        cd is a shell builtin
+        {user}@rootcamp:~$ type date
+        date is /usr/bin/date
+        {user}@rootcamp:~$ type ls
+        ls is aliased to `ls --color=auto'
+        ```
+
+        | `type` says | Meaning | Help |
+        |---|---|---|
+        | shell builtin | built into the shell | `help cd` |
+        | /usr/bin/… | a program (a file) | `man date`, `date --help` |
+        | aliased to | an **alias**: a short name for a longer command | for the command behind it |
+        | shell keyword | a word of the shell language, e.g. `if` | `help if` |
+
+        `type -a` shows all matches, not only the first one. `which date` and `command -v date` print just the path of a program.
+    more:
+      de: |
+        **Warum eingebaut?** `cd` muss das Verzeichnis der Shell selbst ändern. Ein eigenes Programm könnte nur sein eigenes Verzeichnis wechseln – darum ist `cd` ein builtin.
+
+        **Reihenfolge:** Die Shell prüft einen Namen in dieser Reihenfolge: Alias, keyword, Funktion, builtin und zuletzt die Verzeichnisse für Programme (Modul 12).
+
+        **hashed:** Hast du ein Programm in dieser Shell schon benutzt, sagt `type` zum Beispiel `date is hashed (/usr/bin/date)` – die Shell hat sich den Ort gemerkt.
+
+        **Gleiche Namen:** Zu `echo` und `pwd` gibt es eine Handbuchseite. Sie beschreibt aber das Programm in `/usr/bin`, nicht das builtin, und die beiden können sich unterscheiden. Für das builtin gilt `help`.
+
+        **`which` oder `command -v`?** `which` sucht nur Programmdateien: `which cd` gibt nichts aus. `command -v cd` antwortet dagegen mit `cd` – es kennt auch builtins.
+      en: |
+        **Why built in?** `cd` has to change the directory of the shell itself. A separate program could only change its own directory – that is why `cd` is a builtin.
+
+        **Order:** the shell checks a name in this order: alias, keyword, function, builtin and finally the directories for programs (module 12).
+
+        **hashed:** if you have already used a program in this shell, `type` says for example `date is hashed (/usr/bin/date)` – the shell has remembered where it is.
+
+        **Same names:** there are manual pages for `echo` and `pwd`. But they describe the program in `/usr/bin`, not the builtin, and the two can differ. For the builtin, `help` is right.
+
+        **`which` or `command -v`?** `which` only looks for program files: `which cd` prints nothing. `command -v cd`, on the other hand, answers `cd` – it knows builtins, too.
+    glossary:
+      - term: builtin
+        de: "Befehl, der in die Shell eingebaut ist, z. B. `cd` oder `echo`. Hilfe gibt `help NAME`."
+        en: "A command built into the shell, e.g. `cd` or `echo`. `help NAME` gives help on it."
+      - term: alias
+        de: "Kurzname für einen längeren Befehl. In Debian ist `ls` ein Alias für `ls --color=auto`."
+        en: "A short name for a longer command. In Debian, `ls` is an alias for `ls --color=auto`."
+      - term: keyword
+        de: "Wort der Shell-Sprache, z. B. `if`, `while` oder `time`. Hilfe gibt `help NAME`."
+        en: "A word of the shell language, e.g. `if`, `while` or `time`. `help NAME` gives help on it."
+    reference:
+      - { cmd: "type NAME", de: "zeigt, ob NAME ein builtin, Programm, Alias oder keyword ist", en: "shows whether NAME is a builtin, program, alias or keyword" }
+      - { cmd: "type -a NAME", de: "zeigt alle Treffer für NAME", en: "shows all matches for NAME" }
+      - { cmd: "help NAME", de: "Hilfe zu einem eingebauten Befehl (help allein: alle builtins)", en: "help on a built-in command (help alone: all builtins)" }
+      - { cmd: "which NAME", de: "Pfad eines Programms (auch: command -v NAME)", en: "path of a program (also: command -v NAME)" }
+      - { cmd: "cd -P DIR", de: "wechselt in das echte Verzeichnis hinter einem Link", en: "changes into the real directory behind a link" }
+    setup: |
+      ensure_dir "$LL_HOME/helpdesk"
+      # three releases; "current" is a link to the newest one
+      empty_dir "$LL_HOME/helpdesk/releases"
+      cur=""
+      for n in $(shuf -i 1000-9999 -n 3); do
+        printf 'release r-%s\n' "$n" | put_file "$LL_HOME/helpdesk/releases/r-$n/VERSION"
+        cur="r-$n"
+      done
+      remove "$LL_HOME/helpdesk/current"
+      ln -s "releases/$cur" "$LL_HOME/helpdesk/current"
+      chown -h "$LL_USER:$LL_USER" "$LL_HOME/helpdesk/current"
+      # a question about a random name
+      name=$(rand_pick cd pwd umask exit if while time date whoami uname sleep hostname ls)
+      state_set help-classify "$name"
+      printf 'Hi helpdesk,\nwhat exactly is "%s" in my shell? A program file or a part of the shell?\nThanks, Morgan\n' "$name" | put_file "$LL_HOME/helpdesk/question.txt"
+    tasks:
+      - id: type
+        goal:
+          de: |
+            Wo liegt das Programm `whoami`? Frag die Shell mit `type whoami` und trage den Pfad ein.
+          en: |
+            Where is the program `whoami` stored? Ask the shell with `type whoami` and enter the path.
+        objectives:
+          - text: { de: "Pfad des Programms `whoami`", en: "Path of the program `whoami`" }
+            answer: true
+            check: answer_is_program whoami
+        feedback:
+          - when: answer_matches ' is '
+            de: "Gesucht ist nur der Pfad, also der Teil ab dem ersten `/`."
+            en: "Only the path is wanted, that is the part from the first `/` on."
+          - when: answer_is /usr/bin /usr/bin/ /bin /bin/
+            de: "Das ist das Verzeichnis. Gesucht ist der ganze Pfad bis zur Datei, mit `whoami` am Ende."
+            en: "That is the directory. The whole path up to the file is wanted, with `whoami` at the end."
+        hints:
+          - de: "`type` erklärt, was die Shell unter einem Namen versteht. Bei einem Programm nennt es den Pfad zur Datei."
+            en: "`type` explains what the shell understands by a name. For a program it names the path to the file."
+          - de: "`type whoami` – der Pfad beginnt mit `/`."
+            en: "`type whoami` – the path starts with `/`."
+        solution:
+          commands: type whoami
+          note:
+            de: "`whoami is /usr/bin/whoami`: `whoami` ist ein Programm in `/usr/bin`. `which whoami` und `command -v whoami` geben nur den Pfad aus."
+            en: "`whoami is /usr/bin/whoami`: `whoami` is a program in `/usr/bin`. `which whoami` and `command -v whoami` print just the path."
+        debrief:
+          de: "Steht dort `hashed`, hat die Shell sich den Ort beim letzten Aufruf gemerkt – der Pfad stimmt trotzdem. `/bin/whoami` ist dieselbe Datei, denn `/bin` ist ein Link auf `/usr/bin`."
+          en: "If it says `hashed`, the shell has remembered the place since the last call – the path is still right. `/bin/whoami` is the same file, because `/bin` is a link to `/usr/bin`."
+        tests:
+          pass:
+            - run: type whoami
+              answer: /usr/bin/whoami
+            - answer_cmd: type -P whoami | sed 's#^/usr##'
+          fail:
+            - run: |
+                whoami
+                type whoami
+              answer: whoami is hashed (/usr/bin/whoami)
+              feedback: 0
+            - answer: /usr/bin
+              feedback: 1
+            - answer: /usr/sbin/whoami
+              feedback: none
+
+      - id: help-cd
+        goal:
+          de: |
+            `~/helpdesk/current` ist ein Link auf das Verzeichnis der aktuellen Version. Wechsle mit `cd` in das **echte** Verzeichnis dahinter. Versuche zuerst `man cd` und lies die Meldung: `cd` ist eingebaut, seine Hilfe zeigt `help cd`.
+          en: |
+            `~/helpdesk/current` is a link to the directory of the current release. Use `cd` to go into the **real** directory behind it. First try `man cd` and read the message: `cd` is built in, `help cd` shows its help.
+        objectives:
+          - text: { de: "Du bist im echten Verzeichnis hinter `current`", en: "You are in the real directory behind `current`" }
+            check: |
+              t=$(readlink -f "$LL_HOME/helpdesk/current")
+              [ -n "$t" ] && [ "$t" != "$LL_HOME/helpdesk/current" ] && [ "${LL_CWD%/}" = "$t" ]
+        feedback:
+          - when: '[ "${LL_CWD%/}" = "$LL_HOME/helpdesk/current" ]'
+            de: "Du bist über den Link hineingegangen: `pwd` zeigt noch `current`. Gesucht ist das echte Verzeichnis dahinter."
+            en: "You went in through the link: `pwd` still shows `current`. The real directory behind it is wanted."
+        hints:
+          - de: "`man cd` meldet `No manual entry for cd`. Lies stattdessen `help cd` – die Optionen stehen unter *Options*."
+            en: "`man cd` reports `No manual entry for cd`. Read `help cd` instead – the options are listed under *Options*."
+          - de: "Gesucht ist die Option, die keinen symbolischen Links folgt (*physical directory structure*)."
+            en: "You need the option that does not follow symbolic links (*physical directory structure*)."
+          - de: "`cd -P ~/helpdesk/current` – oder schau mit `ls -l ~/helpdesk`, wohin `current ->` zeigt, und wechsle dorthin."
+            en: "`cd -P ~/helpdesk/current` – or check with `ls -l ~/helpdesk` where `current ->` points, and go there."
+        solution:
+          commands: |
+            man cd
+            help cd
+            cd -P ~/helpdesk/current
+          note:
+            de: "`cd -P` löst den Link auf; `pwd` zeigt danach den echten Pfad, z. B. `/home/{user}/helpdesk/releases/r-4821`. Der Weg über `ls -l` und den Pfad hinter `->` zählt genauso."
+            en: "`cd -P` resolves the link; afterwards `pwd` shows the real path, e.g. `/home/{user}/helpdesk/releases/r-4821`. The way via `ls -l` and the path after `->` counts just the same."
+        debrief:
+          de: "Für eingebaute Befehle gibt es keine eigene Handbuchseite – `help` ist ihr Handbuch, `help` allein listet alle. Solche Links auf die aktuelle Version sind auf Servern häufig: Ein Update ändert dann nur, wohin der Link zeigt."
+          en: "Built-in commands have no manual page of their own – `help` is their manual, and `help` alone lists them all. Links like this to the current release are common on servers: an update then only changes where the link points."
+        tests:
+          pass:
+            - run: cd -P ~/helpdesk/current
+            - run: cd ~/helpdesk/releases/$(basename "$(readlink ~/helpdesk/current)")
+            - before: |
+                mkdir -p {home}/helpdesk
+                rm -rf {home}/helpdesk/releases {home}/helpdesk/current
+                ln -s /etc {home}/helpdesk/releases
+                mkdir {home}/helpdesk/current
+                chown -h {user}: {home}/helpdesk {home}/helpdesk/releases {home}/helpdesk/current
+              run: cd ~/helpdesk/current && cd -P .
+          fail:
+            - run: cd ~/helpdesk/current
+              feedback: 0
+            - run: cd ~/helpdesk/releases
+              feedback: none
+
+      - id: type-all
+        goal:
+          de: |
+            `echo` ist in die Shell eingebaut – trotzdem gibt es zusätzlich ein Programm `echo` als Datei. `type echo` zeigt nur, was die Shell zuerst nimmt. Wo liegt die Programmdatei `echo`?
+          en: |
+            `echo` is built into the shell – and yet there is also a program `echo` as a file. `type echo` only shows what the shell takes first. Where is the program file `echo`?
+        objectives:
+          - text: { de: "Pfad der Programmdatei `echo`", en: "Path of the program file `echo`" }
+            answer: true
+            check: answer_is_program echo
+        feedback:
+          - when: answer_contains_i builtin
+            de: "Das ist das eingebaute `echo`. Gesucht ist die Datei, die es außerdem gibt."
+            en: "That is the built-in `echo`. The file that exists as well is wanted."
+          - when: answer_is echo
+            de: "`command -v` nennt, was die Shell zuerst nimmt – bei `echo` das eingebaute. Gesucht ist der Pfad der Datei."
+            en: "`command -v` names what the shell takes first – for `echo` the built-in one. The path of the file is wanted."
+        hints:
+          - de: "`type` zeigt normalerweise nur den ersten Treffer. `help type` nennt eine Option, die *all locations* zeigt."
+            en: "Normally `type` shows only the first match. `help type` names an option that displays *all locations*."
+          - de: "`type -a echo` – oder `which echo`, denn `which` sucht nur nach Dateien."
+            en: "`type -a echo` – or `which echo`, because `which` only looks for files."
+        solution:
+          commands: type -a echo
+          note:
+            de: "`type -a echo` zeigt drei Zeilen: das eingebaute `echo`, `/usr/bin/echo` und `/bin/echo` – dieselbe Datei, denn `/bin` ist ein Link auf `/usr/bin`."
+            en: "`type -a echo` shows three lines: the built-in `echo`, `/usr/bin/echo` and `/bin/echo` – the same file, because `/bin` is a link to `/usr/bin`."
+        debrief:
+          de: "Die Shell nimmt immer den ersten Treffer. `which` kennt weder builtins noch Aliase – für die Frage *Was passiert, wenn ich das tippe?* ist `type` darum genauer."
+          en: "The shell always takes the first match. `which` knows neither builtins nor aliases – so for the question *What happens when I type this?* `type` is more precise."
+        tests:
+          pass:
+            - run: type -a echo
+              answer: /usr/bin/echo
+            - answer_cmd: which echo
+            - answer: /bin/echo
+          fail:
+            - run: type echo
+              answer: echo is a shell builtin
+              feedback: 0
+            - run: command -v echo
+              answer: echo
+              feedback: 1
+            - answer: /usr/bin/printf
+              feedback: none
+
+      - id: classify
+        goal:
+          de: |
+            Lies die Frage in `~/helpdesk/question.txt`: Ein Kollege möchte wissen, was ein bestimmter Name in seiner Shell ist. Antworte mit genau einem Wort: `alias`, `keyword`, `builtin` oder `file`.
+          en: |
+            Read the question in `~/helpdesk/question.txt`: a colleague wants to know what a certain name is in his shell. Answer with exactly one word: `alias`, `keyword`, `builtin` or `file`.
+        objectives:
+          - text: { de: "Art des Namens aus der Frage", en: "Kind of the name from the question" }
+            answer: true
+            check: |
+              n=$(state_get help-classify)
+              t=$(user_type "$n" | tail -n 1)
+              [ -n "$n" ] && [ -n "$t" ] && answer_is_i "$t"
+        feedback:
+          - when: answer_matches ' '
+            de: "Gesucht ist ein einziges Wort, z. B. `builtin` für *is a shell builtin*."
+            en: "A single word is wanted, e.g. `builtin` for *is a shell builtin*."
+          - when: '[ -n "$(answer)" ] && ! answer_is_i alias keyword builtin file'
+            de: "Antworte mit einem der vier Wörter aus der Aufgabe: `alias`, `keyword`, `builtin` oder `file`."
+            en: "Answer with one of the four words from the task: `alias`, `keyword`, `builtin` or `file`."
+        hints:
+          - de: "Der Name steht in der Frage: `cat ~/helpdesk/question.txt`. Frag dann `type` nach diesem Namen."
+            en: "The name is in the question: `cat ~/helpdesk/question.txt`. Then ask `type` about this name."
+          - de: "Übersetze die Antwort von `type`: *shell builtin* = `builtin`, *shell keyword* = `keyword`, *aliased to* = `alias`, ein Pfad wie `/usr/bin/…` = `file`. `help type` nennt eine Option, die genau dieses eine Wort ausgibt."
+            en: "Translate the answer of `type`: *shell builtin* = `builtin`, *shell keyword* = `keyword`, *aliased to* = `alias`, a path like `/usr/bin/…` = `file`. `help type` names an option that prints exactly this one word."
+          - de: "`type -t NAME` – mit dem Namen aus der Frage."
+            en: "`type -t NAME` – with the name from the question."
+        solution:
+          commands: |
+            cat ~/helpdesk/question.txt
+            type -t umask
+          note:
+            de: "Setze den Namen aus deiner Frage ein (hier als Beispiel `umask`). `type -t` gibt genau eines der Wörter aus."
+            en: "Use the name from your question (here `umask` as an example). `type -t` prints exactly one of the words."
+        debrief:
+          de: "Keywords wie `if` und `while` brauchst du für Shell-Skripte (Module 20 und 21). Aliase legst du in Modul 12 selbst an. Ein Name kann mehreres zugleich sein – `type -a` zeigt alles, die Shell nimmt das Erste."
+          en: "You will need keywords such as `if` and `while` for shell scripts (modules 20 and 21). You will create aliases yourself in module 12. A name can be several things at once – `type -a` shows them all, the shell takes the first."
+        tests:
+          pass:
+            - run: cat ~/helpdesk/question.txt
+              answer_cmd: user_type "$(state_get help-classify)" | tail -n 1
+            - answer_cmd: |
+                case "$(state_get help-classify)" in
+                  cd|pwd|umask|exit) echo BUILTIN ;;
+                  if|while|time) echo keyword ;;
+                  ls) echo alias ;;
+                  *) echo file ;;
+                esac
+          fail:
+            - answer: it is a shell builtin
+              feedback: 0
+            - answer: program
+              feedback: 1
+            - answer_cmd: |
+                [ "$(user_type "$(state_get help-classify)" | tail -n 1)" = file ] && echo builtin || echo file
+              feedback: none
+
+  # ---------------------------------------------------------------- 4.6 --
+  - id: errors
+    title:
+      de: Fehlermeldungen und Exit-Status deuten
+      en: Decoding error messages and exit statuses
+    explain:
+      de: |
+        Den Aufbau **Programm: Objekt: Grund** kennst du schon. Beginnt eine Meldung mit `-bash:`, meldet die Shell selbst den Fehler – wenn sie einen Befehl nicht findet oder bei eingebauten Befehlen wie `cd`. Sonst steht vorn das Programm, z. B. `cat:`.
+
+        ```
+        {user}@rootcamp:~$ cat helpdesk
+        cat: helpdesk: Is a directory
+        {user}@rootcamp:~$ echo $?
+        1
+        ```
+
+        Diese Gründe kommen oft vor:
+
+        | Grund | Bedeutung |
+        |---|---|
+        | `No such file or directory` | gibt es nicht |
+        | `Permission denied` | keine Berechtigung |
+        | `Is a directory` | ist ein Verzeichnis, keine Datei |
+        | `Not a directory` | ist kein Verzeichnis |
+        | `File exists` | gibt es schon |
+        | `Directory not empty` | das Verzeichnis ist nicht leer |
+        | `missing operand` | ein Argument fehlt |
+        | `invalid option` | diese Option gibt es nicht |
+
+        Und das sagt der Exit-Status:
+
+        | Status | Bedeutung |
+        |---|---|
+        | `0` | Erfolg |
+        | `1` | allgemeiner Fehler |
+        | `2` | falsche Benutzung oder ernstes Problem |
+        | `126` | gefunden, aber nicht ausführbar |
+        | `127` | Befehl nicht gefunden |
+        | `130` | mit [[Ctrl+C]] abgebrochen |
+      en: |
+        You already know the structure **program: object: reason**. If a message starts with `-bash:`, the shell itself reports the error – when it cannot find a command, or for built-in commands such as `cd`. Otherwise the program comes first, e.g. `cat:`.
+
+        ```
+        {user}@rootcamp:~$ cat helpdesk
+        cat: helpdesk: Is a directory
+        {user}@rootcamp:~$ echo $?
+        1
+        ```
+
+        These reasons are common:
+
+        | Reason | Meaning |
+        |---|---|
+        | `No such file or directory` | does not exist |
+        | `Permission denied` | no permission |
+        | `Is a directory` | is a directory, not a file |
+        | `Not a directory` | is not a directory |
+        | `File exists` | exists already |
+        | `Directory not empty` | the directory is not empty |
+        | `missing operand` | an argument is missing |
+        | `invalid option` | this option does not exist |
+
+        And this is what the exit status says:
+
+        | Status | Meaning |
+        |---|---|
+        | `0` | success |
+        | `1` | general error |
+        | `2` | wrong usage or serious trouble |
+        | `126` | found, but not executable |
+        | `127` | command not found |
+        | `130` | stopped with [[Ctrl+C]] |
+    more:
+      de: |
+        **1 oder 2?** Was 1 und 2 genau bedeuten, legt jedes Programm selbst fest: `ls` meldet 2, wenn eine Datei fehlt, `cat` meldet in dem Fall 1. Viele Programme erklären ihre Werte unter *Exit status* in `--help` oder `man`, z. B. `ls --help`.
+
+        **128 + n:** Wird ein Programm durch ein Signal beendet, ist der Status 128 plus die Nummer des Signals. [[Ctrl+C]] schickt Signal 2 – daher `130`.
+
+        **Weiterhelfen:** Viele Meldungen enden mit einem Tipp wie `Try 'cp --help' for more information.` Den englischen Grund kannst du wörtlich in eine Suchmaschine kopieren. Wer in einem Forum fragt, gibt die ganze Meldung genau so an, wie sie dasteht.
+      en: |
+        **1 or 2?** Each program decides itself what exactly 1 and 2 mean: `ls` reports 2 when a file is missing, `cat` reports 1 in that case. Many programs explain their values under *Exit status* in `--help` or `man`, e.g. `ls --help`.
+
+        **128 + n:** if a program is ended by a signal, the status is 128 plus the number of the signal. [[Ctrl+C]] sends signal 2 – hence `130`.
+
+        **Getting further:** many messages end with a tip such as `Try 'cp --help' for more information.` You can copy the English reason word for word into a search engine. When you ask in a forum, give the whole message exactly as it is written.
+    glossary:
+      - term: Is a directory
+        de: "Fehlergrund: Das Objekt ist ein Verzeichnis, das Programm erwartet aber eine Datei."
+        en: "Error reason: the object is a directory, but the program expects a file."
+      - term: Not a directory
+        de: "Fehlergrund: Das Objekt ist kein Verzeichnis (z. B. eine Datei), erwartet wird aber ein Verzeichnis."
+        en: "Error reason: the object is not a directory (e.g. a file), but a directory is expected."
+      - term: File exists
+        de: "Fehlergrund: Das Objekt gibt es schon, z. B. wenn `mkdir` ein Verzeichnis anlegen soll, das schon da ist."
+        en: "Error reason: the object exists already, e.g. when `mkdir` is to create a directory that is already there."
+      - term: Directory not empty
+        de: "Fehlergrund: Im Verzeichnis liegt noch etwas, z. B. wenn `rmdir` ein Verzeichnis löschen soll, das nicht leer ist."
+        en: "Error reason: there is still something in the directory, e.g. when `rmdir` is to remove a directory that is not empty."
+      - term: missing operand
+        de: "Fehlergrund: Dem Befehl fehlt ein Argument, z. B. `cp` ohne Ziel."
+        en: "Error reason: the command is missing an argument, e.g. `cp` without a destination."
+      - term: invalid option
+        de: "Fehlergrund: Diese Option kennt das Programm nicht. Die gültigen zeigt `--help`."
+        en: "Error reason: the program does not know this option. `--help` shows the valid ones."
+    setup: |
+      ensure_dir "$LL_HOME/helpdesk"
+      # two manuals with different PINs
+      pin=$(rand_num 1000 9999)
+      while :; do pin2=$(rand_num 1000 9999); [ "$pin2" != "$pin" ] && break; done
+      state_set help-pin "$pin"
+      state_set help-pin2 "$pin2"
+      empty_dir "$LL_HOME/helpdesk/manuals"
+      printf 'Printer on the 2nd floor\nPIN for the release station: %s\n' "$pin" | put_file "$LL_HOME/helpdesk/manuals/printer.txt"
+      printf 'Scanner in room 1.08\nPIN for the scan station: %s\n' "$pin2" | put_file "$LL_HOME/helpdesk/manuals/scanner.txt"
+      # "old-tickets" is a file that names the real place; the archive stays
+      # as it is, so a shell standing in it stays valid
+      y=$(rand_pick 2023 2024 2025)
+      state_set help-year "$y"
+      for a in 2023 2024 2025; do
+        printf 'Ticket archive %s\n' "$a" | ensure_file "$LL_HOME/helpdesk/archive/$a/index.txt"
+      done
+      printf 'The old tickets have moved.\nThey are now in %s/helpdesk/archive/%s\n' "$LL_HOME" "$y" | put_file "$LL_HOME/helpdesk/old-tickets"
+      # a text file, not a program
+      printf 'Helpdesk opening hours: Monday to Friday, 8:00-17:00\n' | put_file "$LL_HOME/helpdesk/readme.txt"
+      # error messages collected by a colleague, with random objects
+      missing="invoice-$(rand_num 1000 9999).pdf"
+      isdir=$(rand_pick reports projects photos)
+      notdir=$(rand_pick backup.tar budget.xlsx contacts.csv)
+      exists=$(rand_pick drafts templates scans)
+      notempty=$(rand_pick old-logs exports downloads)
+      denied=$(rand_pick salaries.csv contracts.pdf passwords.kdbx)
+      operand=$(rand_pick notes.txt agenda.txt minutes.txt)
+      for v in missing isdir notdir exists notempty denied operand; do state_set "help-$v" "${!v}"; done
+      {
+        printf "cp: cannot stat '%s': No such file or directory\n" "$missing"
+        printf 'cat: %s: Is a directory\n' "$isdir"
+        printf -- '-bash: cd: %s: Not a directory\n' "$notdir"
+        printf 'mkdir: cannot create directory ‘%s’: File exists\n' "$exists"
+        printf "rmdir: failed to remove '%s': Directory not empty\n" "$notempty"
+        printf 'cat: %s: Permission denied\n' "$denied"
+        printf "cp: missing destination file operand after '%s'\n" "$operand"
+      } | shuf | put_file "$LL_HOME/helpdesk/errors.txt"
+    tasks:
+      - id: is-a-directory
+        goal:
+          de: |
+            Ein Kollege schreibt: *Mit `cat ~/helpdesk/manuals` sehe ich die Druckeranleitung nicht.* Probiere den Befehl aus und lies die Meldung. Welche PIN steht in der Druckeranleitung?
+          en: |
+            A colleague writes: *With `cat ~/helpdesk/manuals` I don't see the printer manual.* Try the command and read the message. Which PIN is in the printer manual?
+        objectives:
+          - text: { de: "PIN aus der Druckeranleitung", en: "PIN from the printer manual" }
+            answer: true
+            check: answer_is "$(state_get help-pin)"
+        feedback:
+          - when: answer_contains_i directory
+            de: "Das ist der Grund aus der Fehlermeldung. Gesucht ist die PIN aus der Anleitung."
+            en: "That is the reason from the error message. The PIN from the manual is wanted."
+          - when: answer_is "$(state_get help-pin2)"
+            de: "Das ist die PIN des Scanners. Gesucht ist die PIN aus der Druckeranleitung."
+            en: "That is the PIN of the scanner. The PIN from the printer manual is wanted."
+        hints:
+          - de: "`cat: /home/{user}/helpdesk/manuals: Is a directory` – `manuals` ist ein Verzeichnis, keine Datei. `cat` zeigt nur Dateien an."
+            en: "`cat: /home/{user}/helpdesk/manuals: Is a directory` – `manuals` is a directory, not a file. `cat` only shows files."
+          - de: "Schau mit `ls ~/helpdesk/manuals` hinein und zeige dann die passende Datei mit `cat` an."
+            en: "Look inside with `ls ~/helpdesk/manuals` and then show the right file with `cat`."
+        solution:
+          commands: |
+            cat ~/helpdesk/manuals
+            ls ~/helpdesk/manuals
+            cat ~/helpdesk/manuals/printer.txt
+          note:
+            de: "Programm `cat`, Objekt `…/manuals`, Grund `Is a directory`. Mit `ls` siehst du, welche Dateien darin liegen."
+            en: "Program `cat`, object `…/manuals`, reason `Is a directory`. With `ls` you see which files are inside."
+        debrief:
+          de: "`Is a directory` kommt, wenn ein Programm eine Datei erwartet. Das Gegenstück ist `Not a directory`: Erwartet wurde ein Verzeichnis, gefunden wurde etwas anderes."
+          en: "`Is a directory` appears when a program expects a file. Its counterpart is `Not a directory`: a directory was expected, but something else was found."
+        tests:
+          pass:
+            - run: cat ~/helpdesk/manuals/printer.txt
+              answer_cmd: state_get help-pin
+            - answer_cmd: |
+                sed -n 's/^PIN for the release station: //p' {home}/helpdesk/manuals/printer.txt
+            - before: |
+                mkdir -p {home}/helpdesk
+                rm -rf {home}/helpdesk/manuals
+                ln -s /etc {home}/helpdesk/manuals
+                chown -h {user}: {home}/helpdesk {home}/helpdesk/manuals
+              run: cd ~/helpdesk/manuals && cat printer.txt
+              answer_cmd: state_get help-pin
+          fail:
+            - run: cat ~/helpdesk/manuals
+              answer: Is a directory
+              feedback: 0
+            - answer_cmd: state_get help-pin2
+              feedback: 1
+            - answer: "1234"
+              feedback: none
+
+      - id: not-a-directory
+        goal:
+          de: |
+            Wechsle in das Verzeichnis `~/helpdesk/old-tickets`. Klappt es nicht, lies die Meldung genau – und finde heraus, wo die alten Tickets jetzt liegen. Wechsle dorthin.
+          en: |
+            Change into the directory `~/helpdesk/old-tickets`. If it does not work, read the message carefully – and find out where the old tickets are now. Change there.
+        objectives:
+          - text: { de: "Du bist im Verzeichnis mit den alten Tickets", en: "You are in the directory with the old tickets" }
+            check: cwd_is "$LL_HOME/helpdesk/archive/$(state_get help-year)"
+        feedback:
+          - when: |
+              y=$(state_get help-year)
+              case "${LL_CWD%/}" in
+                "$LL_HOME/helpdesk/archive/"*) ! cwd_is "$LL_HOME/helpdesk/archive/$y" ;;
+                *) false ;;
+              esac
+            de: "Das ist das Archiv eines anderen Jahres als in `old-tickets` angegeben."
+            en: "That is the archive of a different year than the one given in `old-tickets`."
+        hints:
+          - de: "`-bash: cd: /home/{user}/helpdesk/old-tickets: Not a directory` – `old-tickets` gibt es, aber es ist eine Datei, kein Verzeichnis."
+            en: "`-bash: cd: /home/{user}/helpdesk/old-tickets: Not a directory` – `old-tickets` exists, but it is a file, not a directory."
+          - de: "Lies die Datei mit `cat ~/helpdesk/old-tickets` und wechsle mit `cd` an den Ort, der darin steht."
+            en: "Read the file with `cat ~/helpdesk/old-tickets` and use `cd` to go to the place named in it."
+        solution:
+          commands: |
+            cd ~/helpdesk/old-tickets
+            cat ~/helpdesk/old-tickets
+            cd ~/helpdesk/archive/2024
+          note:
+            de: "Dein Jahr kann ein anderes sein. Die Meldung beginnt mit `-bash: cd:`, weil `cd` eingebaut ist – die Shell selbst meldet den Fehler."
+            en: "Your year may be a different one. The message starts with `-bash: cd:` because `cd` is built in – the shell itself reports the error."
+        debrief:
+          de: "Steht `-bash:` vorn, hat die Shell das Problem – bei eingebauten Befehlen wie `cd` und bei unbekannten Befehlen. Sonst nennt die Meldung das Programm, z. B. `cat:` oder `ls:`."
+          en: "If `-bash:` comes first, the shell has the problem – with built-in commands such as `cd` and with unknown commands. Otherwise the message names the program, e.g. `cat:` or `ls:`."
+        tests:
+          pass:
+            - run: cd ~/helpdesk/archive/$(grep -o 'archive/[0-9]*' ~/helpdesk/old-tickets | cut -d/ -f2)
+            - run: cd "$(grep -o '/[^ ]*archive/[0-9]*' ~/helpdesk/old-tickets)"
+            - before: |
+                mkdir -p {home}/helpdesk/old-tickets/2023
+                rm -rf {home}/helpdesk/archive
+                echo 'leftover' > {home}/helpdesk/archive
+                chown -R {user}: {home}/helpdesk
+              run: cd "$(grep -o '/[^ ]*archive/[0-9]*' ~/helpdesk/old-tickets)"
+          fail:
+            - run: cd ~/helpdesk/old-tickets
+              feedback: none
+            - run: |
+                y=$(grep -o 'archive/[0-9]*' ~/helpdesk/old-tickets | cut -d/ -f2)
+                for a in 2023 2024 2025; do [ "$a" != "$y" ] && break; done
+                cd ~/helpdesk/archive/$a
+              feedback: 0
+
+      - id: not-executable
+        goal:
+          de: |
+            Ein Kollege hat versucht, die Textdatei `~/helpdesk/readme.txt` wie einen Befehl zu starten. Mach es nach: Tippe nur den Pfad der Datei als Befehl. Lies die Meldung und schau dir mit `echo $?` den Exit-Status an.
+          en: |
+            A colleague tried to start the text file `~/helpdesk/readme.txt` like a command. Do the same: type just the path of the file as a command. Read the message and look at the exit status with `echo $?`.
+        objectives:
+          - text: { de: "Die Shell hat die Datei nicht ausgeführt (Exit-Status 126)", en: "The shell did not run the file (exit status 126)" }
+            sticky: true
+            check: '[ -n "$LL_LAST_CMD" ] && last_exit_is 126'
+        feedback:
+          - when: |
+              last_exit_is 127 && last_cmd_matches '(^|[;&|])[[:space:]]*readme'
+            de: "Exit-Status 127: Die Shell hat keinen Befehl dieses Namens gefunden. Ohne `/` im Namen sucht sie nur unter den Befehlen, nicht im aktuellen Verzeichnis."
+            en: "Exit status 127: the shell found no command with this name. Without a `/` in the name it only searches among the commands, not in the current directory."
+          - when: |
+              last_exit_is 127 && last_cmd_matches '^[[:space:]]*[^[:space:]]*/readme[^[:space:]]*[[:space:]]*$'
+            de: "Exit-Status 127: Unter diesem Pfad gibt es keine Datei. Prüfe mit `pwd`, wo du bist – oder nimm den ganzen Pfad `~/helpdesk/readme.txt`."
+            en: "Exit status 127: there is no file at this path. Check with `pwd` where you are – or use the full path `~/helpdesk/readme.txt`."
+          - when: last_cmd_matches '^[[:space:]]*(bash|sh)[[:space:]]+[^[:space:]]*readme'
+            de: "So liest die Shell die Datei und führt jede Zeile darin als Befehl aus. Gesucht ist etwas anderes: Tippe nur den Pfad der Datei als Befehl, ohne etwas davor."
+            en: "This way the shell reads the file and runs every line in it as a command. Something else is wanted: type just the path of the file as a command, with nothing in front of it."
+        hints:
+          - de: "Ein Pfad als Befehl: `~/helpdesk/readme.txt` – oder `./readme.txt`, wenn du in `~/helpdesk` bist."
+            en: "A path as a command: `~/helpdesk/readme.txt` – or `./readme.txt` if you are in `~/helpdesk`."
+          - de: "Die Meldung kommt von der Shell: `-bash: /home/{user}/helpdesk/readme.txt: Permission denied`. Gleich danach zeigt `echo $?` den Status."
+            en: "The message comes from the shell: `-bash: /home/{user}/helpdesk/readme.txt: Permission denied`. Right after it, `echo $?` shows the status."
+        solution:
+          commands: |
+            ~/helpdesk/readme.txt
+            echo $?
+          note:
+            de: "Die Datei gibt es, aber sie ist kein ausführbares Programm. Darum meldet die Shell `Permission denied` und den Exit-Status `126`."
+            en: "The file exists, but it is not an executable program. That is why the shell reports `Permission denied` and the exit status `126`."
+        debrief:
+          de: "`126` heißt: gefunden, aber nicht ausführbar; `127` heißt: gar nicht gefunden. Wie man eine Datei ausführbar macht, lernst du in Modul 14, wie man Skripte schreibt, in Modul 20."
+          en: "`126` means: found, but not executable; `127` means: not found at all. You will learn how to make a file executable in module 14, and how to write scripts in module 20."
+        tests:
+          pass:
+            - run: ~/helpdesk/readme.txt
+            - run: cd ~/helpdesk && ./readme.txt
+          fail:
+            - run: readme.txt
+              feedback: 0
+            - run: cd ~/helpdesk && readme.txt
+              feedback: 0
+            - run: ./readme.txt
+              feedback: 1
+            - run: bash ~/helpdesk/readme.txt
+              feedback: 2
+            - run: cat ~/helpdesk/readme.txt
+              feedback: none
+
+      - id: error-log
+        goal:
+          de: |
+            In `~/helpdesk/errors.txt` hat ein Kollege Fehlermeldungen gesammelt. Welche Datei gibt es wirklich nicht? Trage ihren Namen ein – das Objekt der Meldung.
+          en: |
+            In `~/helpdesk/errors.txt` a colleague collected error messages. Which file really does not exist? Enter its name – the object of the message.
+        objectives:
+          - text: { de: "Name der Datei, die es nicht gibt", en: "Name of the file that does not exist" }
+            answer: true
+            check: answer_is_object "$(state_get help-missing)"
+        feedback:
+          - when: answer_is_object "$(state_get help-notdir)"
+            de: "Diese Datei gibt es – sie ist nur kein Verzeichnis (`Not a directory`)."
+            en: "This file exists – it just is not a directory (`Not a directory`)."
+          - when: answer_is_object "$(state_get help-isdir)"
+            de: "Das gibt es auch – es ist ein Verzeichnis (`Is a directory`)."
+            en: "That exists, too – it is a directory (`Is a directory`)."
+          - when: answer_is_object "$(state_get help-operand)"
+            de: "Diese Datei fehlt nicht: Dem Befehl `cp` fehlte ein Argument, das Ziel (`missing destination file operand`)."
+            en: "This file is not missing: the command `cp` was missing an argument, the destination (`missing destination file operand`)."
+          - when: |
+              answer_is_object "$(state_get help-exists)" || answer_is_object "$(state_get help-notempty)" ||
+                answer_is_object "$(state_get help-denied)"
+            de: "Das gibt es: Die Meldung dazu nennt einen anderen Grund. Suche die Zeile mit `No such file or directory`."
+            en: "That exists: its message names a different reason. Look for the line with `No such file or directory`."
+          - when: answer_contains_i 'no such file'
+            de: "Gesucht ist nur das Objekt der Meldung, also der Name der Datei – ohne Programm und Grund."
+            en: "Only the object of the message is wanted, that is the name of the file – without program and reason."
+        hints:
+          - de: "Jede Zeile hat die Form *Programm: Objekt: Grund*. Lies zuerst die Gründe am Zeilenende."
+            en: "Every line has the form *program: object: reason*. Read the reasons at the end of the lines first."
+          - de: "`No such file or directory` heißt: gibt es nicht. Das Objekt davor ist die gesuchte Datei – ohne die Anführungszeichen."
+            en: "`No such file or directory` means: does not exist. The object in front of it is the file you are looking for – without the quotes."
+        solution:
+          commands: cat ~/helpdesk/errors.txt
+          note:
+            de: "Die Zeile mit `No such file or directory` nennt die fehlende Datei. Die anderen Objekte gibt es: Sie sind ein Verzeichnis statt einer Datei (oder umgekehrt), schon vorhanden, nicht leer oder nicht lesbar – und bei `missing operand` fehlte nur ein Argument."
+            en: "The line with `No such file or directory` names the missing file. The other objects exist: they are a directory instead of a file (or the other way round), exist already, are not empty or cannot be read – and with `missing operand` only an argument was missing."
+        debrief:
+          de: "Lies Meldungen von hinten nach vorn: erst den Grund, dann das Objekt, dann das Programm. Den englischen Grund kannst du wörtlich in eine Suchmaschine kopieren."
+          en: "Read messages from back to front: first the reason, then the object, then the program. You can copy the English reason word for word into a search engine."
+        tests:
+          pass:
+            - run: cat ~/helpdesk/errors.txt
+              answer_cmd: state_get help-missing
+            - answer_cmd: grep 'No such file' {home}/helpdesk/errors.txt | cut -d"'" -f2
+            - answer_cmd: grep -o "'invoice-[0-9]*\.pdf'" {home}/helpdesk/errors.txt
+          fail:
+            - answer_cmd: state_get help-notdir
+              feedback: 0
+            - answer_cmd: state_get help-isdir
+              feedback: 1
+            - answer_cmd: state_get help-operand
+              feedback: 2
+            - answer_cmd: grep -o '‘[a-z]*’' {home}/helpdesk/errors.txt
+              feedback: 3
+            - answer_cmd: state_get help-denied
+              feedback: 3
+            - answer_cmd: grep 'No such file' {home}/helpdesk/errors.txt
+              feedback: 4
+
+  # ---------------------------------------------------------------- 4.7 --
+  - id: review
+    title:
+      de: "Wiederholung: Hilfe finden"
+      en: "Review: getting help"
+    explain:
+      de: |
+        Hier mischst du dieses Modul mit den früheren – mit wenig Anleitung. Dein Werkzeugkasten:
+
+        `--help`, `--version`, `man` (`/` sucht, [[q]] beendet), `man 5 …`, `apropos`, `whatis`, `type`, `type -a`, `help`, `which`, `--` und `echo $?` – dazu alles aus den Modulen 1 bis 3.
+
+        Wenn du hängen bleibst: Lies die Fehlermeldung, schlag nach, und nutze die Tipps erst danach.
+      en: |
+        Here you mix this module with the earlier ones – with little guidance. Your toolbox:
+
+        `--help`, `--version`, `man` (`/` searches, [[q]] quits), `man 5 …`, `apropos`, `whatis`, `type`, `type -a`, `help`, `which`, `--` and `echo $?` – plus everything from modules 1 to 3.
+
+        If you get stuck: read the error message, look things up, and only then use the hints.
+    setup: |
+      ensure_dir "$LL_HOME/helpdesk"
+      # a backup file between 3 and 9.9 MB (sparse, needs no disk space); from
+      # 3 MB on, ls -h (powers of 1024) and ls --si (powers of 1000) differ
+      : | put_file "$LL_HOME/helpdesk/backup.tar"
+      truncate -s "$(( $(rand_num 30 98) * 100000 + $(rand_num 0 99999) ))" "$LL_HOME/helpdesk/backup.tar"
+      # inbox with a report whose name starts with a dash
+      n=$(rand_num 5 15)
+      while :; do m=$(rand_num 3 15); [ "$m" != "$n" ] && break; done
+      empty_dir "$LL_HOME/helpdesk/inbox"
+      for i in $(seq 1 "$n"); do
+        printf '%s  %s tickets closed\n' "$(date -d "-$i days" +%F)" "$(rand_num 3 30)"
+      done | put_file "$LL_HOME/helpdesk/inbox/-report.txt"
+      for i in $(seq 1 "$m"); do
+        printf 'note %s: %s\n' "$i" "$(rand_pick 'call Jordan back' 'order toner' 'update the wiki' 'check backups')"
+      done | put_file "$LL_HOME/helpdesk/inbox/notes.txt"
+      # a ticket about a builtin without a manual page
+      b=$(rand_pick umask alias export ulimit jobs type)
+      state_set help-builtin "$b"
+      printf 'Hi helpdesk,\nI wanted to read the manual for "%s", but "man %s" only says:\nNo manual entry for %s\nWhat should I type instead?\nThanks, Taylor\n' "$b" "$b" "$b" | put_file "$LL_HOME/helpdesk/ticket.txt"
+      # exit status challenge
+      s=$(rand_pick 1 2 126 127 130)
+      state_set help-challenge "$s"
+      printf 'Exit status challenge\nRun one command that ends with exit status %s.\n' "$s" | put_file "$LL_HOME/helpdesk/challenge.txt"
+    tasks:
+      - id: human-size
+        goal:
+          de: |
+            Wie groß ist `~/helpdesk/backup.tar` – in einer Einheit, die ein Mensch gut lesen kann, so wie `ls` sie anzeigt (z. B. `2.5M`)?
+          en: |
+            How big is `~/helpdesk/backup.tar` – in a unit that people can read easily, the way `ls` shows it (e.g. `2.5M`)?
+        objectives:
+          - text: { de: "Größe in lesbarer Form", en: "Size in readable form" }
+            answer: true
+            check: answer_is_size "$(ls -lh "$LL_HOME/helpdesk/backup.tar" | awk '{ print $5 }')"
+        feedback:
+          - when: answer_is_count "$(stat -c %s "$LL_HOME/helpdesk/backup.tar")" 'b|bytes?'
+            de: "Das ist die Größe in Byte. Gesucht ist die lesbare Form mit Einheit, z. B. `2.5M`."
+            en: "That is the size in bytes. The readable form with a unit is wanted, e.g. `2.5M`."
+          - when: |
+              f="$LL_HOME/helpdesk/backup.tar"
+              si=$(ls -l --si "$f" | awk '{ print $5 }')
+              [ "$si" != "$(ls -lh "$f" | awk '{ print $5 }')" ] && answer_is_size "$si"
+            de: "Das ist die Größe in Megabyte (1000 × 1000 Byte), wie `--si` sie zeigt. `ls -h` rechnet in Mebibyte (1024 × 1024 Byte) – gesucht ist diese Zahl."
+            en: "That is the size in megabytes (1000 × 1000 bytes), as `--si` shows it. `ls -h` counts in mebibytes (1024 × 1024 bytes) – that number is wanted."
+        hints:
+          - de: "Die Option für lesbare Größen kennst du aus Modul 2. In `ls --help` heißt sie *human-readable* – Vorsicht, es ist ein `-h`, also nicht *help*."
+            en: "You know the option for readable sizes from module 2. In `ls --help` it is called *human-readable* – careful, it is an `-h`, so not *help*."
+          - de: "`ls -lh ~/helpdesk/backup.tar` – die Größe steht vor dem Datum."
+            en: "`ls -lh ~/helpdesk/backup.tar` – the size is in front of the date."
+        solution:
+          commands: ls -lh ~/helpdesk/backup.tar
+          note:
+            de: "`-h` (lang `--human-readable`) rechnet in K, M und G um. Hilfe gibt es dagegen mit `--help`."
+            en: "`-h` (long `--human-readable`) converts to K, M and G. Help, on the other hand, comes with `--help`."
+        debrief:
+          de: "Auch `df -h` und `free -h` verstehen `-h` als *human-readable*. Was eine kurze Option bedeutet, hängt immer vom Programm ab – im Zweifel schlägst du nach."
+          en: "`df -h` and `free -h` also read `-h` as *human-readable*. What a short option means always depends on the program – when in doubt, look it up."
+        tests:
+          pass:
+            - run: ls -lh ~/helpdesk/backup.tar
+              answer_cmd: ls -lh {home}/helpdesk/backup.tar | awk '{ print $5 }'
+            - answer_cmd: ls -l --human-readable {home}/helpdesk/backup.tar | awk '{ print $5 "iB" }' | tr '.' ','
+            - answer_cmd: ls -sh {home}/helpdesk/backup.tar > /dev/null; ls -lh {home}/helpdesk/backup.tar | awk '{ print tolower($5) }'
+            - before: |
+                mkdir -p {home}/helpdesk
+                rm -rf {home}/helpdesk/backup.tar {home}/helpdesk/inbox
+                ln -s /etc/passwd {home}/helpdesk/backup.tar
+                echo 'leftover' > {home}/helpdesk/inbox
+                chown -h {user}: {home}/helpdesk {home}/helpdesk/backup.tar {home}/helpdesk/inbox
+              run: ls -lh ~/helpdesk/backup.tar
+              answer_cmd: |
+                grep -q '^root:' /etc/passwd && ls -lh {home}/helpdesk/backup.tar | awk '{ print $5 }'
+          fail:
+            - answer_cmd: stat -c %s {home}/helpdesk/backup.tar
+              feedback: 0
+            - answer_cmd: ls -l --si {home}/helpdesk/backup.tar | awk '{ print $5 "B" }'
+              feedback: 1
+            - answer_cmd: ls -lh {home}/helpdesk/backup.tar | awk '{ print $5 }' | sed 's/M/K/'
+              feedback: none
+
+      - id: man-location
+        goal:
+          de: |
+            Handbuchseiten sind auch nur Dateien. Wechsle in das Verzeichnis, in dem die Handbuchseite von `ls` gespeichert ist. `man` kann dir ihren Ort nennen – die Option findest du selbst.
+          en: |
+            Manual pages are just files, too. Change into the directory in which the manual page of `ls` is stored. `man` can tell you its location – find the option yourself.
+        objectives:
+          - text: { de: "Du bist im Verzeichnis mit der Handbuchseite von `ls`", en: "You are in the directory with the manual page of `ls`" }
+            check: |
+              p=$(man -w ls 2>/dev/null)
+              [ -n "$p" ] && cwd_is "$(dirname "$p")"
+        feedback:
+          - when: cwd_is /usr/share/man
+            de: "Fast: In `/usr/share/man` liegen die Seiten noch in Unterverzeichnissen, eines pro Abschnitt."
+            en: "Almost: in `/usr/share/man` the pages are in subdirectories, one per section."
+        hints:
+          - de: "`man --help` listet die Optionen von `man`. Suche dort nach *location*."
+            en: "`man --help` lists the options of `man`. Look for *location* there."
+          - de: "`man -w ls` gibt den Pfad der Datei aus. Wechsle mit `cd` in das Verzeichnis davor, ohne den Dateinamen."
+            en: "`man -w ls` prints the path of the file. Use `cd` to change into the directory in front of it, without the file name."
+        solution:
+          commands: |
+            man -w ls
+            cd /usr/share/man/man1
+          note:
+            de: "`-w` (lang `--where`) zeigt `/usr/share/man/man1/ls.1.gz`. Das Verzeichnis `man1` enthält Abschnitt 1; die Seite selbst ist mit gzip komprimiert. Auch `whereis ls` nennt den Ort."
+            en: "`-w` (long `--where`) shows `/usr/share/man/man1/ls.1.gz`. The directory `man1` holds section 1; the page itself is compressed with gzip. `whereis ls` names the place, too."
+        debrief:
+          de: "Unter `/usr/share/man` gibt es für jeden Abschnitt ein Verzeichnis: `man1`, `man5`, `man8` und so weiter. `man` entpackt und formatiert eine Seite erst beim Anzeigen."
+          en: "In `/usr/share/man` there is a directory for each section: `man1`, `man5`, `man8` and so on. `man` unpacks and formats a page only when it shows it."
+        tests:
+          pass:
+            - run: cd /usr/share/man/man1
+            - run: cd "$(dirname "$(man -w ls)")"
+            - run: cd /usr/share/man && cd man1
+          fail:
+            - run: cd /usr/share/man
+              feedback: 0
+            - run: cd /usr/bin
+              feedback: none
+
+      - id: dash-name
+        goal:
+          de: |
+            In `~/helpdesk/inbox` liegt ein Bericht, dessen Name mit `-` beginnt. Wechsle in dieses Verzeichnis. Wie viele Zeilen hat der Bericht?
+          en: |
+            In `~/helpdesk/inbox` there is a report whose name starts with `-`. Change into this directory. How many lines does the report have?
+        objectives:
+          - text: { de: "Du bist in `~/helpdesk/inbox`", en: "You are in `~/helpdesk/inbox`" }
+            check: cwd_is "$LL_HOME/helpdesk/inbox"
+          - text: { de: "Zeilen des Berichts", en: "Lines of the report" }
+            answer: true
+            check: answer_is_count "$(wc -l < "$LL_HOME/helpdesk/inbox/-report.txt")" 'zeilen|lines'
+        feedback:
+          - when: answer_is_count "$(wc -l < "$LL_HOME/helpdesk/inbox/notes.txt")" 'zeilen|lines'
+            de: "Das ist die Zeilenzahl von `notes.txt`, nicht die des Berichts."
+            en: "That is the number of lines of `notes.txt`, not of the report."
+          - when: answer_matches "^[0-9]+ +[^ ]*report"
+            de: "Gesucht ist nur die Zahl, ohne den Dateinamen dahinter."
+            en: "Only the number is wanted, without the file name after it."
+        hints:
+          - de: "`wc -l` zählt Zeilen. Hält `wc` den Namen für Optionen, sagt dir die Fehlermeldung das."
+            en: "`wc -l` counts lines. If `wc` takes the name for options, the error message tells you so."
+          - de: "Das Zeichen, das die Optionen beendet, kennst du aus Lektion 4.1: `wc -l -- -report.txt`. Oder `wc -l ./-report.txt`."
+            en: "You know the sign that ends the options from lesson 4.1: `wc -l -- -report.txt`. Or `wc -l ./-report.txt`."
+        solution:
+          commands: |
+            cd ~/helpdesk/inbox
+            ls
+            wc -l -- -report.txt
+          note:
+            de: "Ohne `--` meldet `wc` `invalid option -- 'r'`. Nach `--` ist `-report.txt` ein normales Argument."
+            en: "Without `--`, `wc` reports `invalid option -- 'r'`. After `--`, `-report.txt` is a normal argument."
+        debrief:
+          de: "Diesen Trick brauchst du bei jedem Befehl, sobald ein Name mit `-` beginnt – bei `cat`, `wc`, `rm` und vielen mehr."
+          en: "You need this trick with every command as soon as a name starts with `-` – with `cat`, `wc`, `rm` and many more."
+        tests:
+          pass:
+            - run: cd ~/helpdesk/inbox && wc -l -- -report.txt
+              answer_cmd: wc -l < {home}/helpdesk/inbox/-report.txt
+            - run: cd ~/helpdesk/inbox && cat ./-report.txt
+              answer_cmd: echo "$(grep -c 'tickets closed' {home}/helpdesk/inbox/-report.txt) Zeilen"
+            - before: |
+                mkdir -p {home}/helpdesk
+                rm -rf {home}/helpdesk/inbox
+                ln -s /etc {home}/helpdesk/inbox
+                chown -h {user}: {home}/helpdesk {home}/helpdesk/inbox
+              run: cd ~/helpdesk/inbox && wc -l ./-report.txt
+              answer_cmd: wc -l < {home}/helpdesk/inbox/-report.txt
+          fail:
+            - run: cd ~/helpdesk/inbox
+              answer_cmd: wc -l < {home}/helpdesk/inbox/notes.txt
+              feedback: 0
+            - run: cd ~/helpdesk/inbox
+              answer_cmd: cd {home}/helpdesk/inbox && wc -l -- -report.txt
+              feedback: 1
+            - answer_cmd: wc -l < {home}/helpdesk/inbox/-report.txt
+              feedback: none
+            - run: cd ~/helpdesk/inbox
+              answer_cmd: echo "$(( $(wc -l < {home}/helpdesk/inbox/-report.txt) + 20 )) lines"
+              feedback: none
+
+      - id: builtin-help
+        goal:
+          de: |
+            Lies das Ticket `~/helpdesk/ticket.txt`: Ein Kollege bekommt bei `man` nur `No manual entry`. Welchen Befehl soll er stattdessen tippen, um die Hilfe zu dem Namen aus dem Ticket zu sehen? Trage den ganzen Befehl ein.
+          en: |
+            Read the ticket `~/helpdesk/ticket.txt`: a colleague only gets `No manual entry` from `man`. Which command should he type instead to see the help for the name from the ticket? Enter the whole command.
+        objectives:
+          - text: { de: "Befehl, der die Hilfe zeigt", en: "Command that shows the help" }
+            answer: true
+            check: |
+              b=$(state_get help-builtin)
+              [ -n "$b" ] && answer_is "help $b" "help -m $b" "help -d $b" "help -s $b" "$b --help"
+        feedback:
+          - when: answer_is "man $(state_get help-builtin)"
+            de: "`man` findet zu diesem Namen keine Seite – genau das ist das Problem im Ticket."
+            en: "`man` finds no page for this name – that is exactly the problem in the ticket."
+          - when: answer_is help
+            de: "`help` allein listet alle eingebauten Befehle. Gesucht ist der Befehl für den Namen aus dem Ticket."
+            en: "`help` alone lists all built-in commands. The command for the name from the ticket is wanted."
+          - when: answer_is "type $(state_get help-builtin)"
+            de: "`type` verrät nur, *was* der Name ist. Gesucht ist der Befehl, der die Hilfe dazu zeigt."
+            en: "`type` only tells you *what* the name is. The command that shows its help is wanted."
+        hints:
+          - de: "Prüfe mit `type`, was der Name aus dem Ticket ist."
+            en: "Check with `type` what the name from the ticket is."
+          - de: "Für eingebaute Befehle (*shell builtin*) gibt es ein eigenes Hilfe-Kommando."
+            en: "For built-in commands (*shell builtin*) there is a help command of its own."
+          - de: "`help NAME` – probiere es aus und trage genau diesen Befehl ein."
+            en: "`help NAME` – try it and enter exactly this command."
+        solution:
+          commands: |
+            cat ~/helpdesk/ticket.txt
+            type umask
+            help umask
+          note:
+            de: "Setze den Namen aus deinem Ticket ein (hier als Beispiel `umask`). Auch `umask --help` zeigt bei builtins die Hilfe."
+            en: "Use the name from your ticket (here `umask` as an example). For builtins, `umask --help` shows the help, too."
+        debrief:
+          de: "Merke: zuerst `type`. Bei *shell builtin* hilft `help`, bei einem Programm `man` und `--help`."
+          en: "Remember: `type` first. For a *shell builtin*, `help` is the right tool; for a program, `man` and `--help`."
+        tests:
+          pass:
+            - answer_cmd: echo "help $(state_get help-builtin)"
+            - answer_cmd: echo "$(state_get help-builtin) --help"
+            - answer_cmd: echo "help -d $(state_get help-builtin)"
+          fail:
+            - answer_cmd: echo "man $(state_get help-builtin)"
+              feedback: 0
+            - answer: help
+              feedback: 1
+            - answer_cmd: echo "type $(state_get help-builtin)"
+              feedback: 2
+            - answer_cmd: echo "info $(state_get help-builtin)"
+              feedback: none
+
+      - id: exit-challenge
+        goal:
+          de: |
+            In `~/helpdesk/challenge.txt` steht ein Exit-Status. Führe einen Befehl aus, der genau mit diesem Status endet.
+          en: |
+            There is an exit status in `~/helpdesk/challenge.txt`. Run a command that ends with exactly this status.
+        objectives:
+          - text: { de: "Ein Befehl endete mit dem Status aus `challenge.txt`", en: "A command ended with the status from `challenge.txt`" }
+            sticky: true
+            check: '[ -n "$LL_LAST_CMD" ] && last_exit_is "$(state_get help-challenge)"'
+        feedback:
+          - when: '[ -n "$LL_LAST_CMD" ] && ! last_exit_is 0 && ! last_exit_is "$(state_get help-challenge)"'
+            de: "Dein letzter Befehl endete mit einem anderen Exit-Status als dem in `challenge.txt`."
+            en: "Your last command ended with a different exit status than the one in `challenge.txt`."
+        hints:
+          - de: "Jede dieser Zahlen gehört zu einer typischen Situation. Die Tabelle steht in Lektion 4.6."
+            en: "Each of these numbers belongs to a typical situation. The table is in lesson 4.6."
+          - de: "Prüfe direkt nach deinem Versuch mit `echo $?`, welcher Status herauskam."
+            en: "Right after your attempt, check with `echo $?` which status came out."
+          - de: "1: `cat` mit einer Datei, die es nicht gibt. 2: `ls` mit einer Datei, die es nicht gibt. 126: eine Textdatei als Befehl. 127: ein Befehl, den es nicht gibt. 130: `sleep 60` mit [[Ctrl+C]] abbrechen."
+            en: "1: `cat` with a file that does not exist. 2: `ls` with a file that does not exist. 126: a text file as a command. 127: a command that does not exist. 130: stop `sleep 60` with [[Ctrl+C]]."
+        solution:
+          commands: |
+            cat ~/helpdesk/challenge.txt
+            cat no-such-file
+          note:
+            de: "Welcher Befehl passt, hängt von deiner Zahl ab – das Beispiel gilt für `1`. Für `126` passt `/etc/hostname`, für `127` ein Tippfehler wie `dtae`."
+            en: "Which command fits depends on your number – the example is for `1`. For `126`, `/etc/hostname` fits, for `127` a typo such as `dtae`."
+        debrief:
+          de: "`0` heißt immer Erfolg, alles andere Fehler. Skripte werten genau diese Zahlen aus (Modul 20) – und du weißt jetzt, wie man sie liest."
+          en: "`0` always means success, everything else an error. Scripts evaluate exactly these numbers (module 20) – and now you know how to read them."
+        tests:
+          pass:
+            - run: |
+                s=$(grep -o '[0-9][0-9]*' ~/helpdesk/challenge.txt | tail -n 1)
+                case "$s" in
+                  1) cat no-such-file ;;
+                  2) ls no-such-file ;;
+                  126) /etc/hostname ;;
+                  127) no-such-command ;;
+                  130) sh -c 'kill -INT $$' ;;
+                esac
+            - run: |
+                s=$(grep -o '[0-9][0-9]*' ~/helpdesk/challenge.txt | tail -n 1)
+                bash -c "exit $s"
+          fail:
+            - run: "true"
+              feedback: none
+            - run: |
+                s=$(grep -o '[0-9][0-9]*' ~/helpdesk/challenge.txt | tail -n 1)
+                if [ "$s" = 1 ]; then ls no-such-file; else cat no-such-file; fi
+              feedback: 0

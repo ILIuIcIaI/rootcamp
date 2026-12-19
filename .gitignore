@@ -1,0 +1,14 @@
+# dependencies and build output
+node_modules/
+dist/
+# portable QEMU (made by tools/fetch-qemu.js) and the learner's data
+vendor/
+data/
+# developer scratch area (VM images, test logs)
+_dev/
+# never commit secrets, session logs or local tool settings
+.env
+.env.*
+.claude/
+*.jsonl
+*.log

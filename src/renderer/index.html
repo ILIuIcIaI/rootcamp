@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:">
+  <title>Rootcamp</title>
+  <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="main">
+    <aside id="panel" aria-label="Aufgabe">
+      <div id="panel-scroll">
+        <div id="panel-content"></div>
+      </div>
+      <div id="panel-buttons">
+        <button id="btn-prev"></button>
+        <span class="spacer"></span>
+        <button id="btn-hint"></button>
+        <button id="btn-solution"></button>
+        <button id="btn-check"></button>
+        <button id="btn-next" class="default"></button>
+      </div>
+    </aside>
+    <div id="splitter" title=""></div>
+    <section id="term-wrap">
+      <div id="term"></div>
+      <div id="term-overlay" hidden></div>
+    </section>
+  </div>
+  <footer id="status">
+    <span id="st-system"></span>
+    <span id="st-cwd"></span>
+    <span id="st-tip" role="status" hidden></span>
+    <span id="st-review" role="button" hidden></span>
+    <span id="st-accel" hidden></span>
+    <span id="st-task"></span>
+    <span id="st-progress"></span>
+  </footer>
+
+  <div id="modal" hidden>
+    <div class="dialog" role="dialog" aria-modal="true">
+      <div class="dialog-title"><span id="dialog-title"></span><button id="dialog-x" class="x" aria-label="close">✕</button></div>
+      <div id="dialog-body" class="dialog-body"></div>
+      <div id="dialog-buttons" class="dialog-buttons"></div>
+    </div>
+  </div>
+
+  <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
+  <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script src="markdown.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

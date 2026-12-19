@@ -1,0 +1,22 @@
+# Packages that Rootcamp keeps in a small apt repository inside Linux
+# (/var/lib/rootcamp/repo, source /etc/apt/sources.list.d/rootcamp.sources),
+# NOT installed: lessons install them with apt, and that works without the
+# internet, too. tools/fetch-debian.js brings them and what they need along.
+# One package per line; # starts a comment.
+
+# module 18 (managing software): tree is installed, a setup may purge it
+tree
+htop
+jq
+ncdu
+
+# module 20 (shell scripts I): installed in a lesson
+shellcheck
+
+# module 24 (SSH): installed, a setup may purge it and the learner installs
+# it again
+openssh-server
+openssh-sftp-server
+
+# module 27 (final project): the team's web server
+nginx
